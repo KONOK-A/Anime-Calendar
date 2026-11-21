@@ -138,7 +138,10 @@ test('采用周六网络时段，卡片展示作品来源，详情保留平台�
   await expect(saturday.locator('.event-footnote')).toHaveCount(0);
   await expect(saturday.locator('.card-adaptation')).toHaveText('小说改');
   await expect(page.locator('.day-column[data-day="2026-10-26"]').getByRole('link', { name: '查看网络先行作品详情' })).toHaveCount(0);
-  await saturday.getByRole('link', { name: '查看网络先行作品详情' }).click();
+  const title = saturday.getByRole('heading', { name: '网络先行作品', exact: true });
+  await title.scrollIntoViewIfNeeded();
+  const box = (await title.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText('采用平台', { exact: true })).toBeVisible();
   await expect(page.locator('.detail-facts')).toContainText('哔哩哔哩');
   await expect(page.locator('.detail-facts')).toContainText('星期六 20:00');

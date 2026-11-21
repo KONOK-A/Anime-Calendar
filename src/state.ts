@@ -1,5 +1,6 @@
 import { computed, inject, onUnmounted, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue';
 import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, CharacterNames, Timezone } from '../shared/types';
+import type { CatalogSearchResult } from '../shared/catalog-search';
 import { seasonFrom } from '../shared/schedule';
 import { exportBackup, FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
 import { useTheme } from './theme';
@@ -30,6 +31,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export function createAppState() {
   const catalog = ref<CatalogSnapshot | null>(null), status = ref<AppStatus | null>(null), loading = ref(true);
   const seasons = ref<CatalogView['seasons']>([]), missingIds = ref<string[]>([]), unresolvedIds = ref<string[]>([]), viewError = ref<string | null>(null);
+  const lastCatalogSearch = shallowRef<{ query: string; requestedPage: number; result: CatalogSearchResult }>();
   const notice = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
   const appearance = useTheme(text => notify(text));
   const browse = useBrowseState(text => notify(text));
@@ -312,6 +314,10 @@ export function createAppState() {
   }
   async function initialize(route = window.location.hash || '#/weekly') { await loadPage(route); }
   async function retryView() { await loadPage(currentRoute, true); }
+  function searchCatalog(query: string, page: number, signal: AbortSignal) {
+    const params = new URLSearchParams({ q: query, page: String(page) });
+    return json<CatalogSearchResult>(`/api/catalog/search?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+  }
   watch([timezone, currentSeason, () => catalogRequests('#/weekly', now.value, timezone.value, [])[0]!.scope.key], (next, previous) => {
     if (!initialized) return;
     const path = currentRoute.replace(/^#/, '');
@@ -491,7 +497,7 @@ export function createAppState() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
     const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return { catalog, status, seasons, seasonRatings, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');

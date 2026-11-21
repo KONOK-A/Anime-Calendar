@@ -79,6 +79,8 @@ test('整卡保留中键新标签和原生键盘链接，收藏仍是独立焦�
   const link = card.getByRole('link', { name: '查看星旅详情', exact: true });
   await link.focus(); await expect(link).toBeFocused();
   await page.keyboard.press('Tab'); await expect(card.locator('.save-card')).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(card.getByRole('button', { name: '复制星旅片名', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab'); await expect(link).toBeFocused();
   await page.keyboard.press('Enter'); await expect(page).toHaveURL(/#\/anime\/bgm:1$/);
 });

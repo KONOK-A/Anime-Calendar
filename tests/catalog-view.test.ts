@@ -10,6 +10,7 @@ import { AnimeService } from '../server/service.js';
 import { buildSchedule } from '../shared/schedule.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 import type { Overrides } from '../shared/types.js';
+import type { CatalogSearchResult } from '../shared/catalog-search.js';
 
 let server: Server | undefined, directory: string | undefined;
 afterEach(async () => {
@@ -84,6 +85,33 @@ describe('按页面读取目录', () => {
     const { url, calls } = await boot(); const before = calls();
     await Promise.all(['/weekly?week=2026-10-26&timezone=Asia/Shanghai', '/season?season=2026-4', '/items?ids=bgm:1'].map(path => fetch(`${url}/api/catalog${path}`)));
     expect(calls()).toBe(before);
+  });
+  it('全站搜索覆盖各季度的原名、译名和别名，只返回列表需要的字段', async () => {
+    const { url, calls } = await boot();
+    const before = calls();
+    for (const [query, id, season] of [
+      ['星旅', 'bgm:1', '2026-4'], ['星之旅', 'bgm:1', '2026-4'],
+      ['Ａ　Ｊｏｕｒｎｅｙ', 'bgm:1', '2026-4'], ['跨季作品', 'bgm:3', '2026-3'],
+    ] as const) {
+      const response = await fetch(`${url}/api/catalog/search?q=${encodeURIComponent(query)}`);
+      expect(response.status).toBe(200);
+      const result: CatalogSearchResult = await response.json();
+      const item = result.items.find(item => item.id === id);
+      expect(item).toMatchObject({ id, season });
+      expect(Object.keys(item!).sort()).toEqual(['id', 'originalTitle', 'season', 'title', 'type']);
+    }
+    expect(calls()).toBe(before);
+  });
+  it('刷新目录后全站搜索可找到新增标题，查询参数受限', async () => {
+    const { url, service, source } = await boot();
+    const path = `${url}/api/catalog/search?q=${encodeURIComponent('刷新后新标题')}`;
+    expect(await (await fetch(path)).json()).toMatchObject({ total: 0, items: [] });
+    source.items[1]!.title = '刷新后新标题';
+    await service.refresh();
+    expect(await (await fetch(path)).json()).toMatchObject({ total: 1, items: [{ id: 'bgm:2' }] });
+    for (const query of ['q=', 'q=a&q=b', 'q=abc&page=0', `q=${'x'.repeat(121)}`]) {
+      expect((await fetch(`${url}/api/catalog/search?${query}`)).status).toBe(400);
+    }
   });
   it('哈希资源允许长期缓存，HTML和无哈希资源仍重新验证', async () => {
     const { url, staticPath } = await boot(); await mkdir(join(staticPath, 'assets'), { recursive: true });

@@ -4,6 +4,8 @@ import { basename } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
+import { searchCatalog } from './catalog-search.js';
+import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search.js';
 import { PosterError } from './posters.js';
 import { UpstreamError } from './upstream.js';
 import { readFile } from 'node:fs/promises';
@@ -35,6 +37,15 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   });
   app.use(express.json({ limit: '8kb' }));
   app.get('/api/status', (_req, res) => res.json(service.status()));
+  app.get('/api/catalog/search', (req, res) => {
+    const { q, page = '1' } = req.query;
+    if (typeof q !== 'string' || !q.trim() || q.length > SEARCH_QUERY_LIMIT || typeof page !== 'string' || !/^[1-9]\d{0,4}$/.test(page)) {
+      res.status(400).json({ error: '搜索关键词或页码无效。' }); return;
+    }
+    const catalog = service.catalog();
+    if (!catalog) { res.status(503).json({ error: '目录暂不可用，请稍后重试。' }); return; }
+    res.json(searchCatalog(catalog.items, q, Number(page)));
+  });
   app.get('/api/catalog/ratings', (req, res) => {
     let season: string;
     try { const scope = catalogScope('season', req.query, new Date().toISOString()); if (scope.type !== 'season') throw new Error(); season = scope.season; }

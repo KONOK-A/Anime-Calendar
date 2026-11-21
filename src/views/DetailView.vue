@@ -24,7 +24,7 @@ const staff = computed(() => credits.value?.staff ?? detail.value?.staff ?? []);
 const cast = computed(() => credits.value?.cast ?? []);
 const creditsError = computed(() => state.creditsErrors.get(props.id) || Object.values(credits.value?.sources ?? {}).map(source => source.error).filter(Boolean).join(' '));
 const saved = computed(() => state.favorites.value.includes(props.id));
-const backLabel = computed(() => state.browse.detailFrom.startsWith('#/season') ? '返回季度目录' : state.browse.detailFrom === '#/favorites' ? '返回我的追番' : '返回番表');
+const backLabel = computed(() => state.browse.detailFrom.startsWith('#/season') ? '返回季度目录' : state.browse.detailFrom === '#/search' ? '返回搜索结果' : state.browse.detailFrom === '#/favorites' ? '返回我的追番' : '返回番表');
 const allCharacters = ref(false);
 const platformsHeading = ref<HTMLElement>();
 const platformHighlight = ref<HTMLElement>();

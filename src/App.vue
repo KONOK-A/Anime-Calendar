@@ -6,6 +6,7 @@ import AmbientBackdrop from './components/AmbientBackdrop.vue';
 import Icon from './components/Icon.vue';
 import WeeklyView from './views/WeeklyView.vue';
 import SeasonView from './views/SeasonView.vue';
+import SearchView from './views/SearchView.vue';
 import FavoritesView from './views/FavoritesView.vue';
 import DetailView from './views/DetailView.vue';
 import WatchRecordDialog from './watchlist/WatchRecordDialog.vue';
@@ -19,9 +20,23 @@ import { isListRoute } from './browse';
 
 const state = createAppState(); provide(appKey, state);
 let noticeOrigin: HTMLElement | undefined;
+const noticeHovered = ref(false), noticeFocused = ref(false), pageHidden = ref(document.hidden);
 watch(state.notice, value => { const active = document.activeElement; if (value && active instanceof HTMLElement && !active.closest('.notice')) noticeOrigin = active; });
+watch([state.notice, noticeHovered, noticeFocused, pageHidden], ([notice, hovered, focused, hidden], _previous, cleanup) => {
+  if (!notice || hovered || focused || hidden) return;
+  const timer = window.setTimeout(() => {
+    if (state.notice.value === notice) state.notice.value = null;
+  }, notice.kind === 'error' ? 8_000 : 3_500);
+  cleanup(() => window.clearTimeout(timer));
+}, { immediate: true });
+function noticeVisibilityChanged() { pageHidden.value = document.hidden; }
+document.addEventListener('visibilitychange', noticeVisibilityChanged);
+onUnmounted(() => document.removeEventListener('visibilitychange', noticeVisibilityChanged));
 function closeNotice() { state.notice.value = null; void nextTick(() => { if (noticeOrigin?.isConnected) noticeOrigin.focus({ preventScroll: true }); }); }
-function retireFeedback(element: Element) { element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true'); }
+function retireFeedback(element: Element) {
+  noticeHovered.value = false; noticeFocused.value = false;
+  element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true');
+}
 const hash = ref(window.location.hash || '#/weekly');
 const previousScrollRestoration = history.scrollRestoration;
 history.scrollRestoration = 'manual';
@@ -92,7 +107,7 @@ onUnmounted(() => { savePendingScroll(); cancelAnimationFrame(scrollFrame); hist
 window.addEventListener('hashchange', changeHash); onUnmounted(() => window.removeEventListener('hashchange', changeHash));
 onMounted(async () => { if (hash.value.startsWith('#/season') && isListRoute(hash.value)) state.browse.lastSeason = hash.value; await state.initialize(); void restorePosition(); });
 const route = computed(() => hash.value.replace(/^#/, ''));
-const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
+const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/search' ? 'search' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
 const animeId = computed(() => { try { return decodeURIComponent(route.value.slice('/anime/'.length)); } catch { return ''; } });
 const selectedSeason = computed(() => { const match = route.value.match(/^\/season\/(\d{4})\/([1-4])$/); return match ? `${match[1]}-${match[2]}` : undefined; });
 const sourceErrors = computed(() => state.status.value ? Object.entries(state.status.value.sources).filter(([, source]) => source.error).map(([name, source]) => `${name === 'catalog' ? '基础目录' : '在播名单'}：${source.error}`) : []);
@@ -107,12 +122,19 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
     <WatchRecordDialog v-if="state.watchEditor.value" :key="state.watchEditor.value.id" v-bind="state.watchEditor.value" @close="state.watchEditor.value = null" />
     <div class="workspace">
       <main id="content" class="main-content" tabindex="-1">
-        <Transition name="feedback" :duration="{ enter: 180, leave: 120 }" @before-leave="retireFeedback" @before-enter="showEnteringPage"><div v-if="state.notice.value" class="notice" :class="state.notice.value.kind" :role="state.notice.value.kind === 'error' ? 'alert' : 'status'"><Icon name="info" :size="19" /><span>{{ state.notice.value.text }}</span><button aria-label="关闭提示" @click="closeNotice"><Icon name="close" :size="16" /></button></div></Transition>
+        <Transition name="feedback" :duration="{ enter: 180, leave: 120 }" @before-leave="retireFeedback" @before-enter="showEnteringPage">
+          <div v-if="state.notice.value" class="notice" :class="state.notice.value.kind" :role="state.notice.value.kind === 'error' ? 'alert' : 'status'"
+            @pointerenter="noticeHovered = $event.pointerType === 'mouse'" @pointerleave="noticeHovered = false"
+            @focusin="noticeFocused = true" @focusout="noticeFocused = false">
+            <Icon name="info" :size="19" /><span>{{ state.notice.value.text }}</span><button aria-label="关闭提示" @click="closeNotice"><Icon name="close" :size="16" /></button>
+          </div>
+        </Transition>
         <div v-if="sourceErrors.length" class="source-error"><strong>部分数据更新失败，正在使用缓存。</strong><span v-for="message in sourceErrors" :key="message">{{ message }}</span><button class="text-button" :disabled="state.status.value?.refreshing" @click="state.refresh">重试获取</button></div>
         <p v-if="expired" class="stale-note">数据超过24小时未更新，请刷新核对。</p>
         <Transition name="page" :duration="{ enter: 200, leave: 0 }" @before-leave="hideLeavingPage" @before-enter="showEnteringPage"><div :key="page" class="page-view">
         <FavoritesView v-if="page === 'favorites'" />
         <SeasonView v-else-if="page === 'season'" :key="selectedSeason ?? state.currentSeason.value" :season="selectedSeason" />
+        <SearchView v-else-if="page === 'search'" />
         <DetailView v-else-if="page === 'detail'" :id="animeId" />
         <WeeklyView v-else-if="page === 'weekly' && state.catalog.value" />
         <div v-else-if="page === 'not-found'" class="empty-state"><h1>页面不存在</h1><a class="button" href="#/weekly">返回本周番表</a></div>

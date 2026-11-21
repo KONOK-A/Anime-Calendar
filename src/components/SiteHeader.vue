@@ -8,7 +8,10 @@ import Icon from './Icon.vue';
 const props = defineProps<{ page: string }>();
 const state = useAppState(), navigation = ref<HTMLElement>(), sentinel = ref<HTMLElement>(), scrolled = ref(false);
 const links = computed(() => [{ id: 'weekly', name: '本周番表', icon: 'calendar', href: '#/weekly' }, { id: 'season', name: '季度目录', icon: 'grid', href: state.browse.lastSeason }, { id: 'favorites', name: '我的追番', icon: 'bookmark', href: '#/favorites' }]);
-const activePage = computed(() => props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page);
+const activePage = computed(() => {
+  const page = props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page;
+  return page === 'search' ? 'season' : page;
+});
 let resize: ResizeObserver | undefined, observer: IntersectionObserver | undefined, frame = 0, disposed = false;
 function updateIndicator() {
   if (disposed) return;
