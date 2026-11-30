@@ -1,21 +1,106 @@
-# 番时记 · 日本新番日历
+<div align="center">
+  <img src="public/favicon.svg" alt="番时记图标" width="56" height="56" />
+  <h1>番时记 · 日本新番日历</h1>
+  <p>查看季度新番、每周常规网络配信排期与本地追番管理，支持浅深主题，适配桌面和手机。</p>
+  <p>
+    <a href="https://anime.starisle.cc"><strong>在线访问 anime.starisle.cc →</strong></a>
+  </p>
+  <p>
+    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-24.19%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24.19+" height="20" /></a>
+    <a href="https://vuejs.org/"><img src="https://img.shields.io/badge/Vue-3-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" height="20" /></a>
+    <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 6" height="20" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" height="20" /></a>
+  </p>
+</div>
 
-日本新番日历网站，查看季度新番、每周放送安排和管理追番收藏。支持浅深主题，适配桌面和手机。
+<p align="center">
+  <img src="docs/images/weekly-light.webp" alt="番时记本周番表界面预览" width="100%" />
+</p>
 
-在线访问：[番时记](https://anime.starisle.cc)
+## 功能介绍
 
-## 功能
+### 本周番表
 
-- **本周番表**：网络配信排期、竖列与横排切换，支持北京时间与日本时间。
-- **季度目录**：标题与别名搜索、类型筛选、综合评分排序、卡片密度切换。
-- **作品详情**：多来源评分、简介、制作阵容、角色 CV 和播放平台链接。
-- **我的追番**：查看收藏作品未来七天的排期、记录观看进度、整理自定义清单。
+- **常规网络配信排期**：优先采用已核实的常规网络配信时间（含跨季续播），缺少可信时刻的作品单独归入「排期待定」。
+- **今日聚焦与多视图**：顶部展示「今日放送」轮播焦点，页面底部提供「今日片单」；支持**竖列**与**横排**布局切换、**仅看收藏**筛选，以及卡片快捷追番与复制片名。
+- **双时区切换**：默认显示**北京时间（UTC+8）**，可随时切换为**日本时间（UTC+9）**。
 
-收藏和追番记录保存在当前浏览器中，支持导入、导出 JSON 备份。
+---
+
+### 季度目录与全站搜索
+
+- **多维筛选与排序**：按年份与四季浏览 TV / Web 动画，支持本季关键词与别名筛选，以及**首播顺序**、**综合评分**排序。
+- **全站跨季搜索**：支持按中文名、原名或别名在全站已收录作品中快速检索。
+- **灵活浏览密度**：桌面端支持 **4 / 5 / 6 列**（舒展 / 标准 / 紧凑）卡片密度切换。
+
+<p align="center">
+  <img src="docs/images/season-light.webp" alt="番时记季度目录界面，展示综合评分排序、筛选栏与多列卡片" width="100%" />
+</p>
+
+---
+
+### 作品详情与多站评分
+
+- **多来源综合评分**：汇聚 **Bangumi**、**MyAnimeList**、**Filmarks**、**AniList** 四个站点的评分与评分人数，换算为 10 分制后等权计算综合分，并保留各站原始分数与跳转链接。
+- **完整作品资料**：集中查看故事简介（支持展开原文）、默认网络配信与原放送参考、制作阵容、主要角色与 CV，以及直达作品官网和各播放平台的链接（标注对应地区信息）。
+
+<p align="center">
+  <img src="docs/images/detail-light.webp" alt="番时记作品详情界面，展示多站评分来源、故事简介与放送信息" width="100%" />
+</p>
+
+---
+
+### 我的追番与本地备份
+
+- **近期更新排期**：「近期排期」汇总已收藏作品未来七天的参考更新安排。
+- **观看记录与清单整理**：支持记录观看状态（想看 / 在看 / 看完 / 搁置 / 弃番）、已看集数、计划观看日期、个人评分与备注；支持新建与置顶**自定义清单**，并提供「待整理」、归档与批量管理。
+- **本地存储与备份**：收藏和追番记录保存在当前浏览器中，不依赖账号，也不同步到云端；支持导出与导入 **JSON 备份**（含完整追番记录或仅收藏），导入前可预览变更并合并保留本机已有记录。
+
+<p align="center">
+  <img src="docs/images/watchlist-dark.webp" alt="番时记我的追番深色界面，展示观看进度、个人评分、备注与自定义清单" width="100%" />
+</p>
+
+---
+
+### 浅深主题与移动端适配
+
+支持**浅色**、**深色**及**跟随系统**主题切换；移动端针对触控与安全区做了布局适配，提供按日点选番表与底部快捷导航栏。
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/images/mobile-weekly-light.webp" alt="移动端本周番表（浅色主题）" width="280" /><br />
+        <sub>移动端 · 本周番表（浅色）</sub>
+      </td>
+      <td align="center">
+        <img src="docs/images/mobile-detail-dark.webp" alt="移动端作品详情（深色主题）" width="280" /><br />
+        <sub>移动端 · 作品详情（深色）</sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+<details>
+  <summary>查看桌面端浅色 / 深色主题对比</summary>
+  <br />
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/images/weekly-light.webp" alt="桌面端浅色主题" /><br />
+        <sub>浅色主题</sub>
+      </td>
+      <td align="center">
+        <img src="docs/images/weekly-dark.webp" alt="桌面端深色主题" /><br />
+        <sub>深色主题</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
 ## 本地运行
 
-先安装 Node.js 24.19+（24 系列，含 npm）。下载并解压源码，在包含 `package.json` 的项目目录打开终端，依次执行：
+先安装 **Node.js 24.19+**（24 系列，含 npm）。下载并解压源码，在包含 `package.json` 的项目目录打开终端，依次执行：
 
 ```sh
 npm ci
@@ -23,16 +108,17 @@ npm run build
 npm start
 ```
 
-启动后访问 http://127.0.0.1:4317，终端按 `Ctrl+C` 停止服务。首次启动需联网获取番剧数据。
+启动后在浏览器访问 `http://127.0.0.1:4317`，在终端按 `Ctrl+C` 停止服务。
 
-Windows 完成首次安装与构建后，后续可直接双击项目中的 `start.cmd` 启动。
+- **首次启动**：需联网获取基础番剧目录；之后启动会优先展示本地缓存，并在缓存过期时自动后台更新。
+- **Windows 快捷启动**：完成首次依赖安装与构建后，后续可直接双击项目根目录的 `start.cmd` 启动。
+- **数据迁移**：追番收藏按浏览器与访问地址隔离，如需在在线版与本地实例之间迁移，请在「我的追番」页面使用 JSON 导入 / 导出备份。
 
 ## 数据与许可
 
-排期采用已收录的常规网络配信时间，缺少可信时刻时列为待定；实际更新和地区限制以官方为准。
-
-目录来自 [bangumi-data](https://github.com/bangumi-data/bangumi-data)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)），经过筛选与修正；作品资料来自 [Bangumi API](https://github.com/bangumi/api)。
-
-综合评分按可用来源换算为10分制后等权平均；详情保留各站分数与人数。外部数据的使用遵循相应来源规则。
-
-使用 Vue 3、TypeScript、Vite 和 Express。代码采用 [MIT](LICENSE)，霞鹜文楷字体遵循 [OFL](public/fonts/OFL-LXGWWenKai.txt)。
+- **排期说明**：排期采用已收录的常规网络配信时间，缺少可信时刻时列为待定；周期推算仅供参考，实际更新与地区限制以官方和播放平台为准。
+- **数据来源**：
+  - 基础目录来自 [bangumi-data](https://github.com/bangumi-data/bangumi-data)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)），经过筛选与人工修正。
+  - 作品资料与当前放送名单来自 [Bangumi API](https://github.com/bangumi/api)。
+  - 综合评分综合可用来源（Bangumi、MyAnimeList、Filmarks、AniList）换算为 10 分制后等权平均；详情页保留各站原始分数与评分人数。外部数据的使用遵循相应来源规则。
+- **技术栈与开源许可**：使用 Vue 3、TypeScript、Vite 和 Express。代码采用 [MIT License](LICENSE)，霞鹜文楷字体遵循 [OFL](public/fonts/OFL-LXGWWenKai.txt)。
