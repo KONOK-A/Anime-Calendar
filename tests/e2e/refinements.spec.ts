@@ -32,7 +32,7 @@ test('番表布局保存失败仍切换并明确提示未保存', async ({ page 
   });
   await page.getByRole('button', { name: '横排番表', exact: true }).click();
   await expect(page.locator('.weekly-grid')).toHaveAttribute('data-layout', 'rows');
-  await expect(page.getByRole('status')).toContainText('未保存');
+  await expect(page.getByRole('status')).toContainText('保存失败');
 });
 
 test('详情显示Bangumi评分与人数，无评分不显示零分', async ({ page }) => {
@@ -51,8 +51,8 @@ test('排期说明默认收起且可以主动查看', async ({ page }) => {
   await expect(help).toHaveJSProperty('open', false);
   await expect(help.locator('p')).toBeHidden();
   await help.locator('summary').click();
-  await expect(help.locator('p')).toContainText('周期推算');
-  await expect(help.locator('p')).toContainText('平台已更新');
+  await expect(help.locator('p')).toContainText('按周推算');
+  await expect(help.locator('p')).toContainText('不一定已上线');
 });
 
 test('排期说明点击内部保持展开，点击空白或其他操作自动关闭', async ({ page }) => {
@@ -115,8 +115,8 @@ test('旧服务没有评分字段或接口时显示可重试状态，不伪装�
   await page.route(/\/api\/anime\/bgm(?:%3A|:)1\/ratings(?:\?.*)?$/, route => route.fulfill({ status: 404, json: { error: '评分接口尚未提供' } }));
   await page.goto('/#/anime/bgm:1');
   await page.reload();
-  await expect(page.locator('.rating-panel .rating-load-error')).toContainText('评分暂不可用');
-  await expect(page.locator('.rating-panel').getByRole('button', { name: '重试评分' })).toBeVisible();
+  await expect(page.locator('.rating-panel .rating-load-error')).toContainText('评分加载失败');
+  await expect(page.locator('.rating-panel').getByRole('button', { name: '重试加载评分' })).toBeVisible();
   await expect(page.locator('.detail-rating-row .rating-badge-score')).toHaveText('—');
   await expect(page.locator('.detail-rating-row .rating-badge-score')).not.toHaveText('0.0');
 });

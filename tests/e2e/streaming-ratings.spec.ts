@@ -22,7 +22,7 @@ test('来源返回不可用时保留同一作品和来源的已有评分，恢�
   const updated = page.waitForResponse(response => /\/api\/anime\/[^/]+\/ratings$/.test(new URL(response.url()).pathname));
   await refresh.click(); await updated; await expect(refresh).toBeEnabled();
   await expect(page.locator('.detail-rating-row .rating-badge-score')).toHaveText('8.3');
-  await expect(panel.locator('.rating-load-error')).toContainText('保留现有评分');
+  await expect(panel.locator('.rating-load-error')).toContainText('先显示之前的结果');
   changed = true; await refresh.click();
   await expect(page.locator('.detail-rating-row .rating-badge')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
   await expect(panel.locator('[data-provider="filmarks"] .rating-source-score')).toHaveText('暂不可用');
@@ -78,9 +78,9 @@ test('评分失败可以重试，显式关闭的 AniList 可查看说明', async
   await page.route(/\/api\/anime\/[^/]+\/ratings(?:\?.*)?$/, route => failed ? route.fulfill({ status: 503, json: { id: animeId(route), error: '评分来源暂不可用' } }) : route.fulfill({ json: { ...sample, id: animeId(route), score: 8.2, count: 3, sources: [...sample.sources.slice(0, 3), { ...sample.sources[3], score: null, votes: null, status: 'disabled' }] } }));
   await page.goto('/#/anime/bgm:1');
   const ratings = page.getByRole('region', { name: '作品评分', exact: true });
-  await expect(ratings.getByRole('button', { name: '重试评分', exact: true })).toBeVisible();
+  await expect(ratings.getByRole('button', { name: '重试加载评分', exact: true })).toBeVisible();
   failed = false;
-  await ratings.getByRole('button', { name: '重试评分', exact: true }).click();
+  await ratings.getByRole('button', { name: '重试加载评分', exact: true }).click();
   await expect(ratings.locator('[data-provider="anilist"]')).toContainText('未启用');
   await ratings.getByText('评分说明', { exact: true }).click();
   await expect(ratings.locator('.rating-explanation')).toContainText('AniList');
@@ -117,8 +117,8 @@ test('缺少可信网络时刻仍能查看原放送参考', async ({ page }) => 
   await useCatalogFixture(page, catalog);
   await page.goto('/#/anime/bgm:1');
   const facts = page.locator('.detail-facts');
-  await expect(facts.locator('div').filter({ has: page.getByText('默认播出时间', { exact: true }) })).toContainText('时间待定');
-  await expect(facts.locator('div').filter({ has: page.getByText('原放送参考', { exact: true }) })).toContainText('每星期一 21:00');
+  await expect(facts.locator('div').filter({ has: page.getByText('网络配信', { exact: true }) })).toContainText('时间待定');
+  await expect(facts.locator('div').filter({ has: page.getByText('原放送时间', { exact: true }) })).toContainText('每星期一 21:00');
 });
 
 test('详情合并同作多条常规配信时段并去重，特殊首发不覆盖常规周一和周五', async ({ page }) => {
@@ -131,7 +131,7 @@ test('详情合并同作多条常规配信时段并去重，特殊首发不覆�
   first.networkAiring = { platform: 'YouTube', regions: ['JP'], begin: premiere.anchor, rule: premiere, rules: [premiere, monday, friday, { ...monday }], sourceUrl: 'https://example.com' };
   await useCatalogFixture(page, catalog);
   await page.goto('/#/anime/bgm:1');
-  const schedule = page.locator('.detail-facts div').filter({ has: page.getByText('默认播出时间', { exact: true }) });
+  const schedule = page.locator('.detail-facts div').filter({ has: page.getByText('网络配信', { exact: true }) });
   await expect(schedule.locator('dd')).toHaveText('每星期一 15:00、每星期五 15:00');
   await expect(page.locator('.detail-airing-summary')).toContainText('每星期一 15:00、每星期五 15:00');
 });

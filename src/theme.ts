@@ -15,7 +15,7 @@ export function useTheme(notify: (text: string) => void) {
   function setTheme(value: ThemePreference) {
     preference.value = value; document.documentElement.dataset.themePreference = value;
     try { window.localStorage.setItem('anime-calendar:theme', value); }
-    catch { notify('主题已切换，但偏好未保存；下次打开将使用原设置。'); }
+    catch { notify('主题已切换，但保存失败'); }
   }
   onUnmounted(() => { media.removeEventListener('change', updateSystem); reduced.removeEventListener('change', updateMotion); });
   return { preference, theme, reducedMotion, setTheme };

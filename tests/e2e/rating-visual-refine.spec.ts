@@ -91,7 +91,7 @@ test('评分精修：主视觉、番表与海报只保留真实分数，详情�
   await expect(panel.locator('[data-provider="filmarks"] .rating-source-score')).toHaveText('4.2 / 5');
   await expect(panel.locator('[data-provider="anilist"] .rating-source-score')).toHaveText('86 / 100');
   await expect(panel.locator('[data-provider="mal"]')).toContainText('2,345 人评分');
-  await expect(panel.locator('[data-provider="filmarks"]')).toContainText('评分人数暂缺');
+  await expect(panel.locator('[data-provider="filmarks"]')).toContainText('人数未知');
 });
 
 test('评分精修：无评分的卡片不出现假零分，详情保留无分状态', async ({ page }) => {

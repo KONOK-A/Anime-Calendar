@@ -54,7 +54,7 @@ test('光帧：真实今日海报样板可收藏，保存失败保留未收藏�
   });
   await save.click();
   await expect(save).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('alert')).toContainText('未保存');
+  await expect(page.getByRole('alert')).toContainText('保存失败');
 });
 
 test('光帧：背景离屏和减少动态效果时暂停，恢复后可继续', async ({ page }) => {
@@ -133,7 +133,7 @@ test('光帧：目录初始化时背景装饰保持稳定，避免首屏布局�
   await useCatalogFixture(page, catalog, () => pending);
   await page.reload({ waitUntil: 'domcontentloaded' });
   try {
-    await expect(page.getByRole('heading', { name: '正在准备你的番表', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '正在准备番表', exact: true })).toBeVisible();
     await page.waitForTimeout(100);
   } finally { release(); }
   await expect(page.locator('.weekly-grid')).toBeVisible();

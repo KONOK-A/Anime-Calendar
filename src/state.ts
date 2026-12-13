@@ -23,9 +23,9 @@ function isAnimeRatings(value: unknown): value is AnimeRatings {
 const storage = { getItem: (key: string) => window.localStorage.getItem(key), setItem: (key: string, value: string) => window.localStorage.setItem(key, value) };
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
-  try { response = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }); } catch { throw new Error('无法连接服务，请稍后重试。'); }
+  try { response = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }); } catch { throw new Error('连不上服务器，请稍后再试'); }
   const value = await response.json();
-  if (!response.ok) throw Object.assign(new Error(value.error ?? `请求失败（${response.status}）`), { statusCode: response.status });
+  if (!response.ok) throw Object.assign(new Error(value.error ?? `服务暂时不可用（${response.status}）`), { statusCode: response.status });
   return value as T;
 }
 export function createAppState() {
@@ -77,11 +77,11 @@ export function createAppState() {
 
   function setWeeklyLayout(value: WeeklyLayout) {
     weeklyLayout.value = value;
-    try { storage.setItem('anime-calendar:weekly-layout', value); } catch { notify('布局已切换，但未保存。'); }
+    try { storage.setItem('anime-calendar:weekly-layout', value); } catch { notify('布局已切换，但保存失败'); }
   }
   function setCatalogColumns(value: CatalogColumns) {
     catalogColumns.value = value;
-    try { storage.setItem('anime-calendar:catalog-columns', String(value)); } catch { notify('列数已切换，但未保存。'); }
+    try { storage.setItem('anime-calendar:catalog-columns', String(value)); } catch { notify('列数已切换，但保存失败'); }
   }
 
   function notify(text: string, kind: 'info' | 'error' = 'info') { notice.value = { text, kind }; }
@@ -163,7 +163,7 @@ export function createAppState() {
           library.rememberWatchTitles(items.map(item => watchTitle(item, details.get(item.id)?.episodes)));
         } catch { failures++; }
       }
-      if (current() && failures) watchReferenceError.value = '部分参考放送暂时无法读取。';
+      if (current() && failures) watchReferenceError.value = '部分排期加载失败';
     } finally {
       if (referenceController === controller) { referenceController = undefined; watchReferenceLoading.value = false; }
     }
@@ -206,20 +206,20 @@ export function createAppState() {
       try {
         let response: Response;
         try { response = await fetch(request.url, { headers: !force && previous?.etag ? { 'if-none-match': previous.etag } : {}, signal: requestSignal }); }
-        catch { throw new Error(controller.signal.aborted ? '读取页面超时，请稍后重试。' : '无法连接服务，请稍后重试。'); }
+        catch { throw new Error(controller.signal.aborted ? '加载超时，请稍后再试' : '连不上服务器，请稍后再试'); }
         if (response.status === 304) {
           if (previous?.data.catalog) return { data: previous.data, etag: previous.etag };
           response = await fetch(request.url, { cache: 'reload', signal: requestSignal });
         }
         const value: unknown = await response.json();
         if (!response.ok) {
-          const error = new Error((value as { error?: string }).error ?? '读取页面资料失败，请稍后重试。');
+          const error = new Error((value as { error?: string }).error ?? '加载失败，请稍后再试');
           if (isCatalogView(value)) Object.assign(error, { appStatus: value.status });
           throw error;
         }
-        if (!isCurrentCatalogView(value)) throw new Error('页面资料格式无效，请稍后重试。');
+        if (!isCurrentCatalogView(value)) throw new Error('数据异常，请刷新重试');
         const scope = value.scope, wanted = request.scope;
-        if (scope.type !== wanted.type || scope.key !== wanted.key) throw new Error('页面资料范围不匹配，请重试。');
+        if (scope.type !== wanted.type || scope.key !== wanted.key) throw new Error('数据异常，请刷新重试');
         return { data: value, etag: response.headers.get('etag') };
       } finally { clearTimeout(timeout); controllers.delete(controller); }
     })().finally(() => { if (!signal) viewRequests.delete(key); });
@@ -293,7 +293,8 @@ export function createAppState() {
         if (status.value && !failure.error.appStatus) status.value.refreshing = false;
         viewError.value = failure.error.message;
         unresolvedIds.value = failures.flatMap(item => item.request.scope.type === 'items' ? item.request.scope.ids : []).filter(id => !catalog.value?.items.some(item => item.id === id) && !missingIds.value.includes(id));
-        notify(`${failure.error.message}${catalog.value ? ' 当前显示已有缓存。' : ''}`, 'error');
+        const message = failure.error.message.replace(/[。！]$/, '');
+        notify(catalog.value ? `${message}。先显示上次的结果。` : message, 'error');
       }
       loading.value = false;
       if (status.value?.refreshing && !pollTimer) pollTimer = setTimeout(poll, 1500);
@@ -347,17 +348,17 @@ export function createAppState() {
     const controller = new AbortController(), deadline = Date.now() + 180_000; controllers.add(controller);
     const current = () => !disposed && !controller.signal.aborted && ratingItemIdentity(ratingItem(id)) === identity && pendingRatings.get(id)?.controller === controller;
     const apply = (value: unknown) => {
-      if (!isAnimeRatings(value) || value.id !== id) throw new Error('评分资料格式或作品关联无效。');
+      if (!isAnimeRatings(value) || value.id !== id) throw new Error('数据异常，请刷新重试');
       if (!current()) return value;
       const previous = new Map(ratingSummaries.get(id)?.sources.map(source => [source.provider, source]));
       let retained = false;
       const sources = value.sources.map(source => {
         const old = previous.get(source.provider);
         if (source.status !== 'unavailable' || !source.url || old?.url !== source.url || old.status !== 'ready' || old.score === null) return source;
-        retained = true; return { ...old, error: source.error ?? '来源暂不可用，当前显示上次取得的评分。' };
+        retained = true; return { ...old, error: source.error ?? '站点暂不可用，先显示上次的评分' };
       });
       const data: AnimeRatings = retained ? { id, ...summarizeRatings(sources, undefined, value.revalidating === true), ...(value.retryAfterMs ? { retryAfterMs: value.retryAfterMs } : {}) } : value;
-      if (retained) ratingErrors.set(id, '部分来源暂不可用，已保留已有评分。'); else ratingErrors.delete(id);
+      if (retained) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
       const saved = { ...data, revalidating: false }; delete saved.retryAfterMs;
       void cache.write('ratings', id, saved, null);
@@ -384,9 +385,9 @@ export function createAppState() {
         nextConfirmation = Date.now() + 1000;
         latest = apply(await json(`/api/anime/${encodeURIComponent(id)}/ratings?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(18_000, deadline - Date.now())))]) }));
       }
-      if (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) ratingErrors.set(id, '部分来源暂未取得，可稍后重试。');
-    })().catch(error => {
-      if (current()) ratingErrors.set(id, `评分暂未更新：${(error as Error).message}`);
+      if (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) ratingErrors.set(id, '部分站点暂时没拿到评分，请稍后再试');
+    })().catch(() => {
+      if (current()) ratingErrors.set(id, '评分加载失败，请稍后再试');
     }).finally(() => { confirmations.delete(controller); controllers.delete(controller); if (pendingRatings.get(id)?.controller === controller) { pendingRatings.delete(id); ratingsLoading.delete(id); } });
     pendingRatings.set(id, { identity, controller, task }); return task;
   }
@@ -409,19 +410,19 @@ export function createAppState() {
         const data = value as AnimeDetail;
         if (!isAnimeDetail(value)) {
           if (value && typeof value === 'object' && data.rating === undefined && isAnimeDetail({ ...data, rating: null })) { if (!disposed) details.set(id, data); return; }
-          throw new Error('作品详情格式无效，请稍后重试。');
+          throw new Error('数据异常，请刷新重试');
         }
         if (!disposed) details.set(id, data);
         if (!data.detailError) void cache.write('details', id, { ...data, revalidating: false }, null);
         if (data.revalidating === true && relevant(id)) {
           confirmations.add(controller);
           const latest: unknown = await json(`/api/anime/${encodeURIComponent(id)}?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
-          if (!isAnimeDetail(latest) || latest.id !== id) throw new Error('作品详情格式无效，请稍后重试。');
+          if (!isAnimeDetail(latest) || latest.id !== id) throw new Error('数据异常，请刷新重试');
           if (!disposed && !controller.signal.aborted) details.set(id, latest);
           if (!latest.detailError && latest.revalidating !== true) void cache.write('details', id, latest, null);
         }
       } finally { confirmations.delete(controller); controllers.delete(controller); }
-    })().catch(error => { if (!disposed && activeController?.signal.reason !== 'route-changed') { if (error.statusCode === 404) missingDetails.add(id); detailErrors.set(id, `详情请求失败：${(error as Error).message}`); } }).finally(() => {
+    })().catch(error => { if (!disposed && activeController?.signal.reason !== 'route-changed') { if (error.statusCode === 404) missingDetails.add(id); detailErrors.set(id, '详情加载失败，请稍后再试'); } }).finally(() => {
       pending.delete(id); detailLoading.delete(id);
       if (!disposed && favorites.value.includes(id) && details.has(id)) rememberFavoriteItem(id);
       if (!disposed && !missingDetails.has(id) && relevant(id)) void loadRatings(id);
@@ -444,7 +445,7 @@ export function createAppState() {
       const url = `/api/anime/${encodeURIComponent(id)}/credits`;
       const data = await json<AnimeCredits>(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }); apply(data);
       if (data.revalidating === true && relevant(id)) { confirmations.add(controller); apply(await json<AnimeCredits>(`${url}?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })); }
-    })().catch(error => { if (!disposed && controller.signal.reason !== 'route-changed') creditsErrors.set(id, `补充资料请求失败：${(error as Error).message}`); }).finally(() => { confirmations.delete(controller); controllers.delete(controller); pendingCredits.delete(id); creditsLoading.delete(id); });
+    })().catch(() => { if (!disposed && controller.signal.reason !== 'route-changed') creditsErrors.set(id, '制作与配音信息加载失败，请稍后再试'); }).finally(() => { confirmations.delete(controller); controllers.delete(controller); pendingCredits.delete(id); creditsLoading.delete(id); });
     pendingCredits.set(id, task); return task;
   }
   async function loadCharacterNames(id: string, all = false): Promise<void> {
@@ -468,7 +469,7 @@ export function createAppState() {
         const url = `/api/anime/${encodeURIComponent(id)}/character-names?offset=${offset}`;
         const data = await json<CharacterNames>(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }); apply(data);
         if (data.revalidating === true && relevant(id)) { confirmations.add(controller); apply(await json<CharacterNames>(`${url}&wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })); }
-      })().catch(error => { if (!disposed && controller.signal.reason !== 'route-changed') characterNameErrors.set(id, `中文角色名获取失败：${(error as Error).message}`); }).finally(() => {
+      })().catch(() => { if (!disposed && controller.signal.reason !== 'route-changed') characterNameErrors.set(id, '中文角色名加载失败，请稍后再试'); }).finally(() => {
         confirmations.delete(controller); controllers.delete(controller);
         pendingNames.delete(key); if (![...pendingNames.keys()].some(key => key.startsWith(`${id}:`))) characterNamesLoading.delete(id);
       });
@@ -491,7 +492,7 @@ export function createAppState() {
   function setTimezone(zone: Timezone) {
     timezone.value = zone;
     browse.weekly.selectedDay = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now.value));
-    try { storage.setItem('anime-calendar:timezone', zone); } catch { notify('本次已切换时区，但浏览器未能保存显示偏好。'); }
+    try { storage.setItem('anime-calendar:timezone', zone); } catch { notify('时区已切换，但保存失败'); }
   }
   function downloadFavorites() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });

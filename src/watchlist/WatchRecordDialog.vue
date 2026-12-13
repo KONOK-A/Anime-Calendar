@@ -68,7 +68,7 @@ async function submit() {
   failure.value = false;
   const saved = await state.saveWatchRecord(props.id, patch, membership.value, originalMembership);
   busy.value = false;
-  if (saved) { state.notify('追番记录已保存。'); close(); }
+  if (saved) { state.notify('已保存'); close(); }
   else failure.value = true;
 }
 
@@ -100,8 +100,8 @@ onUnmounted(() => {
           <button type="button" class="watch-record-close" aria-label="关闭编辑" :disabled="busy" @click="close"><Icon name="close" :size="19" /></button>
         </header>
         <div class="watch-record-body">
-          <p v-if="!initialized" role="status">{{ state.watchStorageError.value ?? '正在读取追番记录…' }}</p>
-          <button v-if="!initialized && state.watchStorageError.value" type="button" class="button watch-record-retry" @click="state.ensureWatchLibrary">重试读取</button>
+          <p v-if="!initialized" role="status">{{ state.watchStorageError.value ?? '加载中…' }}</p>
+          <button v-if="!initialized && state.watchStorageError.value" type="button" class="button watch-record-retry" aria-label="重试读取追番记录" @click="state.ensureWatchLibrary">重试</button>
           <fieldset v-if="initialized" class="watch-record-fields" :disabled="busy">
             <fieldset class="watch-record-wide watch-record-status">
               <legend>观看状态</legend>
@@ -116,7 +116,7 @@ onUnmounted(() => {
               <div class="watch-record-field watch-record-progress-caption">
                 <label for="watch-record-watched">已看集数</label>
                 <div v-if="episodes" class="watch-record-total">
-                  <small id="watch-record-total">条目收录 {{ episodes }} 集</small>
+                  <small id="watch-record-total">共 {{ episodes }} 集</small>
                   <span v-if="completion !== null" class="watch-record-track" aria-hidden="true"><i :style="{ width: `${completion}%` }" /></span>
                 </div>
               </div>
@@ -133,8 +133,8 @@ onUnmounted(() => {
                 <button v-if="plannedDate" type="button" class="watch-record-clear" aria-label="清空计划日期" title="清空计划日期" @click="clearPlanDate"><Icon name="close" :size="16" /></button>
               </div>
             </div>
-            <label class="watch-record-field"><span>个人评分</span><input v-model="score" type="number" inputmode="decimal" min="0.5" max="10" step="0.5" placeholder="满分 10" /></label>
-            <label class="watch-record-field watch-record-wide"><span>备注</span><textarea v-model="note" rows="3" :maxlength="WATCH_LIMITS.note" placeholder="留给自己的一点记录" /></label>
+            <label class="watch-record-field"><span>个人评分</span><input v-model="score" type="number" inputmode="decimal" min="0.5" max="10" step="0.5" placeholder="0.5–10" /></label>
+            <label class="watch-record-field watch-record-wide"><span>备注</span><textarea v-model="note" rows="3" :maxlength="WATCH_LIMITS.note" placeholder="感想、在哪看、看到哪……" /></label>
             <div v-if="state.watchlist.value.lists.length" class="watch-record-wide watch-record-memberships" role="group" aria-label="所属清单">
               <span>所属清单</span>
               <div class="watch-record-list-options"><label v-for="list in state.watchlist.value.lists" :key="list.id"><input v-model="membership" type="checkbox" :value="list.id" /><span>{{ list.name }}</span></label></div>
@@ -142,7 +142,7 @@ onUnmounted(() => {
           </fieldset>
         </div>
         <footer class="watch-record-actions">
-          <p v-if="failure" class="watch-record-error" role="alert">记录未保存，编辑内容已保留。请重试。</p>
+          <p v-if="failure" class="watch-record-error" role="alert">保存失败，已填写的内容还在，请重试。</p>
           <button type="button" class="button" :disabled="busy" @click="close">取消</button>
           <button type="submit" class="button primary" :disabled="!initialized || busy">{{ busy ? '保存中…' : '保存记录' }}</button>
         </footer>

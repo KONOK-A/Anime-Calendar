@@ -16,14 +16,14 @@ const providers = {
   filmarks: { name: 'Filmarks', maxScore: 5 },
   anilist: { name: 'AniList', maxScore: 100 },
 } as const;
-const statuses = { ready: '', unrated: '暂无评分', unlinked: '未关联', unavailable: '暂不可用', disabled: '未启用' };
+const statuses = { ready: '', unrated: '暂无评分', unlinked: '未匹配', unavailable: '暂不可用', disabled: '未启用' };
 
 export function ratingSourceRows(summary: RatingSummary | null | undefined): RatingSourceRow[] {
   return ratingProviders.map(provider => {
     const info = providers[provider], actual = summary?.sources.find(source => source.provider === provider);
     const source: ProviderRating = actual ?? { provider, score: null, maxScore: info.maxScore, votes: null, url: null, fetchedAt: null, status: 'unavailable' };
-    const note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 当前未启用，暂不参与综合评分。' : source.error || (!actual ? '该来源的评分资料尚未取得。' : '');
+    const note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 评分已关闭，不计入综合分。' : source.error || (!actual ? '暂时没有拿到这个站的评分。' : '');
     const score = source.score !== null && Number.isInteger(source.score) && source.maxScore !== 100 ? source.score.toFixed(1) : String(source.score);
-    return { ...source, name: info.name, scoreLabel: source.status === 'ready' && source.score !== null ? `${score} / ${source.maxScore}` : actual ? statuses[source.status] : '待获取', votesLabel: source.votes === null ? '评分人数暂缺' : `${source.votes.toLocaleString('zh-CN')} 人评分`, note };
+    return { ...source, name: info.name, scoreLabel: source.status === 'ready' && source.score !== null ? `${score} / ${source.maxScore}` : actual ? statuses[source.status] : '加载中', votesLabel: source.votes === null ? '人数未知' : `${source.votes.toLocaleString('zh-CN')} 人评分`, note };
   });
 }

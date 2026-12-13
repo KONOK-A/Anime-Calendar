@@ -38,7 +38,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
     if (snapshot.value && (!matches(snapshot.value, season, ids) || snapshotSignature !== wanted)) snapshot.value = null;
     loading.value = true; error.value = null; progress.value = { processed: 0, total: ids.length };
     let settle!: () => void; readyPromise = new Promise<void>(resolve => { settle = resolve; });
-    const limit = setTimeout(() => active.abort(new Error('评分读取超时，请稍后重试。')), 60_000);
+    const limit = setTimeout(() => active.abort(new Error('评分加载超时，请稍后再试')), 60_000);
     void (async () => {
       const stored = await cache.read('views', key, (value): value is SeasonRatings => isSeasonRatings(value) && value.entries.every(entry => ratingMatchesItem(entry.summary, byId.get(entry.id))));
       if (!current()) return;
@@ -47,8 +47,8 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
         const response = await fetcher(`/api/catalog/ratings?season=${encodeURIComponent(season)}`, { signal: AbortSignal.any([active.signal, AbortSignal.timeout(15_000)]) });
         const value: unknown = await response.json();
         if (!current()) return;
-        if (!response.ok) throw new Error((value as { error?: string }).error ?? '评分暂不可用，请稍后重试。');
-        if (!isSeasonRatings(value) || !matches(value, season, ids)) throw new Error('评分资料范围无效，请重试。');
+        if (!response.ok) throw new Error((value as { error?: string }).error ?? '评分加载失败，请稍后再试');
+        if (!isSeasonRatings(value) || !matches(value, season, ids)) throw new Error('评分数据异常，请刷新重试');
         progress.value = { processed: value.processed, total: value.total };
         if (complete(value) && (value.status !== 'loading' || !snapshot.value || !complete(snapshot.value)) && (!snapshot.value?.updatedAt || !value.updatedAt || Date.parse(value.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
           const old = new Map(snapshot.value?.entries.map(entry => [entry.id, entry]));
@@ -57,7 +57,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           snapshotSignature = wanted;
           void cache.write('views', key, snapshot.value, null); settle();
         }
-        if (value.status !== 'loading') { if (value.status === 'partial') error.value = '部分评分暂未取得，已保留可用评分。'; return; }
+        if (value.status !== 'loading') { if (value.status === 'partial') error.value = '部分评分暂时没拿到，已先显示其余结果'; return; }
         await new Promise<void>((resolve, reject) => {
           const done = () => { active.signal.removeEventListener('abort', abort); resolve(); };
           const timer = setTimeout(done, 1000);
@@ -66,7 +66,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
         });
       }
     })().catch(reason => {
-      if (round === version && active.signal.reason !== 'cancelled') error.value = active.signal.reason instanceof Error ? active.signal.reason.message : reason instanceof Error ? reason.message : '无法读取评分，请重试。';
+      if (round === version && active.signal.reason !== 'cancelled') error.value = active.signal.reason instanceof Error ? active.signal.reason.message : reason instanceof Error ? reason.message : '评分加载失败，请重试';
     }).finally(() => { clearTimeout(limit); if (round === version) loading.value = false; settle(); });
     return readyPromise;
   }

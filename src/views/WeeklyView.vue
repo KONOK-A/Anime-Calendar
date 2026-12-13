@@ -127,20 +127,20 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="weekly-page" aria-label="本周网络更新参考">
+  <section class="weekly-page" aria-label="本周番表">
     <FeaturedHero />
-    <div class="view-heading weekly-heading"><div><h1>本周番表<span class="heading-dot">.</span></h1><p>{{ days[0]?.short }} — {{ days[6]?.short }}</p></div><div class="weekly-controls"><div class="weekly-layout-switch" role="group" aria-label="番表布局"><button aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button><button aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button></div><label class="checkbox-label"><input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />仅看收藏</label></div></div>
-    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary><Icon name="info" :size="14" />排期说明</summary><p>采用已收录的常规网络配信排期，含跨季续播。周期推算不代表平台已更新；未核实网络时间的作品列为待定。</p></details></div>
+    <div class="view-heading weekly-heading"><div><h1>本周番表<span class="heading-dot">.</span></h1><p>{{ days[0]?.short }} — {{ days[6]?.short }}</p></div><div class="weekly-controls"><div class="weekly-layout-switch" role="group" aria-label="番表布局"><button aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button><button aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button></div><label class="checkbox-label"><input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />只看追番</label></div></div>
+    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线；还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
     <div v-if="events.length" class="day-tabs" role="group" aria-label="选择日期"><button v-for="day in days" :key="day.key" :aria-label="`${day.name} ${day.short}`" :aria-pressed="selectedDay === day.key" :class="{ selected: selectedDay === day.key, today: today === day.key }" @click="selectedDay = day.key"><span>{{ day.name.slice(2) }}</span><strong>{{ day.day }}</strong></button></div>
     <div v-if="events.length" ref="calendarElement" class="weekly-grid" :data-layout="state.weeklyLayout.value">
       <section v-for="day in grouped" :key="day.key" class="day-column" :class="{ today: day.key === today, 'mobile-selected': day.key === selectedDay }" :data-day="day.key" :aria-label="day.name">
         <header class="day-heading"><div class="day-heading-date"><time :datetime="day.key"><strong>{{ day.day }}</strong><span class="day-month">{{ Number(day.key.slice(5, 7)) }}月</span></time><span>{{ day.name.replace('星期', '周') }}</span></div><div class="day-heading-meta"><span>{{ day.entries.length }} 条</span><small v-if="day.key === today">今天</small></div></header>
-        <div class="day-entries" @scroll.passive="horizontalScrolled" @pointerdown.passive="cancelHorizontalRestore" @touchstart.passive="cancelHorizontalRestore"><AnimeCard v-for="event in day.entries" :key="`${event.animeId}-${event.at}`" :anime="items.get(event.animeId)!" :event="event" compact lightframe /><div v-if="!day.entries.length" class="day-empty"><span>—</span><p>{{ onlyFavorites ? '暂无收藏排期' : '暂无参考排期' }}</p></div></div>
+        <div class="day-entries" @scroll.passive="horizontalScrolled" @pointerdown.passive="cancelHorizontalRestore" @touchstart.passive="cancelHorizontalRestore"><AnimeCard v-for="event in day.entries" :key="`${event.animeId}-${event.at}`" :anime="items.get(event.animeId)!" :event="event" compact lightframe /><div v-if="!day.entries.length" class="day-empty"><span>—</span><p>{{ onlyFavorites ? '这天没有追番排期' : '这天没有排期' }}</p></div></div>
       </section>
     </div>
     <div v-else class="week-empty">
       <span class="week-empty-icon"><Icon name="calendar" :size="18" /></span>
-      <p>{{ onlyFavorites ? '本周暂无收藏排期' : '本周暂无参考排期' }}</p>
+      <p>{{ onlyFavorites ? '本周没有追番排期' : '本周没有排期' }}</p>
       <button v-if="onlyFavorites" class="button" type="button" @click="showAllEvents">查看全部排期</button>
     </div>
     <section v-if="pending.length" class="pending-section"><div class="section-heading"><h2>排期待定 <span>{{ pending.length }}</span></h2></div><div class="pending-links"><a v-for="anime in pending" :key="anime.id" :href="`#/anime/${anime.id}`">{{ anime.title }}<Icon name="chevron" :size="14" /></a></div></section>

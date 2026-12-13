@@ -25,9 +25,9 @@ async function toggleSaved() {
 async function copyTitle() {
   try {
     await navigator.clipboard.writeText(props.anime.title);
-    state.notify('片名已复制。');
+    state.notify('已复制片名');
   } catch {
-    state.notify('未能复制片名，可在详情页手动复制。', 'error');
+    state.notify('复制失败，可到详情页手动复制', 'error');
   }
 }
 const detail = computed(() => state.details.get(props.anime.id));
@@ -40,7 +40,7 @@ const eventNote = computed(() => {
   return props.event.note || (props.event.status === 'cancelled' ? '本次休播' : '');
 });
 const nextLabel = computed(() => {
-  if (!props.nextEvent) return '14天内暂无排期';
+  if (!props.nextEvent) return '14 天内没有排期';
   const key = dateKey(props.nextEvent.at, state.timezone.value), today = dateKey(state.now.value, state.timezone.value);
   const day = key === today ? '今天' : `${Number(key.slice(5, 7))}月${Number(key.slice(8))}日`;
   return `${day} ${formatClock(props.nextEvent.at, state.timezone.value)}`;
@@ -60,7 +60,7 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 <template>
   <article ref="element" class="anime-card" :data-anime-id="anime.id" :class="{ compact, cancelled: event?.status === 'cancelled', 'lightframe-schedule': lightframe, 'lightframe-poster': !compact && !showNextAiring, 'lightframe-collection': showNextAiring }" @pointermove="pointer.move" @pointerleave="pointer.reset">
     <span v-if="framed" class="card-edge-glow" aria-hidden="true" />
-    <div v-if="event" class="event-time"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><RatingBadge v-if="compact && ratingSummary?.score != null" class="card-rating compact-rating" :summary="ratingSummary" /><span v-if="event.status === 'cancelled' || event.basis !== 'estimated'" class="basis" :class="{ official: event.basis === 'official', hiatus: event.status === 'cancelled' }">{{ event.status === 'cancelled' ? '休播' : event.basis === 'official' ? '公告' : '来源排期' }}</span></div>
+    <div v-if="event" class="event-time"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><RatingBadge v-if="compact && ratingSummary?.score != null" class="card-rating compact-rating" :summary="ratingSummary" /><span v-if="event.status === 'cancelled' || event.basis !== 'estimated'" class="basis" :class="{ official: event.basis === 'official', hiatus: event.status === 'cancelled' }">{{ event.status === 'cancelled' ? '休播' : event.basis === 'official' ? '官方公告' : '单次放送' }}</span></div>
     <a :href="`#/anime/${anime.id}`" :aria-label="`查看${anime.title}${showcase ? '海报' : ''}详情`" :title="anime.originalTitle === anime.title ? anime.title : `${anime.title} / ${anime.originalTitle}`" class="anime-link" />
     <button ref="saveButton" class="save-card" :class="{ saved }" :aria-label="`${saved ? '取消追番' : '追番'}${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /></button>
     <div class="anime-card-body">
@@ -73,7 +73,7 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
         <p v-if="!compact && anime.originalTitle !== anime.title" class="original-title" :title="anime.originalTitle">{{ anime.originalTitle }}</p>
         <div class="card-tags"><span class="card-type">{{ anime.type.toUpperCase() }}</span><span v-if="adaptation" class="card-adaptation">{{ adaptation }}</span><span v-if="event && anime.season !== state.currentSeason.value" class="continuing">续播</span><span v-if="!event && !showNextAiring" class="card-begin">{{ beginDate.replaceAll('-', '.') }}</span></div>
       </div>
-      <div v-if="showNextAiring" class="next-airing" :class="{ pending: !nextEvent }"><span><Icon name="clock" :size="13" />{{ nextEvent ? '下次放送' : '排期参考' }}</span><p v-if="nextEvent"><span class="next-date">{{ nextLabel.split(' ')[0] }}</span>{{ ' ' }}<time :datetime="nextEvent.at">{{ formatClock(nextEvent.at, state.timezone.value) }}</time></p><p v-else>{{ nextLabel }}</p><small v-if="nextEvent" class="next-weekday">{{ nextWeekday }}<span v-if="nextEvent.basis !== 'estimated'"> · {{ nextEvent.basis === 'official' ? '公告' : '来源排期' }}</span></small></div>
+      <div v-if="showNextAiring" class="next-airing" :class="{ pending: !nextEvent }"><span><Icon name="clock" :size="13" />下次放送</span><p v-if="nextEvent"><span class="next-date">{{ nextLabel.split(' ')[0] }}</span>{{ ' ' }}<time :datetime="nextEvent.at">{{ formatClock(nextEvent.at, state.timezone.value) }}</time></p><p v-else>{{ nextLabel }}</p><small v-if="nextEvent" class="next-weekday">{{ nextWeekday }}<span v-if="nextEvent.basis !== 'estimated'"> · {{ nextEvent.basis === 'official' ? '官方公告' : '单次放送' }}</span></small></div>
     </div>
     <div v-if="eventNote" class="event-footnote">{{ eventNote }}</div>
   </article>

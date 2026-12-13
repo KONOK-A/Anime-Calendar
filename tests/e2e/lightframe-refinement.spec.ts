@@ -56,7 +56,7 @@ test('主视觉精修：长短标题切换不重叠，时间和入口跟随新�
   await expect(hero.locator('.frame-airing time')).toHaveText('20:00');
   await expect(hero.getByRole('link', { name: '打开今日作品详情', exact: true })).toHaveAttribute('href', '#/anime/bgm:2');
   await expect(hero.locator('.hero-poster:not([inert])')).toHaveAttribute('href', '#/anime/bgm:2');
-  await expect(hero.getByRole('button', { name: '追番今日作品', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(hero.getByRole('button', { name: '追番 放课后的音符', exact: true })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('主视觉精修：省略的长标题可以直接打开完整作品标题', async ({ page }) => {

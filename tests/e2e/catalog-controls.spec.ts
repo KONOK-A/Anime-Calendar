@@ -144,5 +144,5 @@ test('异常列数偏好使用默认值，保存失败仍可切换并提示', as
   await page.getByRole('button', { name: '每行显示5部', exact: true }).click();
   await expect(page.getByRole('button', { name: '每行显示5部', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await page.locator('.catalog-page .poster-grid').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(5);
-  await expect(page.getByRole('status')).toContainText('未保存');
+  await expect(page.getByRole('status')).toContainText('保存失败');
 });

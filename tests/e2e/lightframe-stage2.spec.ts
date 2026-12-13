@@ -66,7 +66,7 @@ test('阶段二：多部追番使用宽屏双列和手机单列，保留无排�
   await expect(grid.locator('.anime-card')).toHaveCount(4);
   const columns = await grid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(info.project.name === 'mobile' ? 1 : 2);
-  await expect(grid.locator('[data-anime-id="bgm:4"]')).toContainText('14天内暂无排期');
+  await expect(grid.locator('[data-anime-id="bgm:4"]')).toContainText('14 天内没有排期');
   await expect(grid.locator('[data-anime-id="bgm:2"] .next-airing')).toContainText('今天 20:00');
 });
 
@@ -109,9 +109,9 @@ test('阶段二：连续提示关闭后回到最近操作的控件', async ({ pa
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) { if (key === 'anime-calendar:favorites:v1') throw new DOMException('blocked', 'QuotaExceededError'); original.call(this, key, value); };
   });
-  const save = page.getByRole('button', { name: '追番今日作品', exact: true });
+  const save = page.getByRole('button', { name: '追番 放课后的音符', exact: true });
   await save.click();
-  await expect(page.getByRole('alert')).toContainText('未保存');
+  await expect(page.getByRole('alert')).toContainText('保存失败');
   await page.getByRole('button', { name: '关闭提示', exact: true }).click();
   await expect(save).toBeFocused();
 });

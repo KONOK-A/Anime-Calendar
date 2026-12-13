@@ -76,7 +76,7 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   await expect(summary).toBeVisible();
   await expect(pageNumber).toHaveText('1 / 250');
   await expect.poll(() => new Set(batches.flat()).size, { timeout: 15_000 }).toBe(total);
-  await expect(page.getByText('正在补齐作品资料，搜索结果会陆续更新。')).toHaveCount(0);
+  await expect(page.getByText('正在加载作品信息，搜索结果会陆续补全。')).toHaveCount(0);
 
   const initialBatches = batches.length;
   expect(batches.flat()).toHaveLength(total);
@@ -139,6 +139,6 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   await expect(rows).toHaveCount(1);
   await expect(match.getByRole('heading', { name: '远星旧卷', exact: true })).toBeVisible();
   await expect(match.getByText('已看 1 集', { exact: true })).toBeVisible();
-  await expect(match.getByText('资料暂不可用', { exact: false })).toBeVisible();
+  await expect(match.getByText('资料加载失败', { exact: false })).toBeVisible();
   expect(batches.slice(initialBatches).flat()).toEqual([oldId]);
 });

@@ -10,7 +10,7 @@ export class DataCache {
   private warned = false;
   constructor(private notify: (text: string) => void, private storage: CacheStorage | undefined = globalThis.caches, private now: () => number = Date.now) {}
   private key(kind: CacheKind, key: string) { return new Request(new URL(`/__anime_calendar_cache__/v1/${kind}/${encodeURIComponent(key)}`, globalThis.location?.origin ?? 'http://127.0.0.1').href); }
-  private warn() { this.disabled = true; if (!this.warned) { this.warned = true; this.notify('加速缓存未保存，当前仍可正常使用。'); } }
+  private warn() { this.disabled = true; if (!this.warned) { this.warned = true; this.notify('本地缓存不可用，打开速度可能稍慢'); } }
   private valid<T>(value: unknown, validate: (data: unknown) => data is T): value is CachedData<T> {
     if (!value || typeof value !== 'object') return false;
     const record = value as Partial<CachedData<unknown>>;

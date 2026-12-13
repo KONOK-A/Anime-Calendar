@@ -12,10 +12,10 @@ test('番表到详情、收藏、刷新保留与仅看收藏', async ({ page }, 
   await expect(page.getByRole('heading', { name: '星旅', exact: true })).toBeVisible();
   await expect(page.getByText('这是测试中的作品简介', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: '加入追番', exact: true }).click();
-  await expect(page.getByRole('button', { name: '已在追番', exact: true })).toBeVisible();
-  await page.reload(); await expect(page.getByRole('button', { name: '已在追番', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '已追番', exact: true })).toBeVisible();
+  await page.reload(); await expect(page.getByRole('button', { name: '已追番', exact: true })).toBeVisible();
   await page.getByRole('link', { name: '本周番表', exact: true }).click();
-  await page.getByRole('checkbox', { name: '仅看收藏' }).check();
+  await page.getByRole('checkbox', { name: '只看追番' }).check();
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: '星期一', exact: false }).click();
   await expect(page.getByRole('link', { name: '查看星旅详情' }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: '查看放课后的音符详情' })).toHaveCount(0);
@@ -31,7 +31,7 @@ test('季度别名搜索、类型过滤、待定作品与详情直达', async ({
   await expect(page.getByRole('link', { name: '查看尚未定时的故事详情' })).toBeVisible();
   await expect(page.getByRole('link', { name: '查看星旅详情' })).toHaveCount(0);
   await page.goto('/#/anime/bgm:2'); await expect(page.getByRole('heading', { name: '放课后的音符', exact: true })).toBeVisible();
-  await page.goto('/#/anime/bgm:999'); await expect(page.getByText('当前目录未收录该作品。', { exact: false })).toBeVisible();
+  await page.goto('/#/anime/bgm:999'); await expect(page.getByText('当前目录未收录这部作品', { exact: false })).toBeVisible();
 });
 
 test('时区切换使深夜作品跨日移动，封面失败有占位且没有横向溢出', async ({ page }, testInfo) => {
@@ -50,13 +50,13 @@ test('备份导入合并去重，无效备份不损坏收藏，允许移除失�
   const backup = { version: 1, exportedAt: '2026-10-29T00:00:00Z', favorites: ['bgm:1', 'bgm:1', 'bd:orphan'] };
   await page.getByLabel('导入追番备份').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   const confirm = page.getByRole('dialog', { name: '预览备份' });
-  await expect(confirm).toContainText('新增收藏');
+  await expect(confirm).toContainText('新增追番');
   await confirm.getByRole('button', { name: '合并导入', exact: true }).click();
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
   await expect(page.getByRole('link', { name: '查看星旅详情' })).toHaveCount(1);
   await expect(page.locator('.watch-entry[data-anime-id="bd:orphan"]')).toBeVisible();
   await page.getByLabel('导入追番备份').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{broken') });
-  await expect(page.getByRole('alert')).toContainText('现有记录未改动');
+  await expect(page.getByRole('alert')).toContainText('原有数据没有改动');
   await expect(page.getByRole('link', { name: '查看星旅详情' })).toHaveCount(1);
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: '导出备份' }).click(); expect((await download).suggestedFilename()).toMatch(/anime-calendar/);
   await page.getByRole('button', { name: '移除bd:orphan' }).click();
@@ -90,7 +90,7 @@ test('刷新状态请求断线后仍可重试，不会永久禁用刷新', async
   await page.route('**/api/refresh', route => route.fulfill({ json: { ...status, refreshing: true } }));
   await page.route('**/api/status', route => route.abort('failed'));
   await page.getByRole('button', { name: '刷新数据', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('无法连接服务');
+  await expect(page.getByRole('alert')).toContainText('连不上服务器');
   await expect(page.getByRole('button', { name: '刷新数据', exact: true })).toBeEnabled();
   await page.unroute('**/api/status'); await page.unroute('**/api/refresh');
   await page.getByRole('button', { name: '刷新数据', exact: true }).click();
@@ -101,9 +101,9 @@ test('详情首次连接失败会说明错误并允许就地重试', async ({ pa
   await page.route('**/api/anime/**', route => route.abort('failed'));
   // A fresh document avoids the home page's deliberately reusable detail cache.
   await page.goto('/?detail-error=cold#/anime/bgm:1');
-  await expect(page.getByText('详情请求失败', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: '重试详情', exact: true })).toBeVisible();
-  await page.unroute('**/api/anime/**'); await page.getByRole('button', { name: '重试详情', exact: true }).click();
+  await expect(page.getByText('详情加载失败', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试加载作品详情', exact: true })).toBeVisible();
+  await page.unroute('**/api/anime/**'); await page.getByRole('button', { name: '重试加载作品详情', exact: true }).click();
   await expect(page.getByText('这是测试中的作品简介', { exact: false })).toBeVisible();
 });
 
@@ -119,7 +119,7 @@ test('目录不可用时仍能查看收藏ID和导出备份', async ({ page }) =
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
   const orphan = page.locator('.watch-entry[data-anime-id="bd:orphan"]');
   await expect(orphan).toBeVisible();
-  await expect(page.getByRole('heading', { name: '暂时无法读取的收藏', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '加载失败的作品', exact: true })).toBeVisible();
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: '导出备份', exact: true }).click(); expect((await download).suggestedFilename()).toMatch(/anime-calendar/);
   await orphan.getByRole('button', { name: '移除bd:orphan' }).click(); await expect(orphan).toHaveCount(0);
 });
@@ -142,7 +142,7 @@ test('采用周六网络时段，卡片展示作品来源，详情保留平台�
   await title.scrollIntoViewIfNeeded();
   const box = (await title.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(page.getByText('采用平台', { exact: true })).toBeVisible();
+  await expect(page.getByText('配信平台', { exact: true })).toBeVisible();
   await expect(page.locator('.detail-facts')).toContainText('哔哩哔哩');
   await expect(page.locator('.detail-facts')).toContainText('星期六 20:00');
   await expect(page.locator('.detail-facts')).toContainText('星期一 22:30');
@@ -171,14 +171,14 @@ test('详情展示制作阵容与角色CV，原文默认折叠、切换作品后
 test('角色资料连接失败显示重试，未收录时给出空状态', async ({ page }) => {
   await page.route('**/api/anime/*/credits', route => route.abort('failed'));
   await page.goto('/#/anime/bgm:1');
-  await expect(page.getByText('补充资料请求失败', { exact: false })).toBeVisible();
+  await expect(page.getByText('制作与配音信息加载失败', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: '星旅', exact: true })).toBeVisible();
   await page.unroute('**/api/anime/*/credits');
-  await page.getByRole('button', { name: '重试制作与配音资料', exact: true }).click();
+  await page.getByRole('button', { name: '重试加载制作与配音信息', exact: true }).click();
   await expect(page.locator('.cast-list').first()).toContainText('声优0');
   await page.goto('/#/anime/bgm:2');
-  await expect(page.getByText('暂未收录主要角色的配音信息。', { exact: true })).toBeVisible();
-  await expect(page.getByText('暂未收录制作资料。', { exact: true })).toBeVisible();
+  await expect(page.getByText('暂无角色与配音信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('暂无制作人员信息', { exact: true })).toBeVisible();
 });
 
 test('基础详情失败后重试会补齐infobox主创，不被先返回的补充资料遮住', async ({ page }) => {
@@ -187,9 +187,9 @@ test('基础详情失败后重试会补齐infobox主创，不被先返回的补�
     return route.abort('failed');
   });
   await page.goto('/#/anime/bgm:1'); await page.reload();
-  await expect(page.getByRole('button', { name: '重试详情', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试加载作品详情', exact: true })).toBeVisible();
   await expect(page.locator('.staff-list')).toContainText('导演甲');
-  await page.unroute('**/api/anime/**'); await page.getByRole('button', { name: '重试详情', exact: true }).click();
+  await page.unroute('**/api/anime/**'); await page.getByRole('button', { name: '重试加载作品详情', exact: true }).click();
   await expect(page.getByText('这是测试中的作品简介', { exact: false })).toBeVisible();
   await expect(page.locator('.staff-list')).toContainText('音乐家丁');
   await expect(page.locator('.staff-list')).not.toContainText('过期音乐名');

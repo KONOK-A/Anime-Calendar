@@ -126,9 +126,8 @@ const match = computed(() => {
 const sortHint = computed(() => {
   const ids = match.value;
   if (!ids.length) return '';
-  if (browse.sort === 'recent') return ids.some(id => recordTimes.value.has(id)) ? '最近编辑的记录优先' : '暂无追番记录，按最近加入排列';
-  if (browse.sort === 'date') return ids.some(id => records.value.get(id)?.plannedDate) ? '计划日期从早到晚，未安排的排在后面' : '暂无计划日期，按最近加入排列';
-  if (browse.sort === 'added') return '最近收藏的作品优先';
+  if (browse.sort === 'recent' && !ids.some(id => recordTimes.value.has(id))) return '还没有记录，按加入时间排列';
+  if (browse.sort === 'date' && !ids.some(id => records.value.get(id)?.plannedDate)) return '还没有计划日期，按加入时间排列';
   return '';
 });
 const pages = computed(() => Math.max(1, Math.ceil(match.value.length / WATCHLIST_PAGE_SIZE)));
@@ -138,7 +137,7 @@ const listMotion = useListMotion(entries, () => pageIds.value.join(','));
 const listTitle = computed(() => activeList.value && browse.section === 'lists' ? activeList.value.name : navigation.value.find(item => item.id === browse.section)?.label ?? '全部作品');
 const visibleGroups = computed(() => browse.section !== 'archive' ? [{ label: '', ids: pageIds.value }] : [
   { label: '已归档的作品', ids: pageIds.value.filter(id => savedIds.value.has(id)) },
-  { label: '已取消收藏的记录', ids: pageIds.value.filter(id => !savedIds.value.has(id)) },
+  { label: '取消追番后保留的记录', ids: pageIds.value.filter(id => !savedIds.value.has(id)) },
 ].filter(group => group.ids.length));
 const prioritized = computed(() => {
   if (visibleList.value) return pageIds.value;
@@ -344,7 +343,7 @@ async function applyPanel() {
       case 'import': ok = await state.applyWatchBackup(value.preview); break;
     }
     if (!ok) {
-      panelError.value = state.notice.value?.kind === 'error' ? state.notice.value.text : '未保存，请重试。';
+      panelError.value = state.notice.value?.kind === 'error' ? state.notice.value.text : '保存失败，请重试。';
       return;
     }
     if ('ids' in value) selected.value = new Set();
@@ -359,19 +358,19 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
     <header class="view-heading collection-heading watchlist-heading">
       <div>
         <h1 id="watchlist-heading" ref="heading" tabindex="-1">我的追番<span class="heading-dot">.</span></h1>
-        <p><span>{{ state.favorites.value.length }} 部收藏</span><span class="watch-header-divider" aria-hidden="true" /><span>{{ watchingCount }} 部在看</span></p>
+        <p><span>共追 {{ state.favorites.value.length }} 部</span><span class="watch-header-divider" aria-hidden="true" /><span>在看 {{ watchingCount }} 部</span></p>
       </div>
       <div class="backup-buttons watch-backup">
         <label class="button import-label" title="导入备份"><Icon name="upload" :size="16" /><span class="watch-backup-label">导入备份</span><input ref="fileInput" type="file" accept=".json,application/json" aria-label="导入追番备份" @change="importFile" /></label>
         <button class="button" type="button" aria-label="导出备份" title="导出备份" @click="state.downloadWatchBackup"><Icon name="download" :size="16" /><span class="watch-backup-label">导出备份</span></button>
         <details ref="exportOptions" class="watch-export-options" @keydown.esc.stop.prevent="closeExportOptions(true)" @focusout="exportFocusOut">
           <summary class="button" aria-label="备份选项" title="备份选项"><span aria-hidden="true">···</span></summary>
-          <div><p>追番数据保存在当前浏览器。</p><button type="button" class="text-button" @click="state.downloadFavorites(); closeExportOptions(true)">导出仅收藏备份</button></div>
+          <div><p>数据只保存在当前浏览器里，换设备请用备份迁移。</p><button type="button" class="text-button" @click="state.downloadFavorites(); closeExportOptions(true)">只导出追番列表</button></div>
         </details>
       </div>
     </header>
 
-    <div v-if="state.watchStorageError.value" class="watch-notice"><Icon name="info" :size="17" /><span role="status">{{ state.watchStorageError.value }}</span><button type="button" class="button" @click="state.ensureWatchLibrary">重试读取记录</button></div>
+    <div v-if="state.watchStorageError.value" class="watch-notice"><Icon name="info" :size="17" /><span role="status">{{ state.watchStorageError.value }}</span><button type="button" class="button" aria-label="重试读取追番记录" @click="state.ensureWatchLibrary">重试</button></div>
     <div class="watchlist-shell">
       <aside class="watch-sidebar" aria-label="追番工作区">
         <nav class="watch-nav" aria-label="我的追番分区">
@@ -385,13 +384,13 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
           <button v-for="list in lists.slice(0, 12)" :key="list.id" class="watch-side-list" type="button" :aria-current="browse.section === 'lists' && browse.listId === list.id ? 'page' : undefined" @click="show('lists', list.id)">
             <Icon :name="list.pinned ? 'star' : 'bookmark'" :size="14" /><span :title="list.name">{{ list.name }}</span><small>{{ listMembers(list.id).length }}</small>
           </button>
-          <p v-if="!lists.length">把想补的作品放进同一份清单。</p>
+          <p v-if="!lists.length">还没有清单</p>
           <button v-if="lists.length > 12" type="button" class="text-button" @click="show('lists')">查看全部清单</button>
         </div>
       </aside>
 
       <div class="watch-workspace">
-        <div v-if="!state.watchReady.value" role="status" class="collection-loading watch-notice"><Icon name="refresh" :size="17" class="spinning" />正在读取追番记录…</div>
+        <div v-if="!state.watchReady.value" role="status" class="collection-loading watch-notice"><Icon name="refresh" :size="17" class="spinning" />加载中…</div>
         <template v-else>
           <div v-if="browse.section === 'lists' && lists.length" class="watch-mobile-lists"><WatchSelect :model-value="browse.listId" :options="listChoices" label="选择清单" icon="bookmark" @update:model-value="show('lists', $event)" /></div>
           <section v-if="browse.section === 'plan'" class="watch-plan" aria-labelledby="watch-plan-heading">
@@ -403,10 +402,10 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
               <span v-if="reference.length" class="watch-update-count">{{ reference.length }} 部有排期</span>
             </header>
             <div v-if="state.watchReferenceError.value" class="watch-notice" role="status"><span>{{ state.watchReferenceError.value }}</span><button type="button" class="text-button" @click="state.retryWatchCatalog">重试</button></div>
-            <p v-else-if="state.watchReferenceLoading.value && !reference.length" class="watch-notice" role="status"><Icon name="refresh" :size="16" class="spinning" />正在读取排期…</p>
+            <p v-else-if="state.watchReferenceLoading.value && !reference.length" class="watch-notice" role="status"><Icon name="refresh" :size="16" class="spinning" />正在加载排期…</p>
             <div v-else-if="!reference.length" class="watch-blank">
               <span class="watch-blank-icon"><Icon name="calendar" :size="23" /></span>
-              <h3>{{ savedIds.size ? '未来七天暂无收藏作品的更新排期' : '还没有收藏作品' }}</h3>
+              <h3>{{ savedIds.size ? '未来 7 天没有追番排期' : '还没有追番' }}</h3>
               <p v-if="!savedIds.size"><a href="#/season" class="text-button">去季度目录看看</a></p>
             </div>
             <section v-for="[day, ids] in referenceGroups" :key="day" class="watch-plan-day">
@@ -436,7 +435,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
                 <button type="button" class="button watch-list-edit" :aria-label="`编辑${list.name}清单`" :disabled="!localEditable" @click="open({ kind: 'list', list })">编辑</button>
               </article>
             </div>
-            <div v-else class="watch-blank"><span class="watch-blank-icon"><Icon name="grid" :size="27" /></span><h3>还没有自定义清单</h3><p>给补番计划、系列作品或想重看的番剧留一份清单。</p></div>
+            <div v-else class="watch-blank"><span class="watch-blank-icon"><Icon name="grid" :size="27" /></span><h3>还没有自定义清单</h3><p>可以把补番计划、同系列作品或想重看的番放进同一个清单。</p></div>
           </template>
 
           <section v-else class="watch-library" aria-labelledby="watch-library-heading">
@@ -459,7 +458,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
                 <button v-for="status in WATCH_STATUSES" :key="status" type="button" :aria-pressed="browse.status === status" @click="browse.status = status">{{ WATCH_STATUS_LABELS[status] }}</button>
               </div>
             </div>
-            <p v-if="indexing" class="collection-loading watch-indexing" role="status"><Icon name="refresh" :size="15" class="spinning" />正在补齐作品资料，搜索结果会陆续更新。</p>
+            <p v-if="indexing" class="collection-loading watch-indexing" role="status"><Icon name="refresh" :size="15" class="spinning" />正在加载作品信息，搜索结果会陆续补全。</p>
             <div class="watch-result-bar">
               <div class="watch-result-summary">
                 <span role="status">{{ match.length }} 部作品</span>
@@ -498,10 +497,10 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
               <span class="watch-blank-icon"><Icon :name="hasFilters ? 'search' : 'bookmark'" :size="27" /></span>
               <h3 v-if="hasFilters && indexing">正在查找匹配的作品</h3>
               <h3 v-else-if="hasFilters">没有符合条件的作品</h3>
-              <h3 v-else-if="browse.section === 'inbox'">收藏已整理完毕</h3>
+              <h3 v-else-if="browse.section === 'inbox'">全部追番都已加入清单</h3>
               <h3 v-else-if="browse.section === 'lists'">清单里还没有作品</h3>
               <h3 v-else-if="browse.section === 'archive'">暂时没有归档记录</h3>
-              <h3 v-else>还没有追番作品</h3>
+              <h3 v-else>还没有追番</h3>
               <p v-if="!hasFilters && browse.section === 'lists'"><button class="text-button" type="button" @click="show('all')">从全部作品中加入</button></p>
               <p v-else-if="!hasFilters && browse.section === 'all'"><a class="text-button" href="#/season">去季度目录看看</a></p>
             </div>
@@ -514,12 +513,12 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
 
           <div v-if="browse.section !== 'plan' && (catalogIssue.failed.length || catalogIssue.missing.length)" class="watch-catalog-notices">
             <section v-if="catalogIssue.missing.length" class="watch-notice-group" aria-labelledby="watch-missing-heading">
-              <div><h3 id="watch-missing-heading">暂时无法关联的收藏</h3><p>{{ catalogIssue.missing.length }} 部作品暂未收录，个人记录已保留。</p></div>
+              <div><h3 id="watch-missing-heading">找不到的作品</h3><p>有 {{ catalogIssue.missing.length }} 部作品已不在目录中，你的记录都还在。</p></div>
               <button v-if="browse.section !== 'all'" type="button" class="text-button" @click="show('all')">查看全部作品</button>
             </section>
             <section v-if="catalogIssue.failed.length" class="watch-notice-group" aria-labelledby="watch-failed-heading">
-              <div><h3 id="watch-failed-heading">暂时无法读取的收藏</h3><p>{{ catalogIssue.failed.length }} 部作品资料读取失败，仍可编辑个人记录。</p></div>
-              <button type="button" class="text-button" @click="state.retryWatchCatalog">重试获取</button>
+              <div><h3 id="watch-failed-heading">加载失败的作品</h3><p>有 {{ catalogIssue.failed.length }} 部作品加载失败，记录仍可编辑。</p></div>
+              <button type="button" class="text-button" @click="state.retryWatchCatalog">重试</button>
             </section>
           </div>
         </template>
@@ -538,11 +537,11 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
             <template v-if="action.kind === 'list'">
               <p v-if="action.ids?.length">新建清单并加入 {{ action.ids.length }} 部作品。</p>
               <label>清单名称<input v-model="listName" type="text" required :maxlength="WATCH_LIMITS.listName" placeholder="例如：秋天补番" /></label>
-              <label>简介<textarea v-model="listDescription" rows="3" :maxlength="WATCH_LIMITS.listDescription" placeholder="这份清单想收录哪些作品？" /></label>
+              <label>简介<textarea v-model="listDescription" rows="3" :maxlength="WATCH_LIMITS.listDescription" placeholder="选填" /></label>
               <label class="checkbox-label watch-list-pin-choice"><input v-model="listPinned" type="checkbox" /><span>置顶清单</span></label>
             </template>
             <p v-else-if="action.kind === 'delete-list'">删除「{{ action.list.name }}」后，作品及其观看记录仍会保留。</p>
-            <p v-else-if="action.kind === 'clear'">清除「{{ name(action.id) }}」的状态、进度、计划日期、个人评分、备注和清单归属。已有收藏会保留。</p>
+            <p v-else-if="action.kind === 'clear'">将清除「{{ name(action.id) }}」的观看状态、进度、计划日期、评分、备注并移出清单，但仍会保留在追番列表里。</p>
             <template v-else-if="action.kind === 'assign'">
               <p class="watch-panel-description">为 {{ action.ids.length }} 部作品选择清单。</p>
               <fieldset class="watch-choice-group watch-list-choices" :disabled="busy" aria-label="选择清单">
@@ -566,8 +565,8 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
             </template>
             <p v-else-if="action.kind === 'archive'">将 {{ action.ids.length }} 部作品移到归档，可以随时恢复。</p>
             <template v-else-if="action.kind === 'import'">
-              <p>{{ action.preview.version === 1 ? '收藏备份' : '完整追番备份' }}已通过检查，合并后保留已有记录。</p>
-              <dl class="watch-import-counts"><div><dt>新增收藏</dt><dd>{{ action.preview.addedFavorites }}</dd></div><div><dt>新增记录</dt><dd>{{ action.preview.addedRecords }}</dd></div><div><dt>新增清单</dt><dd>{{ action.preview.addedLists }}</dd></div><div><dt>保留本机记录</dt><dd>{{ action.preview.conflicts }}</dd></div></dl>
+              <p>{{ action.preview.version === 1 ? '旧版备份（仅追番列表）' : '完整备份' }}可以导入，冲突项保留本机记录。</p>
+              <dl class="watch-import-counts"><div><dt>新增追番</dt><dd>{{ action.preview.addedFavorites }}</dd></div><div><dt>新增记录</dt><dd>{{ action.preview.addedRecords }}</dd></div><div><dt>新增清单</dt><dd>{{ action.preview.addedLists }}</dd></div><div><dt>冲突（保留本机）</dt><dd>{{ action.preview.conflicts }}</dd></div></dl>
             </template>
             <p v-if="panelError" class="watch-panel-error" role="alert">{{ panelError }}</p>
           </div>

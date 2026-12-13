@@ -30,7 +30,7 @@ describe('跨页面评分展示', () => {
     expect(rows.map(row => [row.provider, row.scoreLabel, row.votesLabel])).toEqual([
       ['bangumi', '8.0 / 10', '1,234 人评分'],
       ['mal', '8.2 / 10', '2,345 人评分'],
-      ['filmarks', '4.2 / 5', '评分人数暂缺'],
+      ['filmarks', '4.2 / 5', '人数未知'],
       ['anilist', '86 / 100', '3,456 人评分'],
     ]);
   });
@@ -49,7 +49,7 @@ describe('跨页面评分展示', () => {
     expect(rows).toHaveLength(4);
     expect(rows[0]?.scoreLabel).toBe('暂无评分');
     expect(rows[0]?.votesLabel).toBe('0 人评分');
-    expect(rows[1]?.scoreLabel).toBe('待获取');
+    expect(rows[1]?.scoreLabel).toBe('加载中');
     expect(rows[3]?.scoreLabel).toBe('未启用');
     expect(rows[3]?.note).toContain('AniList');
     expect(ratingSourceRows(null).every(row => row.score === null)).toBe(true);

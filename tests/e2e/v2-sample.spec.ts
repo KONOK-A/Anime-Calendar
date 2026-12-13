@@ -27,7 +27,7 @@ test('V2：偏好存储失败仍切换主题并报告未保存', async ({ page }
   });
   await page.getByRole('combobox', { name: '页面主题' }).selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('status')).toContainText('未保存');
+  await expect(page.getByRole('status')).toContainText('保存失败');
 });
 
 test('V2：详情返回来源并在刷新后恢复目录筛选', async ({ page }) => {
@@ -72,7 +72,7 @@ test('V2：追番卡显示下一次参考排期并区分未知排期', async ({ 
   await expect(today).not.toContainText('预计');
   await expect(nextWeek).toContainText('11月2日');
   await expect(nextWeek).toContainText('23:30');
-  await expect(grid.locator('[data-anime-id="bgm:4"] .next-airing')).toContainText('14天内暂无排期');
+  await expect(grid.locator('[data-anime-id="bgm:4"] .next-airing')).toContainText('14 天内没有排期');
   await page.getByRole('combobox', { name: '显示时区' }).selectOption('Asia/Tokyo');
   await expect(nextWeek).toContainText('11月3日');
   await expect(nextWeek).toContainText('00:30');
@@ -113,15 +113,15 @@ test('V2：浏览偏好损坏或不可写时仍可操作并报告未保存', asy
   await page.addInitScript(() => sessionStorage.setItem('anime-calendar:browse:v1', '{broken'));
   await page.reload();
   await expect(page.getByRole('heading', { name: '本周番表', exact: false })).toBeVisible();
-  await expect(page.getByRole('status')).toContainText('无法恢复');
+  await expect(page.getByRole('status')).toContainText('未能恢复');
   await page.evaluate(() => {
     sessionStorage.removeItem('anime-calendar:browse:v1');
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) { if (key === 'anime-calendar:browse:v1') throw new DOMException('blocked', 'QuotaExceededError'); original.call(this, key, value); };
   });
-  await page.getByRole('checkbox', { name: '仅看收藏' }).check();
-  await expect(page.getByRole('checkbox', { name: '仅看收藏' })).toBeChecked();
-  await expect(page.getByRole('status')).toContainText('未保存');
+  await page.getByRole('checkbox', { name: '只看追番' }).check();
+  await expect(page.getByRole('checkbox', { name: '只看追番' })).toBeChecked();
+  await expect(page.getByRole('status')).toContainText('保存失败');
 });
 
 test('V2：详情首屏可直接定位播放平台', async ({ page }) => {
@@ -153,7 +153,7 @@ test('V2：窄屏与七日视图切换、键盘入口和图片故障仍可使用
   await page.reload();
   await expect(page.getByRole('region', { name: '今日作品' })).toContainText('放课后的音符');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: '跳转到内容', exact: true })).toBeFocused();
+  await expect(page.getByRole('link', { name: '跳到正文', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('#content')).toBeFocused();
   await expect(page.getByRole('heading', { name: '本周番表', exact: false })).toBeVisible();
@@ -197,12 +197,12 @@ test('V2：今日作品手动切换保持稳定且遵循收藏候选', async ({ 
     await hero.getByRole('button', { name: '下一部今日作品' }).click();
     await expect(hero.getByRole('heading', { name: index % 2 ? '放课后的音符' : '星旅', exact: true })).toBeVisible();
   }
-  await hero.getByRole('button', { name: '取消今日追番' }).click();
+  await hero.getByRole('button', { name: '取消追番 放课后的音符' }).click();
   await expect(hero.getByRole('heading', { name: '星旅', exact: true })).toBeVisible();
   await expect(hero.getByRole('button', { name: '下一部今日作品' })).toHaveCount(0);
   for (const [id, at] of [['bgm:1', '2026-10-29T05:00:00Z'], ['bgm:2', '2026-10-29T12:00:00Z'], ['bgm:3', '2026-10-29T06:00:00Z']]) snapshot.overrides.events.push({ animeId: id, at, status: 'cancelled', sourceUrl: 'https://example.com' });
   await page.reload();
-  await expect(hero).toContainText('今日暂无参考排期');
+  await expect(hero).toContainText('今天没有排期');
 });
 
 test('V2：主视觉离开视口或减少动效时暂停环境动画', async ({ page }) => {
@@ -226,8 +226,8 @@ test('V2：近期排期仍在读取时先显示加载状态', async ({ page }) =
   await page.goto('/#/favorites'); await page.reload();
   try {
     const plan = page.getByRole('region', { name: '近期排期', exact: true });
-    await expect(plan.getByRole('status')).toHaveText('正在读取排期…');
-    await expect(page.getByRole('heading', { name: '暂时无法关联的收藏' })).toHaveCount(0);
+    await expect(plan.getByRole('status')).toHaveText('正在加载排期…');
+    await expect(page.getByRole('heading', { name: '找不到的作品' })).toHaveCount(0);
   } finally { release(); }
   await expect(page.getByRole('link', { name: '查看星旅详情' })).toBeVisible();
 });

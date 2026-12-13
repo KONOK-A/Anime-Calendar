@@ -58,7 +58,7 @@ const ratingStatus = computed(() => {
   if (sort.value !== 'rating' || !matching.value.length) return '';
   if (!ratings.loading.value) return ratings.error.value ?? '';
   const { processed, total } = ratings.progress.value;
-  return `${usableRatings.value ? '正在更新评分' : '正在读取本季度评分'} · ${processed} / ${total}`;
+  return `${usableRatings.value ? '正在更新评分' : '正在加载评分'} ${processed}/${total}`;
 });
 const pages = computed(() => Math.max(1, Math.ceil(matching.value.length / 24))), visible = computed(() => matching.value.slice((page.value - 1) * 24, page.value * 24));
 watch([query, type, season, sort], (value, previous) => { if (value[2] === previous[2]) page.value = 1; });
@@ -105,7 +105,7 @@ async function changePage(value: number) {
       <div class="catalog-filters">
         <div class="search-field">
           <Icon name="search" :size="18" />
-          <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" aria-label="搜索作品" placeholder="搜索本季度作品" />
+          <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" aria-label="搜索作品" placeholder="搜索本季作品" />
           <a class="catalog-search-link" href="#/search" @click="carrySearch">全站搜索<Icon name="chevron" :size="13" /></a>
         </div>
         <select v-model="type" class="catalog-picker type-picker" aria-label="作品类型"><option value="">全部类型</option><option value="tv">TV 动画</option><option value="web">Web 动画</option></select>
@@ -123,21 +123,21 @@ async function changePage(value: number) {
         <div class="catalog-result-tools">
           <p class="catalog-result-meta">
             <span aria-live="polite">{{ hasFilters && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
-            <span>{{ displayedSort === 'rating' ? '评分从高到低' : sort === 'rating' && matching.length ? '当前按首播顺序' : '首播顺序' }}</span>
+            <span>{{ displayedSort === 'rating' ? '评分从高到低' : sort === 'rating' && matching.length ? (ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序') : '首播顺序' }}</span>
             <span v-if="pages > 1" class="catalog-mobile-page">{{ page }} / {{ pages }}</span>
           </p>
           <div class="rating-status">
             <span aria-live="polite">{{ ratingStatus }}</span>
-            <button v-if="ratingStatus && !ratings.loading.value" type="button" class="button" @click="retryRatings">稍后重试</button>
+            <button v-if="ratingStatus && !ratings.loading.value" type="button" class="button" @click="retryRatings">重试</button>
           </div>
           <CompactPagination v-if="pages > 1" class="catalog-quick-pagination" :page="page" :pages="pages" label="顶部作品分页" @change="page = $event" />
         </div>
       </div>
     <div v-if="visible.length" class="poster-grid" :data-density="state.catalogColumns.value" :style="{ '--catalog-columns': state.catalogColumns.value }"><AnimeCard v-for="anime in visible" :key="anime.id" :anime="anime" :summary-override="displayedSort === 'rating' ? summaries.get(anime.id) ?? null : undefined" /></div>
-    <div v-else-if="state.loading.value" class="empty-state" role="status"><Icon name="refresh" :size="28" class="spinning" /><h2>正在读取本季度作品…</h2></div>
-    <div v-else-if="state.viewError.value && !state.catalog.value" class="empty-state"><h2>暂时无法读取作品</h2><button class="button" @click="state.retryView">重试获取</button></div>
+    <div v-else-if="state.loading.value" class="empty-state" role="status"><Icon name="refresh" :size="28" class="spinning" /><h2>加载中…</h2></div>
+    <div v-else-if="state.viewError.value && !state.catalog.value" class="empty-state"><h2>作品加载失败</h2><button class="button" @click="state.retryView">重试</button></div>
     <div v-else-if="hasFilters && seasonItems.length" class="empty-state catalog-no-matches"><Icon name="search" :size="20" /><h2>没有匹配的作品</h2><button class="button" @click="clearFilters">清除筛选</button></div>
-    <div v-else class="empty-state"><Icon name="search" :size="36" /><h2>这个季度暂无数据</h2><button class="button" :disabled="state.status.value?.refreshing" @click="state.refresh">刷新数据</button></div>
+    <div v-else class="empty-state"><Icon name="search" :size="36" /><h2>这个季度还没有作品</h2><button class="button" :disabled="state.status.value?.refreshing" @click="state.refresh">刷新数据</button></div>
     </div>
     <nav v-if="pages > 1" class="pagination" aria-label="作品分页"><button class="button" :disabled="page <= 1" @click="changePage(page - 1)"><Icon name="back" :size="15" />上一页</button><span>{{ page }} / {{ pages }}</span><button class="button" :disabled="page >= pages" @click="changePage(page + 1)">下一页<Icon name="chevron" :size="15" /></button></nav>
   </section>

@@ -244,7 +244,7 @@ test('边界回归：时区与收藏记录独立，快速切换日期布局只�
   await timezone.selectOption('Asia/Tokyo');
   await settleStrip(strip);
   await expect.poll(async () => Math.abs((await position(strip)).left - 294)).toBeLessThan(3);
-  const favorites = page.getByRole('checkbox', { name: '仅看收藏' });
+  const favorites = page.getByRole('checkbox', { name: '只看追番' });
   await favorites.check();
   await expect(strip.locator('.anime-card')).toHaveCount(4);
   await settleStrip(strip);

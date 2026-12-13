@@ -21,9 +21,9 @@ test('窄桌面可切换番表密度，空收藏筛选可用键盘退出', async
   await expect(date).toHaveAttribute('aria-pressed', 'true');
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  const filter = page.getByRole('checkbox', { name: '仅看收藏' });
+  const filter = page.getByRole('checkbox', { name: '只看追番' });
   await filter.check();
-  await expect(page.getByText('本周暂无收藏排期', { exact: true })).toBeVisible();
+  await expect(page.getByText('本周没有追番排期', { exact: true })).toBeVisible();
   await expect(grid).toBeHidden();
   await expect(page.locator('.pending-links')).toContainText('尚未定时的故事');
 

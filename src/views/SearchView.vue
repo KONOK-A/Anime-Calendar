@@ -34,7 +34,7 @@ watch([term, () => search.page, () => state.status.value?.sources.catalog.fetche
       const data = await state.searchCatalog(value, requestedPage, controller.signal);
       if (current()) state.lastCatalogSearch.value = { query: value, requestedPage, result: data };
     } catch {
-      if (current()) error.value = '暂时无法搜索，请稍后重试。';
+      if (current()) error.value = '搜索失败，请稍后再试';
     } finally {
       if (current()) searching.value = false;
     }
@@ -61,7 +61,7 @@ function retrySearch() {
     <div class="catalog-search-field" role="search">
       <Icon name="search" :size="21" />
       <input ref="input" v-model="query" type="search" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT"
-        aria-label="搜索全站作品" placeholder="输入中文名、原名或别名" />
+        aria-label="搜索全站作品" placeholder="搜索中文名、日文原名或别名" />
       <button v-if="query" type="button" aria-label="清空搜索" title="清空搜索" @click="clearSearch"><Icon name="close" :size="17" /></button>
     </div>
     <div class="catalog-search-meta">
@@ -69,7 +69,7 @@ function retrySearch() {
       <CompactPagination v-if="pages > 1" :page="page" :pages="pages" label="搜索结果分页" @change="search.page = $event" />
     </div>
     <div v-if="error" class="inline-error catalog-search-error" role="alert">
-      <span>{{ error }}</span><button class="button" type="button" @click="retrySearch">重试搜索</button>
+      <span>{{ error }}</span><button class="button" type="button" @click="retrySearch">重试</button>
     </div>
     <ol v-if="result?.items.length" class="catalog-search-results" aria-label="搜索结果" :aria-busy="searching">
       <li v-for="item in result.items" :key="item.id">
@@ -82,7 +82,7 @@ function retrySearch() {
     </ol>
     <div v-else-if="result && !error" class="catalog-search-empty">
       <h2>没有找到匹配的作品</h2>
-      <p>试试缩短关键词，或换用原名搜索。</p>
+      <p>换个短一点的关键词，或者用日文原名试试。</p>
     </div>
   </section>
 </template>

@@ -45,7 +45,7 @@ test('访问优化：详情直达基础信息不等待简介和CV，未查询收
   await page.getByRole('link', { name: '我的追番', exact: true }).click();
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
   await expect(page.locator('.watch-library .anime-card')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: '暂时无法关联的收藏' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '找不到的作品' })).toHaveCount(0);
 });
 
 test('访问优化：缓存格式损坏后重新联网读取，不出现白屏', async ({ page }) => {
@@ -79,7 +79,7 @@ test('访问优化：304复用缓存正文，后台API断开仍保留已显示�
   await page.route('**/api/catalog/**', route => route.abort('failed'));
   await page.reload();
   await expect(page.locator('.day-column:visible .anime-card').first()).toBeVisible();
-  await expect(page.getByRole('alert')).toContainText('缓存');
+  await expect(page.getByRole('alert')).toContainText('先显示上次的结果');
 });
 
 test('访问优化：存储加速缓存失败不阻碍读取与保存追番', async ({ page }) => {
@@ -123,10 +123,10 @@ test('访问优化：大收藏分批并发不超过两路，查询完成前不�
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
   try {
     await expect.poll(() => batchSizes.length).toBeGreaterThan(0);
-    await expect(page.getByRole('heading', { name: '暂时无法关联的收藏' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '找不到的作品' })).toHaveCount(0);
   } finally { release(); }
-  await expect(page.getByText('30 部作品暂未收录，个人记录已保留。', { exact: true })).toBeVisible();
-  await expect(page.getByText('正在补齐作品资料，搜索结果会陆续更新。')).toHaveCount(0);
+  await expect(page.getByText('有 30 部作品已不在目录中，你的记录都还在。', { exact: true })).toBeVisible();
+  await expect(page.getByText('正在加载作品信息，搜索结果会陆续补全。')).toHaveCount(0);
   const cards = page.locator('.watch-library .collection-grid .anime-card');
   const links = page.locator('.watch-library .collection-grid a.anime-link');
   const pager = page.getByRole('navigation', { name: '追番分页', exact: true });
@@ -151,8 +151,8 @@ test('访问优化：请求失败的收藏显示读取失败，保留ID而不判
   await page.route('**/api/catalog/items?*', route => route.abort('failed'));
   await page.goto('/#/favorites');
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '暂时无法读取的收藏' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '暂时无法关联的收藏' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '加载失败的作品' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '找不到的作品' })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('anime-calendar:favorites:v1')!))).toEqual(['bgm:1', 'bd:orphan']);
 });
 
@@ -167,7 +167,7 @@ test('访问优化：基础接口一直不返回时结束等待并允许重新�
   try { await expect(page.getByRole('alert')).toContainText('超时'); }
   finally { release(); }
   await page.unroute('**/api/catalog/**');
-  await page.getByRole('button', { name: '重试获取', exact: true }).click();
+  await page.getByRole('button', { name: '重试', exact: true }).click();
   await expect(page.locator('.day-column:visible .anime-card').first()).toBeVisible();
 });
 
@@ -232,7 +232,7 @@ test('访问优化：同周同区但季度不同的响应被拒绝，已有缓�
     await route.fulfill({ json: view });
   });
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('范围不匹配');
+  await expect(page.getByRole('alert')).toContainText('数据异常');
   await expect(page.locator('.day-column:visible .anime-card').first()).toBeVisible();
 });
 

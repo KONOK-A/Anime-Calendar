@@ -99,7 +99,7 @@ function checkedRecord(raw: unknown): WatchRecord {
   if (typeof value.archived !== 'boolean' || value.plannedDate === undefined) throw new Error('观看记录格式无效。');
   const personalScore = value.personalScore;
   if (personalScore !== null && (typeof personalScore !== 'number' || personalScore < .5 || personalScore > 10 || !Number.isInteger(personalScore * 2))) {
-    throw new Error('个人评分须在 0.5 至 10 之间，以 0.5 为间隔。');
+    throw new Error('个人评分需在 0.5 到 10 之间，每次增减 0.5');
   }
   return {
     id: animeId(value.id), status: value.status as WatchStatus,
@@ -142,7 +142,7 @@ function checkedTitle(raw: unknown): WatchTitle {
     id, title: boundedText(value.title, maxTitle, '作品名').trim() || id,
     originalTitle: boundedText(value.originalTitle, maxTitle, '作品原名'),
     aliases: [...new Set(value.aliases.map(alias => boundedText(alias, maxTitle, '作品别名')))],
-    season, type: value.type, episodes: count(value.episodes, '条目收录集数', 1),
+    season, type: value.type, episodes: count(value.episodes, '总集数', 1),
   };
 }
 
@@ -179,16 +179,16 @@ export function validateWatchSnapshot(raw: unknown): WatchSnapshot {
 }
 
 function favoriteIds(value: unknown) {
-  if (!Array.isArray(value) || value.length > maxRecords || !value.every(validAnimeId)) throw new Error('备份收藏 ID 无效或超出数量限制。');
+  if (!Array.isArray(value) || value.length > maxRecords || !value.every(validAnimeId)) throw new Error('备份中的追番 ID 无效或超出上限');
   return [...new Set(value)];
 }
 
 export function parseWatchBackup(text: string): ParsedWatchBackup {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new Error('备份不是有效的 JSON 文件，现有记录未改动。'); }
+  try { raw = JSON.parse(text); } catch { throw new Error('这不是有效的 JSON 备份文件，原有数据没有改动'); }
   const value = object(raw);
   if (value.version === 1) return { version: 1, favorites: parseBackup(text, []), snapshot: emptyWatchSnapshot() };
-  if (value.version !== 2) throw new Error('备份版本不支持，现有记录未改动。');
+  if (value.version !== 2) throw new Error('不支持这个备份格式或版本，原有数据没有改动');
   isoTimestamp(value.exportedAt);
   return { version: 2, favorites: favoriteIds(value.favorites), snapshot: validateWatchSnapshot(value) };
 }

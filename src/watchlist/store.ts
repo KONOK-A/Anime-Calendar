@@ -45,21 +45,21 @@ export function createWatchStore() {
   }
 
   function open() {
-    if (closed) return Promise.reject(new Error('追番存储已关闭。'));
+    if (closed) return Promise.reject(new Error('本地数据读写失败，请刷新页面重试。'));
     if (opening) return opening;
     const task = new Promise<IDBDatabase>((resolve, reject) => {
-      if (typeof indexedDB === 'undefined') { reject(new Error('当前浏览器无法打开追番存储。')); return; }
+      if (typeof indexedDB === 'undefined') { reject(new Error('当前浏览器不支持本地存储。')); return; }
       const request = indexedDB.open(databaseName, 1);
       let blocked = false;
-      request.onblocked = () => { blocked = true; reject(new Error('追番存储暂时被其他标签页占用，请关闭旧页面后重试。')); };
+      request.onblocked = () => { blocked = true; reject(new Error('番时记在其他标签页里打开着，请关掉旧页面后重试。')); };
       request.onupgradeneeded = () => {
         if (closed || blocked) { request.transaction?.abort(); return; }
         for (const name of storeNames) request.result.createObjectStore(name, { keyPath: name === 'memberships' ? ['listId', 'animeId'] : 'id' });
       };
-      request.onerror = () => reject(request.error ?? new Error('无法打开追番存储。'));
+      request.onerror = () => reject(request.error ?? new Error('本地数据读写失败，请刷新页面重试。'));
       request.onsuccess = () => {
         const connection = request.result;
-        if (closed || blocked) { connection.close(); reject(new Error('无法打开追番存储。')); return; }
+        if (closed || blocked) { connection.close(); reject(new Error('本地数据读写失败，请刷新页面重试。')); return; }
         database = connection;
         const release = () => {
           if (database === connection) { database = undefined; opening = undefined; }
@@ -76,15 +76,15 @@ export function createWatchStore() {
 
   async function load(change?: Change): Promise<WatchSnapshot> {
     const connection = await open();
-    if (closed) throw new Error('追番存储已关闭。');
+    if (closed) throw new Error('本地数据读写失败，请刷新页面重试。');
     return new Promise((resolve, reject) => {
       const transaction = connection.transaction([...storeNames], change ? 'readwrite' : 'readonly');
       const rows = emptyWatchSnapshot();
       let remaining = storeNames.length, result: WatchSnapshot | undefined;
       let changed = false, error: unknown;
-      transaction.onabort = () => reject(error ?? transaction.error ?? new Error('追番存储事务已取消。'));
+      transaction.onabort = () => reject(error ?? transaction.error ?? new Error('本地数据读写失败，请刷新页面重试。'));
       transaction.oncomplete = () => {
-        if (!result) { reject(new Error('无法读取追番记录。')); return; }
+        if (!result) { reject(new Error('本地数据读写失败，请刷新页面重试。')); return; }
         if (changed) {
           try { broadcasts()?.postMessage('updated'); } catch { /* Refreshing the tab also reads the committed data. */ }
         }
@@ -110,14 +110,14 @@ export function createWatchStore() {
     if (!titles.length) return;
     const checked = validateWatchSnapshot({ ...emptyWatchSnapshot(), titles }).titles;
     const connection = await open();
-    if (closed) throw new Error('追番存储已关闭。');
+    if (closed) throw new Error('本地数据读写失败，请刷新页面重试。');
     // Catalog batches touch only public title metadata, so editing or loading a
     // large library does not rewrite its personal records for every request.
     return new Promise((resolve, reject) => {
       const transaction = connection.transaction('titles', 'readwrite');
       const store = transaction.objectStore('titles');
       let failure: Error | undefined;
-      transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('作品索引存储事务已取消。'));
+      transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('本地数据读写失败，请刷新页面重试。'));
       transaction.oncomplete = () => resolve();
       const size = store.count();
       size.onsuccess = () => {
@@ -127,7 +127,7 @@ export function createWatchStore() {
           lookup.onsuccess = () => {
             const previous = lookup.result as WatchTitle | undefined;
             if (!previous && ++count > WATCH_LIMITS.titles) {
-              failure = new Error('作品索引已达到存储数量上限。'); transaction.abort(); return;
+              failure = new Error('本地缓存的作品数量已达上限。'); transaction.abort(); return;
             }
             const merged = { ...title, episodes: title.episodes ?? previous?.episodes ?? null };
             if (!previous || JSON.stringify(previous) !== JSON.stringify(merged)) store.put(merged);

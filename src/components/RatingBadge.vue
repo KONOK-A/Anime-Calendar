@@ -6,7 +6,7 @@ import '../ratings.css';
 
 const props = withDefaults(defineProps<{ summary?: RatingSummary | null; variant?: 'card' | 'hero' | 'detail'; loading?: boolean }>(), { variant: 'card' });
 const available = computed(() => props.summary?.score !== null && props.summary?.score !== undefined);
-const label = computed(() => available.value ? `综合评分 ${props.summary!.score!.toFixed(1)} / 10` : props.loading ? '综合评分载入中' : '暂无综合评分');
+const label = computed(() => available.value ? `综合评分 ${props.summary!.score!.toFixed(1)} / 10` : props.loading ? '综合评分加载中' : '暂无综合评分');
 </script>
 <template>
   <span class="rating-badge" :class="[`rating-badge-${variant}`, { 'is-unrated': !available }]" :aria-label="label" :title="label">

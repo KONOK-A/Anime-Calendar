@@ -59,10 +59,10 @@ export function useBrowseState(notify: (text: string) => void) {
         state.seasons[season] = { query: typeof value.query === 'string' ? value.query.slice(0, 500) : '', type: value.type === 'tv' || value.type === 'web' ? value.type : '', page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 1, sort: value.sort === 'rating' ? 'rating' : 'premiere' };
       }
     }
-  } catch { notify('浏览状态无法恢复，当前操作仍可使用；本标签页的浏览偏好可能无法保存。'); }
+  } catch { notify('未能恢复上次的浏览位置'); }
   watch(state, () => {
     try { window.sessionStorage.setItem(key, JSON.stringify(state)); }
-    catch { if (!saveErrorShown) { saveErrorShown = true; notify('浏览位置和筛选未保存，当前标签页内仍可继续操作。'); } }
+    catch { if (!saveErrorShown) { saveErrorShown = true; notify('浏览位置和筛选保存失败，刷新后会重置'); } }
   }, { deep: true, flush: 'post' });
   return state;
 }

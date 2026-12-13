@@ -184,20 +184,20 @@ function menuToggled() {
         <p v-if="title?.originalTitle && title.originalTitle !== name && !reference" class="watch-original">{{ title.originalTitle }}</p>
         <div v-if="!reference" class="watch-entry-progress">
           <span>{{ record.watched === null ? '未记录进度' : `已看 ${record.watched} 集` }}</span>
-          <span v-if="episodeTotal !== null && episodeTotal > 0">条目收录 {{ episodeTotal }} 集</span>
+          <span v-if="episodeTotal !== null && episodeTotal > 0">共 {{ episodeTotal }} 集</span>
         </div>
         <progress v-if="!reference && measuredProgress" class="watch-progress-meter" :max="measuredProgress.total" :value="measuredProgress.value" aria-hidden="true" />
         <p v-if="record.plannedDate && !reference" class="watch-entry-plan"><Icon name="calendar" :size="14" /><span>计划观看</span><time :datetime="record.plannedDate">{{ record.plannedDate }}</time></p>
         <p v-if="record.note && !reference" class="watch-entry-note" :title="record.note">{{ record.note }}</p>
         <p v-if="record.personalScore !== null && !reference" class="watch-entry-personal">个人评分 {{ record.personalScore }} / 10</p>
-        <p v-if="availability" class="watch-entry-unavailable">{{ availability === 'missing' ? '暂未收录' : '资料暂不可用' }}<code v-if="title">{{ id }}</code></p>
-        <p v-else-if="!title" class="watch-entry-unavailable">{{ saved ? '正在匹配作品' : '作品资料暂缺' }}</p>
+        <p v-if="availability" class="watch-entry-unavailable">{{ availability === 'missing' ? '未收录' : '资料加载失败' }}<code v-if="title">{{ id }}</code></p>
+        <p v-else-if="!title" class="watch-entry-unavailable">{{ saved ? '正在加载信息…' : '缺少作品信息' }}</p>
       </div>
       <div v-if="next" class="next-airing watch-next-airing">
-        <span v-if="!reference">下次参考放送</span>
+        <span v-if="!reference">下次放送</span>
         <p><span>{{ nextDate }}</span> <time :datetime="next.at">{{ formatClock(next.at, state.timezone.value) }}</time></p>
       </div>
-      <p v-else-if="title && !reference" class="next-airing watch-next-empty">{{ airingEnded ? '已完结' : state.watchReferenceLoading.value ? '正在核对参考放送…' : state.watchReferenceError.value ? '参考放送暂不可用' : '14天内暂无排期' }}</p>
+      <p v-else-if="title && !reference" class="next-airing watch-next-empty">{{ airingEnded ? '已完结' : state.watchReferenceLoading.value ? '正在加载排期…' : state.watchReferenceError.value ? '排期加载失败' : '14 天内没有排期' }}</p>
     </component>
     <label v-if="selectable" class="watch-selection" :class="{ selected }">
       <input type="checkbox" :aria-label="`选择${name}`" :checked="selected" @change="emit('select', id)" />
@@ -212,12 +212,12 @@ function menuToggled() {
       <span class="watch-entry-announcement" role="status">{{ recordedCount === null ? '' : `${name}，已看 ${recordedCount} 集` }}</span>
       <button v-if="saved" type="button" :disabled="!editable" :aria-label="`编辑${name}追番记录`" @click="state.openWatchEditor(id, undefined, $event)">编辑</button>
       <button v-if="saved && record.plannedDate && !record.archived" type="button" :disabled="!editable" :aria-label="`调整${name}计划日期`" @click="state.openWatchEditor(id, 'date', $event)">改期</button>
-      <button v-if="saved && record.archived" type="button" :disabled="!editable" :aria-disabled="busy || undefined" @click="run(() => state.updateWatchRecords([id], { archived: false }))">恢复归档</button>
-      <button v-if="!saved" type="button" :aria-disabled="busy || undefined" @click="run(() => state.toggleFavorite(id))">重新收藏</button>
+      <button v-if="saved && record.archived" type="button" :disabled="!editable" :aria-disabled="busy || undefined" @click="run(() => state.updateWatchRecords([id], { archived: false }))">取消归档</button>
+      <button v-if="!saved" type="button" :aria-disabled="busy || undefined" @click="run(() => state.toggleFavorite(id))">重新追番</button>
       <details v-if="!record.archived || record.updatedAt || !saved" ref="menu" class="watch-entry-menu" @toggle="menuToggled" @keydown.esc.stop.prevent="closeMenu(true)" @focusout="menuFocusOut">
         <summary :aria-label="`${name}的更多操作`" title="更多操作" @click="menuActivated"><span aria-hidden="true">···</span></summary>
         <div ref="menuPanel" class="watch-entry-menu-body">
-          <button v-if="saved && !record.archived" type="button" :disabled="!editable" :aria-label="`将${name}加入清单`" @click="closeMenu(true); emit('assign', id)">加到清单</button>
+          <button v-if="saved && !record.archived" type="button" :disabled="!editable" :aria-label="`将${name}加入清单`" @click="closeMenu(true); emit('assign', id)">加入清单</button>
           <button v-if="saved && inList" type="button" :disabled="!editable" @click="closeMenu(true); emit('removeFromList', id)">移出清单</button>
           <button v-if="saved && !record.archived" type="button" :disabled="!editable" @click="closeMenu(true); run(() => state.updateWatchRecords([id], { archived: true }))">归档作品</button>
           <button v-if="record.updatedAt || !saved" type="button" :disabled="!editable" @click="closeMenu(true); emit('clear', id)">清除记录</button>

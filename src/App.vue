@@ -110,12 +110,12 @@ const route = computed(() => hash.value.replace(/^#/, ''));
 const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/search' ? 'search' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
 const animeId = computed(() => { try { return decodeURIComponent(route.value.slice('/anime/'.length)); } catch { return ''; } });
 const selectedSeason = computed(() => { const match = route.value.match(/^\/season\/(\d{4})\/([1-4])$/); return match ? `${match[1]}-${match[2]}` : undefined; });
-const sourceErrors = computed(() => state.status.value ? Object.entries(state.status.value.sources).filter(([, source]) => source.error).map(([name, source]) => `${name === 'catalog' ? '基础目录' : '在播名单'}：${source.error}`) : []);
+const sourceErrors = computed(() => state.status.value ? Object.entries(state.status.value.sources).filter(([, source]) => source.error).map(([name, source]) => `${name === 'catalog' ? '番剧目录' : '放送列表'}：${source.error}`) : []);
 const expired = computed(() => state.status.value ? Object.values(state.status.value.sources).some(source => source.fetchedAt && Date.parse(state.now.value) - Date.parse(source.fetchedAt) > 24 * 3_600_000) : false);
-function fetchedLabel(value: string | null | undefined) { return value ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value)) : '尚未获取'; }
+function fetchedLabel(value: string | null | undefined) { return value ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value)) : '未更新'; }
 </script>
 <template>
-  <a href="#content" class="skip-link" @click.prevent="skipToContent">跳转到内容</a>
+  <a href="#content" class="skip-link" @click.prevent="skipToContent">跳到正文</a>
   <div class="app-shell" @click.capture="rememberNavigation">
     <AmbientBackdrop />
     <SiteHeader :page="page" />
@@ -129,8 +129,8 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
             <Icon name="info" :size="19" /><span>{{ state.notice.value.text }}</span><button aria-label="关闭提示" @click="closeNotice"><Icon name="close" :size="16" /></button>
           </div>
         </Transition>
-        <div v-if="sourceErrors.length" class="source-error"><strong>部分数据更新失败，正在使用缓存。</strong><span v-for="message in sourceErrors" :key="message">{{ message }}</span><button class="text-button" :disabled="state.status.value?.refreshing" @click="state.refresh">重试获取</button></div>
-        <p v-if="expired" class="stale-note">数据超过24小时未更新，请刷新核对。</p>
+        <div v-if="sourceErrors.length" class="source-error"><strong>部分数据更新失败，先显示上次的结果。</strong><span v-for="message in sourceErrors" :key="message">{{ message }}</span><button class="text-button" :disabled="state.status.value?.refreshing" @click="state.refresh">重试</button></div>
+        <p v-if="expired" class="stale-note">数据已超过 24 小时未更新，建议刷新一下。</p>
         <Transition name="page" :duration="{ enter: 200, leave: 0 }" @before-leave="hideLeavingPage" @before-enter="showEnteringPage"><div :key="page" class="page-view">
         <FavoritesView v-if="page === 'favorites'" />
         <SeasonView v-else-if="page === 'season'" :key="selectedSeason ?? state.currentSeason.value" :season="selectedSeason" />
@@ -138,9 +138,9 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
         <DetailView v-else-if="page === 'detail'" :id="animeId" />
         <WeeklyView v-else-if="page === 'weekly' && state.catalog.value" />
         <div v-else-if="page === 'not-found'" class="empty-state"><h1>页面不存在</h1><a class="button" href="#/weekly">返回本周番表</a></div>
-        <div v-else class="empty-state initial-state"><Icon :name="state.status.value?.refreshing || state.loading.value ? 'refresh' : 'calendar'" :size="42" :class="{ spinning: state.status.value?.refreshing }" /><h1>{{ state.status.value?.refreshing || state.loading.value ? '正在准备你的番表' : '尚无可用数据' }}</h1><p>{{ state.status.value?.refreshing ? '首次获取需要联网。完成后会自动显示番表，稍后打开会优先使用本地缓存。' : '请确认可以连接数据源，然后点击重试获取。' }}</p><button class="button primary" :disabled="state.status.value?.refreshing" @click="state.status.value ? state.refresh() : state.initialize()">{{ state.status.value?.refreshing ? '正在获取…' : '重试获取' }}</button></div>
+        <div v-else class="empty-state initial-state"><Icon :name="state.status.value?.refreshing || state.loading.value ? 'refresh' : 'calendar'" :size="42" :class="{ spinning: state.status.value?.refreshing }" /><h1>{{ state.status.value?.refreshing || state.loading.value ? '正在准备番表' : '暂时没有数据' }}</h1><p>{{ state.status.value?.refreshing ? '第一次打开需要联网加载番剧数据，完成后会自动显示。之后再打开会优先使用本地缓存。' : '请检查网络连接后重试。' }}</p><button class="button primary" :disabled="state.status.value?.refreshing" @click="state.status.value ? state.refresh() : state.initialize()">{{ state.status.value?.refreshing ? '加载中…' : '重试' }}</button></div>
         </div></Transition>
-        <footer class="app-footer"><div class="footer-overview"><div class="footer-brand"><Icon name="calendar" :size="18" /><span>番时记</span></div><div class="footer-attribution">数据：<a href="https://bgm.tv" target="_blank" rel="noopener noreferrer">Bangumi</a><span> / </span><a href="https://github.com/bangumi-data/bangumi-data" target="_blank" rel="noopener noreferrer">bangumi-data</a><span> · </span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><span>（已整理）</span></div><details class="data-source"><summary>数据与来源</summary><div class="data-source-body"><dl><div><dt>目录获取</dt><dd>{{ fetchedLabel(state.status.value?.sources.catalog.fetchedAt) }}</dd></div><div><dt>在播名单获取</dt><dd>{{ fetchedLabel(state.status.value?.sources.calendar.fetchedAt) }}</dd></div></dl><p>采用网络配信时间；周期排期仅供参考，时间已过不代表平台已更新。播放与地区以平台为准。</p><p>目录经筛选及人工修正，历史收录不保证完整。</p><ul v-if="state.status.value?.warnings.length"><li v-for="warning in state.status.value.warnings" :key="warning">{{ warning }}</li></ul></div></details></div></footer>
+        <footer class="app-footer"><div class="footer-overview"><div class="footer-brand"><Icon name="calendar" :size="18" /><span>番时记</span></div><div class="footer-attribution">数据：<a href="https://bgm.tv" target="_blank" rel="noopener noreferrer">Bangumi</a><span> / </span><a href="https://github.com/bangumi-data/bangumi-data" target="_blank" rel="noopener noreferrer">bangumi-data</a><span> · </span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><span>（有修改）</span></div><details class="data-source"><summary>数据与来源</summary><div class="data-source-body"><dl><div><dt>番剧目录</dt><dd>{{ fetchedLabel(state.status.value?.sources.catalog.fetchedAt) }}</dd></div><div><dt>放送列表</dt><dd>{{ fetchedLabel(state.status.value?.sources.calendar.fetchedAt) }}</dd></div></dl><p>时间按网络配信整理并按周推算，仅供参考，到点不一定已上线。能否观看与地区限制以各平台为准。</p><p>目录经过筛选和人工校对，较早的作品可能收录不全。</p><ul v-if="state.status.value?.warnings.length"><li v-for="warning in state.status.value.warnings" :key="warning">{{ warning }}</li></ul></div></details></div></footer>
       </main>
     </div>
   </div>

@@ -37,7 +37,7 @@ export function useWatchLibrary(options: LibraryOptions) {
       watchlist.value = snapshot;
       watchStorageError.value = null;
     }).catch(() => {
-      if (!disposed && readGeneration === generation) watchStorageError.value = '暂时无法读取追番记录。请检查浏览器存储后重试。';
+      if (!disposed && readGeneration === generation) watchStorageError.value = '追番记录读取失败，请检查浏览器存储后重试';
     }).finally(() => {
       if (reading === task) reading = undefined;
       if (!disposed) watchReady.value = true;
@@ -76,8 +76,8 @@ export function useWatchLibrary(options: LibraryOptions) {
       publish(await store.mutate(change));
       return true;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : '浏览器存储暂不可用。';
-      notify(`未保存：${detail}`, 'error');
+      const detail = error instanceof Error ? error.message : '浏览器存储不可用';
+      notify(`保存失败：${detail}`, 'error');
       return false;
     }
   }
@@ -116,8 +116,8 @@ export function useWatchLibrary(options: LibraryOptions) {
     const id = input.id ?? crypto.randomUUID();
     return mutate(snapshot => {
       const existing = snapshot.lists.find(list => list.id === id);
-      if (input.id && !existing) throw new Error('该清单已移除。');
-      if (snapshot.lists.some(list => list.id !== id && nameKey(list.name) === nameKey(input.name))) throw new Error('已有同名清单。');
+      if (input.id && !existing) throw new Error('这个清单已删除');
+      if (snapshot.lists.some(list => list.id !== id && nameKey(list.name) === nameKey(input.name))) throw new Error('已有同名清单');
       const list: WatchList = { id, name: input.name.trim(), description: input.description.trim(), pinned: input.pinned, createdAt: existing?.createdAt ?? stamp() };
       const additions = [...new Set(input.memberIds ?? [])].map(animeId => ({ listId: id, animeId }));
       const memberships = [...snapshot.memberships, ...additions];
@@ -131,7 +131,7 @@ export function useWatchLibrary(options: LibraryOptions) {
 
   function addWatchListMembers(listId: string, ids: string[]) {
     return mutate(snapshot => {
-      if (!snapshot.lists.some(list => list.id === listId)) throw new Error('该清单已移除。');
+      if (!snapshot.lists.some(list => list.id === listId)) throw new Error('这个清单已删除');
       const existing = new Set(snapshot.memberships.filter(row => row.listId === listId).map(row => row.animeId));
       const additions = [...new Set(ids)].filter(id => !existing.has(id)).map(animeId => ({ animeId, listId }));
       return { ...snapshot, memberships: [...snapshot.memberships, ...additions] };
@@ -167,7 +167,7 @@ export function useWatchLibrary(options: LibraryOptions) {
           const retained = new Set([...favorites.value, ...watchlist.value.records.map(row => row.id), ...watchlist.value.memberships.map(row => row.animeId)]);
           await store.mergeTitles(queue.filter(title => retained.has(title.id)));
         } catch {
-          if (!disposed && !titleWriteWarning) { titleWriteWarning = true; notify('部分作品资料未能缓存。'); }
+          if (!disposed && !titleWriteWarning) { titleWriteWarning = true; notify('部分作品信息缓存失败'); }
         }
       });
     }, 120);
@@ -175,17 +175,17 @@ export function useWatchLibrary(options: LibraryOptions) {
 
   async function previewWatchBackup(file: File): Promise<WatchBackupPreview | null> {
     try {
-      if (file.size > maxBackupBytes) throw new Error('备份文件过大，现有记录未改动。');
+      if (file.size > maxBackupBytes) throw new Error('备份文件太大，原有数据没有改动');
       const backup = parseWatchBackup(await file.text());
       const existing = new Set(favorites.value);
       const addedFavorites = backup.favorites.filter(id => !existing.has(id)).length;
-      if (existing.size + addedFavorites > 30_000) throw new Error('合并后收藏超过数量限制。');
+      if (existing.size + addedFavorites > 30_000) throw new Error('导入后追番数量超出上限');
       if (backup.version === 1) return { ...backup, addedRecords: 0, conflicts: 0, addedLists: 0, addedFavorites };
       await ensureWatchLibrary();
       const { addedRecords, conflicts, addedLists } = mergeWatchBackup(await store.read(), backup.snapshot);
       return { ...backup, addedRecords, conflicts, addedLists, addedFavorites };
     } catch (error) {
-      notify(error instanceof Error ? error.message : '无法读取备份。', 'error');
+      notify(error instanceof Error ? error.message : '备份文件读取失败', 'error');
       return null;
     }
   }
@@ -196,7 +196,7 @@ export function useWatchLibrary(options: LibraryOptions) {
       await lock(async () => {
         const latest = readFavorites(storage);
         const next = [...new Set([...(latest.error ? favorites.value : latest.ids), ...backup.favorites])];
-        if (next.length > 30_000) throw new Error('合并后收藏超过数量限制。');
+        if (next.length > 30_000) throw new Error('导入后追番数量超出上限');
         if (backup.version === 2) {
           publish(await store.mutate(snapshot => mergeWatchBackup(snapshot, backup.snapshot).snapshot));
           recordsSaved = true;
@@ -205,10 +205,10 @@ export function useWatchLibrary(options: LibraryOptions) {
         if (!saved.saved) throw new Error(saved.error);
         favorites.value = next;
       });
-      notify(`备份已合并，当前共 ${favorites.value.length} 部追番。`);
+      notify(`导入完成，现在共追 ${favorites.value.length} 部`);
       return true;
     } catch (error) {
-      notify(recordsSaved ? '个人记录和清单已保存，收藏列表未保存。可用同一份备份重试。' : (error instanceof Error ? error.message : '备份未能保存。'), 'error');
+      notify(recordsSaved ? '记录和清单已导入，但追番列表保存失败，可以用同一份备份再试一次。' : (error instanceof Error ? error.message : '备份保存失败'), 'error');
       return false;
     }
   }
@@ -222,14 +222,14 @@ export function useWatchLibrary(options: LibraryOptions) {
       const retained = new Set([...ids.ids, ...snapshot.records.map(row => row.id), ...snapshot.memberships.map(row => row.animeId)]);
       const exported = { ...snapshot, titles: snapshot.titles.filter(title => retained.has(title.id)) };
       const backup = new Blob([exportWatchBackup(ids.ids, exported, at)], { type: 'application/json' });
-      if (backup.size > maxBackupBytes) throw new Error('完整备份超过 64 MiB。可先导出仅收藏备份。');
+      if (backup.size > maxBackupBytes) throw new Error('完整备份超过 64 MB，可以先只导出追番列表');
       const url = URL.createObjectURL(backup);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `anime-calendar-watchlist-${at.slice(0, 10)}.json`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) { notify(error instanceof Error ? error.message : '备份导出失败。', 'error'); }
+    } catch (error) { notify(error instanceof Error ? error.message : '备份导出失败', 'error'); }
   }
 
   onUnmounted(() => {

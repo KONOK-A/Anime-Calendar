@@ -13,7 +13,7 @@ test('保存记录的提示自动消失，焦点留在操作处', async ({ page 
   await dialog.getByLabel('已看集数', { exact: true }).fill('2');
   await dialog.getByRole('button', { name: '保存记录', exact: true }).click();
   const notice = page.locator('.notice');
-  await expect(notice).toHaveText('追番记录已保存。');
+  await expect(notice).toHaveText('已保存');
   await page.clock.fastForward(5_000);
   await expect(notice).toHaveCount(0, { timeout: 1_000 });
   await expect(editor).toBeFocused();
@@ -50,7 +50,7 @@ test('周表和季度卡片复制完整展示片名，点击不进入详情', as
     await page.evaluate(() => navigator.clipboard.writeText(''));
     await copy.click({ timeout: 1_500 });
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('星旅');
-    await expect(page.locator('.notice')).toContainText('片名已复制');
+    await expect(page.locator('.notice')).toContainText('已复制片名');
     await expect(page).toHaveURL(url);
     await expect(card.getByRole('button', { name: '追番星旅', exact: true })).toBeEnabled();
   }

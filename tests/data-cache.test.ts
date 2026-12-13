@@ -42,7 +42,7 @@ describe('页面数据加速缓存', () => {
     await cache.write('views', 'one', { title: '保留信息' }, null);
     await cache.write('details', 'two', { title: '角色' }, null);
     expect(await cache.read('views', 'one', valid)).toMatchObject({ data: { title: '保留信息' } });
-    expect(notices).toEqual(['加速缓存未保存，当前仍可正常使用。']);
+    expect(notices).toEqual(['本地缓存不可用，打开速度可能稍慢']);
   });
   it('损坏或格式版本不匹配的缓存不会作为页面数据恢复', async () => {
     const io = storage(), cache = new DataCache(() => {}, io.storage);

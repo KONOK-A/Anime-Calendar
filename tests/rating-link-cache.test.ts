@@ -47,7 +47,7 @@ describe('常规网络排期的页面缓存隔离', () => {
     await cached.put(new Request('http://127.0.0.1/__anime_calendar_cache__/v1/views/season%3A2026-4'), Response.json({ schemaVersion: 1, savedAt: Date.now(), etag: '"regular"', data: current }));
     await state.loadPage('#/season/2026/4');
     expect(state.catalog.value?.items[0]?.id).toBe('bgm:1');
-    await vi.waitFor(() => expect(state.viewError.value).toContain('重试'));
+    await vi.waitFor(() => expect(state.viewError.value).toContain('连不上服务器'));
   });
   it('已有 streaming 标记但缺少常规排期政策的持久缓存，在断网时不能恢复', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
@@ -60,7 +60,7 @@ describe('常规网络排期的页面缓存隔离', () => {
     await state.loadPage('#/season/2026/4');
     expect(state.catalog.value).toBeNull();
     expect(state.loading.value).toBe(false);
-    expect(state.viewError.value).toContain('重试');
+    expect(state.viewError.value).toContain('连不上服务器');
     expect(await cached.match(key)).toBeUndefined();
   });
   it('缺少常规排期政策的新响应不能重新展示旧会员排期', async () => {
@@ -68,7 +68,7 @@ describe('常规网络排期的页面缓存隔离', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(legacy)));
     const { state } = setup(); await state.loadPage('#/season/2026/4');
     expect(state.catalog.value).toBeNull();
-    expect(state.viewError.value).toContain('格式无效');
+    expect(state.viewError.value).toContain('数据异常');
   });
 });
 
