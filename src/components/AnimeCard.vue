@@ -11,10 +11,11 @@ import Icon from './Icon.vue';
 import RatingBadge from './RatingBadge.vue';
 import { animateSaved, usePointerLight } from '../motion';
 const props = defineProps<{ anime: Anime; ratingOverride?: AnimeRating | null; summaryOverride?: RatingSummary | null; event?: AiringEvent; compact?: boolean; showNextAiring?: boolean; nextEvent?: AiringEvent; lightframe?: boolean; showcase?: boolean }>();
-const state = useAppState(), element = ref<HTMLElement>();
+const state = useAppState(), element = ref<HTMLElement>(), glow = ref<HTMLElement>(), posterFrame = ref<HTMLElement>();
 const saveButton = ref<HTMLElement>();
 const framed = computed(() => !!(props.lightframe || props.showcase || !props.compact));
-const pointer = usePointerLight(element, () => framed.value);
+const tiltTarget = computed(() => !props.compact && !props.showNextAiring ? posterFrame.value : undefined);
+const pointer = usePointerLight(element, () => framed.value, { light: glow, tilt: tiltTarget });
 let feedback: Animation | undefined;
 watch(() => state.appearance.reducedMotion.value, reduced => { if (reduced) feedback?.cancel(); });
 async function toggleSaved() {
@@ -59,12 +60,12 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 </script>
 <template>
   <article ref="element" class="anime-card" :data-anime-id="anime.id" :class="{ compact, cancelled: event?.status === 'cancelled', 'lightframe-schedule': lightframe, 'lightframe-poster': !compact && !showNextAiring, 'lightframe-collection': showNextAiring }" @pointermove="pointer.move" @pointerleave="pointer.reset">
-    <span v-if="framed" class="card-edge-glow" aria-hidden="true" />
+    <span v-if="framed" ref="glow" class="card-edge-glow" aria-hidden="true" />
     <div v-if="event" class="event-time"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><RatingBadge v-if="compact && ratingSummary?.score != null" class="card-rating compact-rating" :summary="ratingSummary" /><span v-if="event.status === 'cancelled' || event.basis !== 'estimated'" class="basis" :class="{ official: event.basis === 'official', hiatus: event.status === 'cancelled' }">{{ event.status === 'cancelled' ? '休播' : event.basis === 'official' ? '官方公告' : '单次放送' }}</span></div>
     <a :href="`#/anime/${anime.id}`" :aria-label="`查看${anime.title}${showcase ? '海报' : ''}详情`" :title="anime.originalTitle === anime.title ? anime.title : `${anime.title} / ${anime.originalTitle}`" class="anime-link" />
     <button ref="saveButton" class="save-card" :class="{ saved }" :aria-label="`${saved ? '取消追番' : '追番'}${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /></button>
     <div class="anime-card-body">
-      <div class="poster-frame"><Poster :id="anime.id" :revision="detail?.detailFetchedAt" :size="compact ? 'thumb' : 'card'" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" /><RatingBadge v-if="!compact && ratingSummary?.score != null" class="card-rating" :summary="ratingSummary" /></div>
+      <div ref="posterFrame" class="poster-frame"><Poster :id="anime.id" :revision="detail?.detailFetchedAt" :size="compact ? 'thumb' : 'card'" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" /><RatingBadge v-if="!compact && ratingSummary?.score != null" class="card-rating" :summary="ratingSummary" /></div>
       <div class="card-copy">
         <div class="card-title-row">
           <h3 :title="anime.title">{{ anime.title }}</h3>
@@ -103,7 +104,8 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 .anime-card .card-tags>.card-begin{display:inline-flex;align-items:center;height:20px;padding:2px 0;color:var(--muted);font-size:inherit;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .anime-card.lightframe-poster{padding:var(--poster-inset,8px) var(--poster-inset,8px) 0;border-radius:20px;border:1px solid var(--line);background:linear-gradient(150deg,var(--surface),color-mix(in srgb,var(--surface) 92%,var(--accent)));box-shadow:0 10px 24px -15px color-mix(in srgb,var(--accent) 30%,transparent),inset 0 1px 0 var(--surface-glint);overflow:hidden;transition:transform .18s cubic-bezier(.22,1,.36,1),border-color .18s,box-shadow .18s}
 .lightframe-poster .anime-card-body{display:flex;flex-direction:column;height:100%}
-.lightframe-poster .poster-frame{border-radius:12px;overflow:hidden;position:relative;aspect-ratio:5/7;transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s ease-out}
+.lightframe-poster .poster-frame{border-radius:12px;overflow:hidden;position:relative;aspect-ratio:5/7;transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s cubic-bezier(.22,1,.36,1)}
+.lightframe-poster[data-pointer='active'] .poster-frame{transition:transform 70ms ease-out}
 .lightframe-poster .poster{width:100%;height:100%;object-fit:cover;border-radius:0;transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .2s}
 .lightframe-poster .poster-frame:after{content:'';position:absolute;inset:0;background:linear-gradient(125deg,rgba(255,255,255,.14),transparent 35%,transparent 74%,rgba(255,255,255,.09));pointer-events:none}
 .lightframe-poster .card-copy{padding:var(--poster-copy-padding,16px 9px 14px);display:flex;flex-direction:column;flex:1;position:relative}

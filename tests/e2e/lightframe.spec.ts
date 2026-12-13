@@ -141,3 +141,58 @@ test('光帧：目录初始化时背景装饰保持稳定，避免首屏布局�
   const shift = await page.evaluate(() => (window as unknown as { initialShifts: number[] }).initialShifts.reduce((sum, value) => sum + value, 0));
   expect(shift).toBeLessThan(.05);
 });
+
+test('光帧：代理氛围图失败会卸载图片，卡片光晕离开原地淡出，平板底栏胶囊不拉伸且滚动顶栏不透字', async ({ page }, info) => {
+  await page.route(/\/api\/anime\/bgm(?:%3A|:)\d+$/, async route => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    detail.image = 'https://lain.bgm.tv/pic/cover/l/test-broken.jpg';
+    await route.fulfill({ json: detail });
+  });
+  await page.route('**/media/posters/*/card*', route => route.fulfill({ status: 404 }));
+  await page.reload();
+  const hero = page.getByRole('region', { name: '今日作品', exact: true });
+  await expect(hero.locator('.frame-wash img')).toHaveCount(0);
+
+  if (info.project.name === 'desktop') {
+    const card = page.locator('.today-posters .anime-card').first();
+    await card.scrollIntoViewIfNeeded();
+    const box = (await card.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6);
+    await expect(card).toHaveAttribute('data-pointer', 'active');
+    const activeLight = await card.evaluate(el => ({
+      cardVar: el.style.getPropertyValue('--pointer-x'),
+      glowVar: el.querySelector<HTMLElement>('.card-edge-glow')?.style.getPropertyValue('--pointer-x') ?? '',
+    }));
+    expect(activeLight.cardVar).toBe('');
+    expect(Number.parseFloat(activeLight.glowVar)).toBeGreaterThan(40);
+    await page.mouse.move(1, 1);
+    await expect(card).not.toHaveAttribute('data-pointer', 'active');
+    const afterLeave = await card.evaluate(el => el.querySelector<HTMLElement>('.card-edge-glow')?.style.getPropertyValue('--pointer-x') ?? '');
+    expect(afterLeave).toBe(activeLight.glowVar);
+
+    await page.getByRole('button', { name: '横排番表', exact: true }).click();
+    const alignItems = await page.locator('.weekly-grid[data-layout="rows"] .day-entries').first().evaluate(el => getComputedStyle(el).alignItems);
+    expect(alignItems).toBe('stretch');
+  }
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const nav = page.getByRole('navigation', { name: '主导航', exact: true });
+  const indicator = nav.locator('.nav-indicator');
+  await expect(indicator).toBeVisible();
+  await expect.poll(async () => indicator.evaluate(el => {
+    const style = getComputedStyle(el);
+    const matrix = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+    return { scaleX: Math.round(matrix.a * 100) / 100, width: Math.round(el.getBoundingClientRect().width) };
+  })).toEqual({ scaleX: 1, width: expect.any(Number) });
+  expect((await indicator.boundingBox())!.width).toBeGreaterThan(180);
+
+  await page.evaluate(() => window.scrollTo({ top: 400, behavior: 'instant' }));
+  await expect(page.locator('.lightframe-header')).toHaveClass(/is-scrolled/);
+  const headerStyle = await page.locator('.lightframe-header').evaluate(el => {
+    const style = getComputedStyle(el);
+    return { backdrop: style.backdropFilter, bg: style.backgroundColor };
+  });
+  expect(headerStyle.backdrop).toBe('none');
+  expect(headerStyle.bg).not.toContain('rgba(');
+});

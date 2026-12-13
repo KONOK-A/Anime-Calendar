@@ -42,7 +42,7 @@
 .weekly-grid[data-layout='rows'] .day-heading:after{display:none}
 .weekly-grid[data-layout='rows'] .day-heading-date strong{font-size:40px}
 .weekly-grid[data-layout='rows'] .day-heading-meta{align-items:flex-start;flex-direction:row;gap:8px}
-.weekly-grid[data-layout='rows'] .day-entries{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:0}
+.weekly-grid[data-layout='rows'] .day-entries{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:0;align-items:stretch}
 .weekly-grid[data-layout='rows'] .day-entries:before{display:none}
 .day-tabs{display:none}
 .pending-section{margin-top:30px}
@@ -55,7 +55,7 @@
   .weekly-grid .day-column,.weekly-grid[data-layout='rows'] .day-column{display:none;padding:0;border:0;background:transparent}
   .weekly-grid .day-column.mobile-selected,.weekly-grid[data-layout='rows'] .day-column.mobile-selected{display:block}
   .weekly-grid .day-heading,.weekly-grid[data-layout='rows'] .day-heading{display:none}
-  .day-entries{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0}
+  .day-entries{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0;align-items:stretch}
   .day-entries:before{display:none}
   .day-tabs{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:14px}
   .day-tabs button{min-height:64px;padding:8px 4px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--muted);transition:background-color .16s,color .16s,border-color .16s}

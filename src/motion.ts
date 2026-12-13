@@ -20,15 +20,28 @@ export function useMotionScope(element: Ref<HTMLElement | undefined>) {
   return active;
 }
 
-export function usePointerLight(element: Ref<HTMLElement | undefined>, enabled: () => boolean) {
+type PointerLightTargets = {
+  light?: Readonly<Ref<HTMLElement | undefined>>;
+  tilt?: Readonly<Ref<HTMLElement | undefined>>;
+};
+
+export function usePointerLight(element: Ref<HTMLElement | undefined>, enabled: () => boolean, targets?: PointerLightTargets) {
   const state = useAppState();
   let frame = 0, point: { x: number; y: number } | undefined;
+  let lastTilt: HTMLElement | undefined;
+  function clearTilt() {
+    const tilt = targets ? targets.tilt?.value : element.value;
+    if (lastTilt && lastTilt !== tilt) {
+      lastTilt.style.removeProperty('--tilt-x');
+      lastTilt.style.removeProperty('--tilt-y');
+    }
+    tilt?.style.removeProperty('--tilt-x');
+    tilt?.style.removeProperty('--tilt-y');
+    lastTilt = undefined;
+  }
   function reset() {
     cancelAnimationFrame(frame); frame = 0; point = undefined;
-    element.value?.style.removeProperty('--pointer-x');
-    element.value?.style.removeProperty('--pointer-y');
-    element.value?.style.removeProperty('--tilt-x');
-    element.value?.style.removeProperty('--tilt-y');
+    clearTilt();
     element.value?.removeAttribute('data-pointer');
   }
   function move(event: PointerEvent) {
@@ -41,9 +54,23 @@ export function usePointerLight(element: Ref<HTMLElement | undefined>, enabled: 
       if (!target || !point) return;
       const box = target.getBoundingClientRect();
       const x = Math.max(0, Math.min(box.width, point.x - box.left)), y = Math.max(0, Math.min(box.height, point.y - box.top));
-      target.style.setProperty('--pointer-x', `${x}px`); target.style.setProperty('--pointer-y', `${y}px`);
-      target.style.setProperty('--tilt-x', `${(0.5 - y / box.height) * 1.6}deg`);
-      target.style.setProperty('--tilt-y', `${(x / box.width - 0.5) * 1.6}deg`);
+      const light = targets ? targets.light?.value : target;
+      const tilt = targets ? targets.tilt?.value : target;
+      if (light) {
+        light.style.setProperty('--pointer-x', `${x}px`);
+        light.style.setProperty('--pointer-y', `${y}px`);
+      }
+      if (lastTilt && lastTilt !== tilt) {
+        lastTilt.style.removeProperty('--tilt-x');
+        lastTilt.style.removeProperty('--tilt-y');
+      }
+      if (tilt) {
+        tilt.style.setProperty('--tilt-x', `${(0.5 - y / box.height) * 1.6}deg`);
+        tilt.style.setProperty('--tilt-y', `${(x / box.width - 0.5) * 1.6}deg`);
+        lastTilt = tilt;
+      } else {
+        lastTilt = undefined;
+      }
       target.setAttribute('data-pointer', 'active');
     });
   }
