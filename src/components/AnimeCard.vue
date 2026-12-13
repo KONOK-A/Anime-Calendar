@@ -90,7 +90,11 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 .copy-title-button{position:relative;z-index:2;display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;margin-top:-1px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted)}
 .copy-title-button:active,.copy-title-button:focus-visible{background:var(--soft);color:var(--accent)}
 .copy-title-button:focus-visible{outline:2px solid var(--accent);outline-offset:0}
-@media(hover:hover) and (pointer:fine){.copy-title-button:hover{background:var(--soft);color:var(--accent)}}
+@media(hover:hover) and (pointer:fine){
+  .copy-title-button{opacity:.26;transition:opacity .16s,background-color .16s,color .16s}
+  .anime-card:hover .copy-title-button,.anime-card:focus-within .copy-title-button,.copy-title-button:hover,.copy-title-button:focus-visible{opacity:1}
+  .copy-title-button:hover{background:var(--soft);color:var(--accent)}
+}
 @media(pointer:coarse){
   .copy-title-button{flex-basis:30px;width:30px;height:26px}
   .copy-title-button:after{content:'';position:absolute;inset:-9px -11px -9px -3px;border-radius:inherit}
@@ -107,15 +111,16 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 .lightframe-poster .poster-frame{border-radius:12px;overflow:hidden;position:relative;aspect-ratio:5/7;transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s cubic-bezier(.22,1,.36,1)}
 .lightframe-poster[data-pointer='active'] .poster-frame{transition:transform 70ms ease-out}
 .lightframe-poster .poster{width:100%;height:100%;object-fit:cover;border-radius:0;transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .2s}
-.lightframe-poster .poster-frame:after{content:'';position:absolute;inset:0;background:linear-gradient(125deg,rgba(255,255,255,.14),transparent 35%,transparent 74%,rgba(255,255,255,.09));pointer-events:none}
+.lightframe-poster .poster-frame:after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(125deg,rgba(255,255,255,.14),transparent 35%,transparent 74%,rgba(255,255,255,.08));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent);pointer-events:none}
 .lightframe-poster .card-copy{padding:var(--poster-copy-padding,16px 9px 14px);display:flex;flex-direction:column;flex:1;position:relative}
 .lightframe-poster .card-copy h3{font-size:var(--poster-title-size,16px);line-height:1.55;font-weight:650;min-height:3.1em;margin:0}
 .lightframe-poster .original-title{font-size:12px;margin:7px 0 14px;line-height:1.6}
-.lightframe-poster .card-tags{padding:11px 0 0;margin-top:auto;background:none;border-top:1px solid var(--line);border-radius:0;gap:4px 6px;font-size:12px;align-items:center}
-.lightframe-poster .save-card{right:calc(var(--poster-inset,8px) + 8px);top:calc(var(--poster-inset,8px) + 8px);width:36px;height:36px;border-radius:10px;background:var(--glass);border:1px solid var(--overlay-line);color:var(--ink);box-shadow:0 3px 12px rgba(20,33,60,.13)}
-.lightframe-poster .save-card.saved{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.lightframe-poster .card-rating{left:8px;top:8px;background:var(--glass);padding:5px 7px;border:1px solid var(--overlay-line);font-size:12px;border-radius:8px}
-.anime-card.lightframe-schedule{position:relative;min-width:0;margin:0;display:block;padding:var(--schedule-padding,12px);border:1px solid color-mix(in srgb,var(--accent) 10%,var(--line));border-radius:13px;background:linear-gradient(145deg,var(--surface) 70%,color-mix(in srgb,var(--surface) 96%,var(--accent)));box-shadow:0 7px 18px -12px color-mix(in srgb,var(--accent) 18%,transparent);transition:transform .18s,border-color .18s,box-shadow .18s}
+.lightframe-poster .card-tags{padding:10px 0 0;margin-top:auto;background:none;border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent);border-radius:0;gap:4px 6px;font-size:12px;align-items:center}
+@media(min-width:768px){.lightframe-poster .card-tags>.card-begin{margin-left:auto;font-size:11px;letter-spacing:.02em}}
+.lightframe-poster .save-card{right:calc(var(--poster-inset,8px) + 8px);top:calc(var(--poster-inset,8px) + 8px);width:36px;height:36px;border-radius:10px;background:color-mix(in srgb,var(--surface) 80%,transparent);backdrop-filter:blur(10px) saturate(1.35);border:1px solid color-mix(in srgb,var(--overlay-line) 90%,var(--line));color:var(--ink);box-shadow:0 4px 12px rgba(16,28,56,.13),inset 0 1px 0 var(--surface-glint)}
+.lightframe-poster .save-card.saved{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);backdrop-filter:none;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 32%,transparent)}
+.lightframe-poster .card-rating{left:8px;top:8px;background:color-mix(in srgb,var(--surface) 80%,transparent);backdrop-filter:blur(10px) saturate(1.35);padding:5px 7px;border:1px solid color-mix(in srgb,var(--overlay-line) 90%,var(--line));font-size:12px;border-radius:8px;box-shadow:0 4px 12px rgba(16,28,56,.11),inset 0 1px 0 var(--surface-glint)}
+.anime-card.lightframe-schedule{position:relative;min-width:0;margin:0;display:block;padding:var(--schedule-padding,12px);border:1px solid color-mix(in srgb,var(--accent) 10%,var(--line));border-radius:13px;background:linear-gradient(145deg,var(--surface) 70%,color-mix(in srgb,var(--surface) 96%,var(--accent)));box-shadow:0 7px 18px -12px color-mix(in srgb,var(--accent) 18%,transparent),inset 0 1px 0 var(--surface-glint);transition:transform .18s,border-color .18s,box-shadow .18s}
 .lightframe-schedule .event-time{display:grid;grid-template-columns:3px minmax(0,1fr) auto;align-items:center;gap:1px 5px;min-height:27px;margin-bottom:var(--schedule-time-gap,12px);padding-right:32px}
 .lightframe-schedule .event-time time{grid-column:2;grid-row:1;min-width:0;color:var(--accent);font-weight:650;letter-spacing:-.6px;font-size:var(--schedule-clock-size,20px);margin-right:0;line-height:1.65;white-space:nowrap}
 .lightframe-schedule .event-time:before{content:'';grid-column:1;grid-row:1;width:3px;height:14px;background:linear-gradient(var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose));border-radius:2px}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { buildSchedule, dateKey, formatClock, weekWindow } from '../../shared/schedule';
+import { buildSchedule, dateKey, formatClock, seasonLabel, weekWindow } from '../../shared/schedule';
 import { featuredEvents, initialFeatured } from '../presentation';
 import { useAppState } from '../state';
 import { resolveRatingSummary } from '../rating-display';
@@ -59,7 +59,7 @@ const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : 
       <p class="frame-eyebrow"><span class="frame-airing-mark" /><span>今日放送</span><i />{{ date }}</p>
       <div class="frame-title-stage">
         <Transition name="frame-copy" appear :duration="titleDuration" @before-leave="leaveTitle" @before-enter="enterTitle">
-          <div v-if="anime" :key="anime.id" class="hero-work hero-work-rated"><div class="hero-title-rating"><h2><a class="frame-title-link" :href="`#/anime/${anime.id}`" :title="anime.title">{{ anime.title }}</a></h2><div class="hero-rating-slot"><RatingBadge v-if="ratingSummary?.score != null" :summary="ratingSummary" variant="hero" /></div></div><p v-if="anime.originalTitle !== anime.title" class="frame-original">{{ anime.originalTitle }}</p></div>
+          <div v-if="anime" :key="anime.id" class="hero-work hero-work-rated"><div class="hero-title-rating"><h2><a class="frame-title-link" :href="`#/anime/${anime.id}`" :title="anime.title">{{ anime.title }}</a></h2><div class="hero-rating-slot"><RatingBadge v-if="ratingSummary?.score != null" :summary="ratingSummary" variant="hero" /></div></div><p v-if="anime.originalTitle !== anime.title" class="frame-original">{{ anime.originalTitle }}</p><p class="frame-meta"><span>{{ anime.type.toUpperCase() }}</span><i aria-hidden="true" /><span>{{ seasonLabel(anime.season) }}</span></p></div>
           <div v-else class="hero-work frame-empty"><h2>今天没有排期</h2></div>
         </Transition>
       </div>

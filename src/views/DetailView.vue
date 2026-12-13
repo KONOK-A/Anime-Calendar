@@ -130,17 +130,17 @@ function expandCharacters(event: Event) {
 .back-link{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:5px 0;color:var(--muted);font-size:13px}
 @media(hover:hover) and (pointer:fine){.back-link:hover{color:var(--accent)}}
 @media(pointer:coarse){.back-link{min-height:44px}}
-.detail-hero{position:relative;isolation:isolate;min-height:350px;padding:30px 36px;gap:34px;border-radius:23px;border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line));background:linear-gradient(115deg,var(--surface) 25%,var(--soft));box-shadow:0 16px 40px -28px var(--accent)}
-.detail-image-wash{position:absolute;z-index:0;inset:0;overflow:hidden;border-radius:inherit;opacity:.24;mask-image:linear-gradient(90deg,transparent 25%,#000 100%);pointer-events:none}
-.detail-image-wash img{position:absolute;inset:-8% -4% -8% 34%;width:70%;height:116%;object-fit:cover;filter:blur(2.2px) saturate(1.08)}
-.detail-hero:after{content:'';position:absolute;inset:0;z-index:0;background:linear-gradient(90deg,color-mix(in srgb,var(--surface) 98%,transparent) 28%,color-mix(in srgb,var(--surface) 75%,transparent) 64%,transparent);pointer-events:none}
+.detail-hero{position:relative;isolation:isolate;min-height:350px;padding:30px 36px;gap:34px;border-radius:23px;border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line));background:linear-gradient(115deg,var(--surface) 25%,var(--soft));box-shadow:0 16px 40px -28px var(--accent),inset 0 1px 0 var(--surface-glint)}
+.detail-image-wash{position:absolute;z-index:0;inset:0;overflow:hidden;border-radius:inherit;opacity:.34;mask-image:linear-gradient(90deg,transparent 18%,rgba(0,0,0,.55) 50%,#000 84%);pointer-events:none}
+.detail-image-wash img{position:absolute;inset:-8% -4% -8% 28%;width:76%;height:116%;object-fit:cover;filter:blur(28px) saturate(1.32);transform:scale(1.14)}
+.detail-hero:after{content:'';position:absolute;inset:0;z-index:0;background:linear-gradient(90deg,color-mix(in srgb,var(--surface) 97%,transparent) 28%,color-mix(in srgb,var(--surface) 70%,transparent) 62%,transparent);pointer-events:none}
 .detail-hero :deep(.scene-backdrop){z-index:1;opacity:1;background:transparent;pointer-events:none;mask-image:linear-gradient(90deg,transparent 48%,#000 76%)}
 .detail-cover{position:relative;z-index:1;width:184px;padding:7px;border:1px solid color-mix(in srgb,var(--surface) 85%,var(--line));border-radius:13px;transform:rotate(-2deg);box-shadow:0 15px 24px -10px color-mix(in srgb,var(--ink) 27%,transparent);background:var(--surface)}
 .detail-cover :deep(.poster){border-radius:7px}
 .detail-heading{position:relative;z-index:1;max-width:850px}.detail-heading h1{font-size:34px;line-height:1.45;letter-spacing:.2px}
 .detail-kicker{font-size:12px;gap:12px}.detail-kicker .type-badge{padding:2px 7px;border-radius:5px;background:var(--surface);border:1px solid var(--line)}
 .detail-original{font-size:13px;overflow-wrap:anywhere}.detail-rating-row{margin-top:13px}.detail-rating strong{font-size:26px}.detail-airing-summary{margin-top:15px}
-.detail-actions{gap:9px;margin-top:18px}.detail-actions .button{border-radius:10px;min-height:44px;background:var(--glass)}.detail-actions .primary{background:var(--accent)}
+.detail-actions{gap:9px;margin-top:18px}.detail-actions .button{border-radius:10px;min-height:44px;background:var(--glass)}.detail-actions .primary{background:var(--accent);box-shadow:0 6px 16px -6px color-mix(in srgb,var(--accent) 40%,transparent),inset 0 1px 0 rgba(255,255,255,.22)}
 .detail-tags{min-height:24px;gap:6px;margin-top:14px}.detail-tags>span{max-width:100%;overflow-wrap:anywhere;font-size:11px;line-height:1.65;padding:2px 7px;border-radius:5px;background:var(--glass)}
 .detail-section h2{display:flex;align-items:center;gap:8px}.detail-section h2:before{content:'';width:3px;height:17px;flex-shrink:0;border-radius:2px;background:linear-gradient(180deg,var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose))}
 .synopsis{font-size:15px;line-height:2.05}.detail-facts{font-size:13px;gap:14px}.detail-facts>div{grid-template-columns:108px minmax(0,1fr)}
