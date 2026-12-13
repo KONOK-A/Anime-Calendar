@@ -5,7 +5,7 @@ import Icon from '../components/Icon.vue';
 import Poster from '../components/Poster.vue';
 import { useAppState } from '../state';
 import { WATCHLIST_PAGE_SIZE } from '../browse';
-import { useListMotion } from '../motion';
+import { markDisclosureInput, useListMotion } from '../motion';
 import { dateKey, seasonLabel } from '../../shared/schedule';
 import WatchEntry from '../watchlist/WatchEntry.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
@@ -258,7 +258,7 @@ type Panel = { kind: 'list'; list?: WatchList; ids?: string[] }
 const action = shallowRef<Panel>();
 const listName = ref(''), listDescription = ref(''), listPinned = ref(false);
 const destination = ref(''), batchStatus = ref<WatchStatus>('wanted');
-const busy = ref(false), panelError = ref('');
+const busy = ref(false), panelError = ref(''), panelPointerOpened = ref(false);
 let opener: HTMLElement | undefined;
 let importRequest = 0;
 onMounted(() => document.addEventListener('pointerdown', exportPointerDown, true));
@@ -292,9 +292,11 @@ const submitLabel = computed(() => {
   }
 });
 const destructive = computed(() => action.value?.kind === 'clear' || action.value?.kind === 'delete-list');
-function open(value: Panel, source?: HTMLElement) {
+function open(value: Panel, source?: HTMLElement | Event) {
   if (panel.value?.open || busy.value) return;
-  opener = source ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+  const trigger = source instanceof Event ? (source.currentTarget instanceof HTMLElement ? source.currentTarget : undefined) : source;
+  panelPointerOpened.value = source instanceof Event ? (source instanceof MouseEvent && source.detail > 0) : !!source;
+  opener = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
   panelError.value = '';
   action.value = value;
   if (value.kind === 'list') {
@@ -350,7 +352,11 @@ async function applyPanel() {
     panel.value?.close();
   } finally { busy.value = false; }
 }
-function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign', ids } : { kind: 'list', ids }); }
+function openAssign(ids: string[], source?: HTMLElement | Event) { open(lists.value.length ? { kind: 'assign', ids } : { kind: 'list', ids }, source); }
+function clearQuery() {
+  browse.query = '';
+  searchInput.value?.focus({ preventScroll: true });
+}
 </script>
 
 <template>
@@ -364,7 +370,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
         <label class="button import-label" title="导入备份"><Icon name="upload" :size="16" /><span class="watch-backup-label">导入备份</span><input ref="fileInput" type="file" accept=".json,application/json" aria-label="导入追番备份" @change="importFile" /></label>
         <button class="button" type="button" aria-label="导出备份" title="导出备份" @click="state.downloadWatchBackup"><Icon name="download" :size="16" /><span class="watch-backup-label">导出备份</span></button>
         <details ref="exportOptions" class="watch-export-options" @keydown.esc.stop.prevent="closeExportOptions(true)" @focusout="exportFocusOut">
-          <summary class="button" aria-label="备份选项" title="备份选项"><span aria-hidden="true">···</span></summary>
+          <summary class="button" aria-label="备份选项" title="备份选项" @click="markDisclosureInput"><span aria-hidden="true">···</span></summary>
           <div><p>数据只保存在当前浏览器里，换设备请用备份迁移。</p><button type="button" class="text-button" @click="state.downloadFavorites(); closeExportOptions(true)">只导出追番列表</button></div>
         </details>
       </div>
@@ -380,7 +386,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
           </button>
         </nav>
         <div class="watch-side-lists">
-          <div class="watch-side-label"><span>自定义清单</span><button type="button" aria-label="新建自定义清单" title="新建清单" :disabled="!localEditable" @click="open({ kind: 'list' })">+</button></div>
+          <div class="watch-side-label"><span>自定义清单</span><button type="button" aria-label="新建自定义清单" title="新建清单" :disabled="!localEditable" @click="open({ kind: 'list' }, $event)">+</button></div>
           <button v-for="list in lists.slice(0, 12)" :key="list.id" class="watch-side-list" type="button" :aria-current="browse.section === 'lists' && browse.listId === list.id ? 'page' : undefined" @click="show('lists', list.id)">
             <Icon :name="list.pinned ? 'star' : 'bookmark'" :size="14" /><span :title="list.name">{{ list.name }}</span><small>{{ listMembers(list.id).length }}</small>
           </button>
@@ -417,7 +423,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
           </section>
 
           <template v-else-if="browse.section === 'lists' && !activeList">
-            <div class="watch-work-heading"><div><h2 ref="resultsHeading" tabindex="-1">我的清单</h2><p>{{ lists.length }} 份清单</p></div><button type="button" class="button primary" :disabled="!localEditable" @click="open({ kind: 'list' })">新建清单</button></div>
+            <div class="watch-work-heading"><div><h2 ref="resultsHeading" tabindex="-1">我的清单</h2><p>{{ lists.length }} 份清单</p></div><button type="button" class="button primary" :disabled="!localEditable" @click="open({ kind: 'list' }, $event)">新建清单</button></div>
             <div v-if="lists.length" class="watch-list-gallery">
               <article v-for="list in lists" :key="list.id" class="watch-list-tile">
                 <button type="button" class="watch-list-open" :aria-label="`${list.name}，${listMembers(list.id).length} 部作品${list.pinned ? '，已置顶' : ''}`" @click="show('lists', list.id)">
@@ -432,7 +438,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
                     <span v-if="list.description" class="watch-list-description" :title="list.description">{{ list.description }}</span>
                   </span>
                 </button>
-                <button type="button" class="button watch-list-edit" :aria-label="`编辑${list.name}清单`" :disabled="!localEditable" @click="open({ kind: 'list', list })">编辑</button>
+                <button type="button" class="button watch-list-edit" :aria-label="`编辑${list.name}清单`" :disabled="!localEditable" @click="open({ kind: 'list', list }, $event)">编辑</button>
               </article>
             </div>
             <div v-else class="watch-blank"><span class="watch-blank-icon"><Icon name="grid" :size="27" /></span><h3>还没有自定义清单</h3><p>可以把补番计划、同系列作品或想重看的番放进同一个清单。</p></div>
@@ -442,13 +448,13 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
             <div class="watch-work-heading">
               <div><button v-if="browse.section === 'lists' && activeList" type="button" class="text-button watch-list-back" @click="show('lists')"><Icon name="back" :size="13" />我的清单</button><h2 id="watch-library-heading" ref="resultsHeading" tabindex="-1">{{ listTitle }}</h2><p v-if="browse.section === 'lists' && activeList?.description" class="watch-active-description">{{ activeList.description }}</p></div>
               <div v-if="browse.section === 'lists' && activeList" class="watch-list-heading-actions">
-                <button type="button" class="button" :disabled="!localEditable" @click="open({ kind: 'list', list: activeList })">编辑清单</button>
-                <button type="button" class="button" :disabled="!localEditable" @click="open({ kind: 'delete-list', list: activeList })">删除清单</button>
+                <button type="button" class="button" :disabled="!localEditable" @click="open({ kind: 'list', list: activeList }, $event)">编辑清单</button>
+                <button type="button" class="button" :disabled="!localEditable" @click="open({ kind: 'delete-list', list: activeList }, $event)">删除清单</button>
               </div>
               <a v-else-if="browse.section === 'all'" href="#/season" class="button">去季度目录添加<Icon name="chevron" :size="14" /></a>
             </div>
             <div class="watch-filters">
-              <label class="watch-search"><Icon name="search" :size="17" /><input ref="searchInput" v-model="browse.query" type="search" enterkeyhint="search" maxlength="120" aria-label="搜索追番作品" placeholder="搜索标题、原名或别名" /></label>
+              <div class="watch-search"><Icon name="search" :size="17" /><input ref="searchInput" v-model="browse.query" type="search" enterkeyhint="search" maxlength="120" aria-label="搜索追番作品" placeholder="搜索标题、原名或别名" /><button v-if="browse.query" class="watch-search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="clearQuery"><Icon name="close" :size="15" /></button></div>
               <div class="watch-filter-pickers">
                 <WatchSelect v-model="browse.season" :options="quarterChoices" label="筛选追番季度" icon="calendar" />
                 <WatchSelect :model-value="browse.sort" :options="sortChoices" label="追番排序" icon="rows" @update:model-value="changeSort" />
@@ -476,9 +482,9 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
                 <strong role="status">已选 {{ selected.size }} 部</strong>
               </div>
               <div class="watch-batch-actions" role="group" aria-label="批量操作">
-                <button type="button" :disabled="!localEditable" @click="openAssign([...selected])"><Icon name="bookmark" :size="15" />加入清单</button>
-                <button type="button" :disabled="!localEditable" @click="open({ kind: 'status', ids: [...selected] })"><Icon name="rows" :size="15" />修改状态</button>
-                <button type="button" :disabled="!localEditable" @click="open({ kind: 'archive', ids: [...selected] })"><Icon name="archive" :size="15" />归档</button>
+                <button type="button" :disabled="!localEditable" @click="openAssign([...selected], $event)"><Icon name="bookmark" :size="15" />加入清单</button>
+                <button type="button" :disabled="!localEditable" @click="open({ kind: 'status', ids: [...selected] }, $event)"><Icon name="rows" :size="15" />修改状态</button>
+                <button type="button" :disabled="!localEditable" @click="open({ kind: 'archive', ids: [...selected] }, $event)"><Icon name="archive" :size="15" />归档</button>
               </div>
               <button type="button" class="watch-clear-selection" aria-label="取消选择" title="取消选择" @click="clearSelection"><Icon name="close" :size="16" /></button>
             </div>
@@ -526,7 +532,7 @@ function openAssign(ids: string[]) { open(lists.value.length ? { kind: 'assign',
     </div>
 
     <Teleport to="body">
-      <dialog ref="panel" class="watch-panel" aria-labelledby="watch-panel-title" @close="restoreFocus" @cancel="busy && $event.preventDefault()">
+      <dialog ref="panel" class="watch-panel" :data-pointer-open="panelPointerOpened ? '' : undefined" aria-labelledby="watch-panel-title" @close="restoreFocus" @cancel="busy && $event.preventDefault()">
         <form v-if="action" @submit.prevent="applyPanel">
           <div class="watch-panel-heading">
             <span class="watch-panel-symbol" aria-hidden="true"><Icon :name="panelIcon" :size="19" /></span>

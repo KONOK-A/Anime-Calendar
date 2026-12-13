@@ -5,7 +5,7 @@ import { useAppState } from '../state';
 import AnimeCard from '../components/AnimeCard.vue';
 import Icon from '../components/Icon.vue';
 import FeaturedHero from '../components/FeaturedHero.vue';
-import { useListMotion } from '../motion';
+import { markDisclosureInput, useListMotion } from '../motion';
 import '../calendar.css';
 
 const state = useAppState();
@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
   <section class="weekly-page" aria-label="本周番表">
     <FeaturedHero />
     <div class="view-heading weekly-heading"><div><h1>本周番表<span class="heading-dot">.</span></h1><p>{{ days[0]?.short }} — {{ days[6]?.short }}</p></div><div class="weekly-controls"><div class="weekly-layout-switch" role="group" aria-label="番表布局"><button aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button><button aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button></div><label class="checkbox-label"><input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />只看追番</label></div></div>
-    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线；还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
+    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary @click="markDisclosureInput"><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线；还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
     <div v-if="events.length" class="day-tabs" role="group" aria-label="选择日期"><button v-for="day in days" :key="day.key" :aria-label="`${day.name} ${day.short}`" :aria-pressed="selectedDay === day.key" :class="{ selected: selectedDay === day.key, today: today === day.key }" @click="selectedDay = day.key"><span>{{ day.name.slice(2) }}</span><strong>{{ day.day }}</strong></button></div>
     <div v-if="events.length" ref="calendarElement" class="weekly-grid" :data-layout="state.weeklyLayout.value">
       <section v-for="day in grouped" :key="day.key" class="day-column" :class="{ today: day.key === today, 'mobile-selected': day.key === selectedDay }" :data-day="day.key" :aria-label="day.name">

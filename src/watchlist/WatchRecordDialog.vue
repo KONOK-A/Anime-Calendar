@@ -170,17 +170,23 @@ onUnmounted(() => {
   color: var(--ink);
   box-shadow: 0 22px 68px #0c14294a;
 }
-.watch-record-dialog::backdrop { background: #111b37a0; }
+.watch-record-dialog::backdrop { background: var(--watch-backdrop, #111b3794); }
 .watch-record-dialog[open][data-pointer-open] {
   transition: opacity 200ms cubic-bezier(.22,1,.36,1), transform 200ms cubic-bezier(.22,1,.36,1);
 }
+.watch-record-dialog[open][data-pointer-open]::backdrop {
+  transition: background-color 200ms cubic-bezier(.22,1,.36,1);
+}
 @starting-style {
   .watch-record-dialog[open][data-pointer-open] { opacity: .65; transform: translateY(8px); }
+  .watch-record-dialog[open][data-pointer-open]::backdrop { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   .watch-record-dialog[open][data-pointer-open] { transition: opacity 100ms cubic-bezier(.22,1,.36,1) !important; }
+  .watch-record-dialog[open][data-pointer-open]::backdrop { transition: none !important; }
   @starting-style {
     .watch-record-dialog[open][data-pointer-open] { opacity: .85; transform: none; }
+    .watch-record-dialog[open][data-pointer-open]::backdrop { background: var(--watch-backdrop, #111b3794); }
   }
 }
 .watch-record-form {

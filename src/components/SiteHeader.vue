@@ -73,7 +73,7 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
   .lightframe-header{backdrop-filter:none;background:color-mix(in srgb,var(--surface) 96%,transparent)}
   .lightframe-header.is-scrolled{background:var(--surface)}
   .header-inner{padding:0 max(28px,calc(var(--safe-area-right) + 8px)) 0 max(28px,calc(var(--safe-area-left) + 8px));gap:12px}.main-nav{--indicator-inset:6;position:fixed;left:max(12px,calc(var(--safe-area-left) + 8px));right:max(12px,calc(var(--safe-area-right) + 8px));bottom:calc(10px + var(--safe-area-bottom));top:auto;width:auto;height:64px;min-height:64px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px;gap:0;border:1px solid var(--line);border-radius:20px;background:var(--glass);backdrop-filter:blur(18px);box-shadow:0 8px 32px color-mix(in srgb,var(--ink) 12%,transparent);z-index:40}
-  .main-nav>a{min-height:50px;padding:4px;flex-direction:column;justify-content:center;gap:2px;font-size:12px}.main-nav svg{width:18px;height:18px}.nav-count{top:3px;left:calc(50% + 10px)}
+  .main-nav>a{min-height:50px;padding:4px;flex-direction:column;justify-content:center;gap:2px;font-size:12px}.main-nav svg{width:18px;height:18px}.nav-count{position:absolute;top:3px;left:calc(50% + 10px)}
   .nav-indicator{width:var(--indicator-width,0px);height:50px;bottom:6px;border-radius:13px;background:var(--soft);box-shadow:inset 0 1px 0 var(--overlay-line);transform:translateX(var(--indicator-x,0px))}
 }
 @media(max-width:767px){

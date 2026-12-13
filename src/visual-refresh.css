@@ -51,12 +51,6 @@ details[open][data-pointer-open]>.detail-disclosure-copy{transition:opacity 150m
 @media(max-width:1279px){.poster-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:899px){.poster-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){
-  .site-header{backdrop-filter:none}
-  .main-nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);gap:0;min-height:64px;padding:5px 12px calc(5px + env(safe-area-inset-bottom));background:var(--glass);backdrop-filter:blur(14px);border-top:1px solid var(--line);z-index:40}
-  .main-nav>a{flex-direction:column;justify-content:center;gap:2px;min-height:52px;padding:5px;font-size:11px}
-  .main-nav>a.active:after{top:0;bottom:auto;left:calc(50% - 13px);right:auto;width:26px;height:2px}
-  .main-nav svg{width:19px;height:19px}
-  .main-nav .nav-count{position:absolute;top:4px;left:calc(50% + 8px);font-size:10px}
   html{scroll-padding-bottom:calc(92px + var(--safe-area-bottom))}
   .workspace{padding-bottom:calc(92px + var(--safe-area-bottom))}
 }

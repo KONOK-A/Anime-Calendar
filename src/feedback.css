@@ -21,5 +21,5 @@
 @media(prefers-reduced-motion:reduce){.feedback-enter-active,.feedback-leave-active{transition:none}}
 .notice{top:calc(90px + var(--safe-area-top));right:max(24px,calc((100vw - 1520px)/2),calc(var(--safe-area-right) + 8px));max-width:min(440px,calc(100vw - max(16px,calc(var(--safe-area-left) + 8px)) - max(16px,calc(var(--safe-area-right) + 8px))))}
 @media(max-width:900px){.notice{right:max(16px,calc(var(--safe-area-right) + 8px))}}
-@media(max-width:767px){.notice{top:calc(80px + var(--safe-area-top))}}
+@media(max-width:767px){.notice{top:auto;bottom:calc(84px + var(--safe-area-bottom));pointer-events:none}.notice>button{pointer-events:auto}.feedback-enter-from,.feedback-leave-to{transform:translateY(8px)}}
 @media(pointer:coarse){.data-source summary{min-height:44px;line-height:44px}}

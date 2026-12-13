@@ -29,6 +29,7 @@ async function step(direction: -1 | 1) {
 .compact-pagination::before { content: ''; position: absolute; z-index: -1; inset: 5px 0; border: 1px solid color-mix(in srgb, var(--line) 88%, var(--muted)); border-radius: 999px; background: color-mix(in srgb, var(--surface) 89%, var(--bg)); }
 .compact-pagination button { position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); }
 .compact-pagination button::before { content: ''; position: absolute; z-index: -1; inset: 8px 6px; border-radius: 999px; background: color-mix(in srgb, var(--frame-violet) 11%, var(--surface)); opacity: 0; }
+.compact-pagination button:not(:disabled):active { transform: scale(.94); }
 .compact-pagination button:not(:disabled):focus-visible::before { opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
   .compact-pagination button:not(:disabled):hover::before { opacity: 1; }

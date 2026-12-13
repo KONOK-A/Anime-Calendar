@@ -255,8 +255,11 @@ onBeforeUnmount(removeListeners);
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 9px 23px color-mix(in srgb, var(--ink) 11%, transparent), 0 2px 5px color-mix(in srgb, var(--ink) 6%, transparent);
+  transform-origin: top;
+  animation: watch-select-in 140ms cubic-bezier(.22, 1, .36, 1);
 }
-.watch-select[data-up] .watch-select-list { top: auto; bottom: calc(100% + 6px); }
+.watch-select[data-up] .watch-select-list { top: auto; bottom: calc(100% + 6px); transform-origin: bottom; }
+@keyframes watch-select-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
 .watch-select-list [role='option'] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 15px;
@@ -280,6 +283,6 @@ onBeforeUnmount(removeListeners);
   .watch-select-list [role='option']:hover { border-color: var(--watch-control-line, var(--line)); }
   .watch-select-list [aria-selected='false']:hover { background: color-mix(in srgb, var(--soft) 52%, var(--surface)); }
 }
-@media (prefers-reduced-motion: reduce) { .watch-select-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .watch-select-chevron { transition: none; } .watch-select-list { animation: none; } }
 @media (forced-colors: active) { .watch-select-list [data-active] { outline: 1px solid Highlight; outline-offset: -1px; } }
 </style>

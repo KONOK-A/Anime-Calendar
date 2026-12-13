@@ -105,3 +105,39 @@ test('全站搜索合并连续输入，只展示最新查询，结果可以翻�
   await expect(pages.getByRole('status', { name: '页码' })).toHaveText('2 / 3');
   await expect(page.getByRole('link', { name: /历史分页样本1\b/ })).toHaveCount(0);
 });
+
+test('桌面进入空全站搜索自动聚焦，季度与追番搜索支持清空按钮，手机提示条统一位于底栏上方', async ({ page, context }, info) => {
+  await page.goto('/#/search');
+  const globalInput = page.getByRole('searchbox', { name: '搜索全站作品' });
+  if (info.project.name === 'desktop') await expect(globalInput).toBeFocused();
+
+  await page.goto('/#/season/2026/4');
+  const seasonInput = page.getByRole('searchbox', { name: '搜索作品', exact: true });
+  await seasonInput.fill('星旅');
+  const clearSeason = page.getByRole('button', { name: '清空搜索', exact: true });
+  await expect(clearSeason).toBeVisible();
+  await clearSeason.click();
+  await expect(seasonInput).toHaveValue('');
+  await expect(seasonInput).toBeFocused();
+
+  await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1"]'));
+  await page.goto('/#/favorites');
+  await page.getByRole('button', { name: '全部作品', exact: true }).click();
+  const watchInput = page.getByRole('searchbox', { name: '搜索追番作品', exact: true });
+  await watchInput.fill('星旅');
+  const clearWatch = page.getByRole('button', { name: '清空搜索', exact: true });
+  await expect(clearWatch).toBeVisible();
+  await clearWatch.click();
+  await expect(watchInput).toHaveValue('');
+  await expect(watchInput).toBeFocused();
+
+  if (info.project.name === 'mobile') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/#/season/2026/4');
+    await page.locator('[data-anime-id="bgm:1"]').getByRole('button', { name: '复制星旅片名', exact: true }).click();
+    const notice = page.locator('.notice');
+    await expect(notice).toBeVisible();
+    const box = (await notice.boundingBox())!;
+    expect(box.y).toBeGreaterThan(page.viewportSize()!.height / 2);
+  }
+});

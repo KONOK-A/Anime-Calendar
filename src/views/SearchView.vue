@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import { seasonLabel } from '../../shared/schedule';
 import CompactPagination from '../components/CompactPagination.vue';
@@ -43,6 +43,10 @@ watch([term, () => search.page, () => state.status.value?.sources.catalog.fetche
   cleanup(() => { window.clearTimeout(timer); controller.abort(); });
   if (timer === undefined) void request();
 }, { immediate: true });
+
+onMounted(() => {
+  if (!query.value && matchMedia('(hover: hover) and (pointer: fine)').matches) input.value?.focus({ preventScroll: true });
+});
 
 function clearSearch() {
   query.value = '';

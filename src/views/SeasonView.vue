@@ -69,6 +69,10 @@ watch([season, pages, page, () => state.loading.value], () => {
 }, { immediate: true });
 function changeYear(event: Event) { window.location.hash = `#/season/${(event.target as HTMLSelectElement).value}/${quarter.value}`; }
 function changeQuarter(event: Event) { window.location.hash = `#/season/${year.value}/${(event.target as HTMLSelectElement).value}`; }
+function clearQuery() {
+  query.value = '';
+  searchInput.value?.focus({ preventScroll: true });
+}
 function clearFilters() {
   query.value = '';
   type.value = '';
@@ -106,6 +110,7 @@ async function changePage(value: number) {
         <div class="search-field">
           <Icon name="search" :size="18" />
           <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" aria-label="搜索作品" placeholder="搜索本季作品" />
+          <button v-if="query" class="search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="clearQuery"><Icon name="close" :size="15" /></button>
           <a class="catalog-search-link" href="#/search" @click="carrySearch">全站搜索<Icon name="chevron" :size="13" /></a>
         </div>
         <select v-model="type" class="catalog-picker type-picker" aria-label="作品类型"><option value="">全部类型</option><option value="tv">TV 动画</option><option value="web">Web 动画</option></select>
