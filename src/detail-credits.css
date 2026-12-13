@@ -9,14 +9,16 @@
 .synopsis-original>summary,.more-cast>summary{cursor:pointer;font-size:13px;color:var(--accent);width:fit-content;min-height:28px;line-height:28px}
 .synopsis-original[open]>summary{margin-bottom:12px}.synopsis-original .synopsis{font-size:13px}
 .credit-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
-.staff-list{margin:0;display:grid;gap:12px;font-size:13px;line-height:1.9}
-.staff-list>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:12px}
+.staff-list{margin:0;display:grid;gap:0;font-size:13px;line-height:1.85}
+.staff-list>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:12px;padding:8px 6px;border-bottom:1px solid color-mix(in srgb,var(--line) 48%,transparent);border-radius:6px;transition:background-color .14s}
+.staff-list>div:last-child{border-bottom:0}
 .staff-list dt{color:var(--muted)}.staff-list dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
-.cast-list{list-style:none;margin:0;padding:0;display:grid;gap:12px;font-size:13px;line-height:1.9}
-.cast-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.cast-list{list-style:none;margin:0;padding:0;display:grid;gap:0;font-size:13px;line-height:1.85}
+.cast-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start;padding:8px 6px;border-bottom:1px solid color-mix(in srgb,var(--line) 48%,transparent);border-radius:6px;transition:background-color .14s}
+.cast-list li:last-child{border-bottom:0}
 .cast-character{color:var(--ink);overflow-wrap:anywhere}.cast-character small{display:block;color:var(--muted);font-size:11px;line-height:1.6}
 .cast-actors{color:var(--accent);overflow-wrap:anywhere}
-@media(hover:hover) and (pointer:fine){.cast-list a:hover{text-decoration:underline;text-underline-offset:3px}}
+@media(hover:hover) and (pointer:fine){.staff-list>div:hover,.cast-list li:hover{background:color-mix(in srgb,var(--soft) 52%,transparent)}.cast-list a:hover{text-decoration:underline;text-underline-offset:3px}}
 .more-cast{margin-top:16px}.more-cast[open] .cast-list{margin-top:14px}.credits-section>.small{margin-top:20px}
 .platforms-section h2:focus-visible{outline:2px solid var(--accent);outline-offset:6px;border-radius:3px}
 @media(max-width:1199px){.credit-columns{grid-template-columns:minmax(0,1fr)}}

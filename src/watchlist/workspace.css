@@ -270,10 +270,13 @@
 .watch-group-heading { color: var(--watch-dim); font-weight: 570; font-size: 14px; margin-bottom: 9px; }
 .watch-pagination { gap: 12px; margin-block: 20px 0; }
 .watch-pagination > .button { padding-inline: 10px; }
-.watch-blank { display: grid; justify-items: start; gap: 4px; min-height: 154px; padding: 19px; border: 1px dashed var(--watch-border); border-radius: 12px; background: color-mix(in srgb, var(--watch-paper) 68%, transparent); }
-.watch-blank-icon { display: grid; place-content: center; width: 40px; height: 40px; margin-bottom: 3px; border-radius: 9px; color: var(--accent); background: var(--soft); }
+.watch-blank { display: grid; justify-items: start; gap: 4px; min-height: 154px; padding: 19px; border: 1px dashed var(--watch-border); border-radius: 14px; background: linear-gradient(145deg, color-mix(in srgb, var(--watch-paper) 82%, transparent), color-mix(in srgb, var(--soft) 42%, transparent)); }
+.watch-blank-icon { display: grid; place-content: center; width: 44px; height: 44px; margin-bottom: 5px; border-radius: 12px; color: var(--accent); background: var(--surface); box-shadow: 0 8px 18px -12px var(--accent), inset 0 1px 0 var(--surface-glint); }
 .watch-blank h3 { font-size: 16px; font-weight: 620; }
 .watch-blank p { color: var(--muted); font-size: 13px; }
+@media (min-width: 721px) {
+  .watch-blank { justify-items: center; align-content: center; text-align: center; min-height: 236px; padding: 40px 28px; gap: 6px; }
+}
 .watch-catalog-notices { display: grid; gap: 8px; margin-top: 20px; }
 .watch-notice-group { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 14px; padding: 11px 13px; border: 1px dashed var(--watch-border); border-radius: 9px; }
 .watch-notice-group h3 { font-size: 13px; font-weight: 650; }

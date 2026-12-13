@@ -18,7 +18,7 @@ const notes = computed(() => rows.value.filter(row => row.note));
     <div class="rating-sources">
       <div v-for="row in rows" :key="row.provider" class="rating-source" :data-provider="row.provider" :class="{ 'is-missing': row.score === null }">
         <a v-if="row.url" class="rating-provider" :href="row.url" target="_blank" rel="noopener noreferrer" :title="row.note || `${row.name} 原始评分`">{{ row.name }}<Icon name="external" :size="11" /></a><span v-else class="rating-provider" :title="row.note">{{ row.name }}</span>
-        <strong class="rating-source-score">{{ row.scoreLabel }}</strong><span class="rating-source-votes">{{ row.votesLabel }}</span>
+        <strong class="rating-source-score"><template v-if="row.scoreLabel.includes(' / ')">{{ row.scoreLabel.split(' / ')[0] }}<span class="rating-source-scale"> / {{ row.scoreLabel.split(' / ')[1] }}</span></template><template v-else>{{ row.scoreLabel }}</template></strong><span class="rating-source-votes">{{ row.votesLabel }}</span>
       </div>
     </div>
     <p v-if="error" class="rating-load-error" role="status" :title="error">{{ summary?.count ? '评分更新失败，先显示之前的结果。' : '评分加载失败，请重试。' }}</p>

@@ -296,7 +296,22 @@ function menuToggled() {
 .watch-entry-actions > button.watch-increment {
   min-inline-size: 70px;
   gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
   white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .watch-entry-actions > button.watch-increment {
+    min-height: 32px;
+    margin-block: 6px;
+    padding-inline: 11px;
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+  .watch-entry-actions > button.watch-increment:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
 }
 .watch-entry-actions > button.watch-increment[data-recorded] {
   color: color-mix(in srgb, var(--mint) 40%, var(--ink));
