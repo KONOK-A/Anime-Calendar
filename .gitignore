@@ -22,6 +22,7 @@ coverage/
 # Local agent configuration
 /AGENTS.md
 /.agents/
+/.serena/
 /skills-lock.json
 
 # Operating-system metadata
