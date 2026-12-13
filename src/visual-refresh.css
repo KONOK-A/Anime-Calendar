@@ -37,6 +37,7 @@ a.detail-rating>svg{fill:var(--rating)}
 .detail-rating.unrated{font-size:12px;color:var(--muted)}
 .schedule-basis{margin-top:17px;font-size:12px;color:var(--muted)}
 .schedule-basis>summary{width:fit-content;cursor:pointer;min-height:28px;line-height:28px;color:var(--accent)}
+@media(pointer:coarse){.schedule-basis>summary{min-height:44px;padding-block:8px}}
 .schedule-basis .detail-disclosure-copy>p{line-height:1.9;margin-top:8px}
 .schedule-basis .source-note{margin-top:10px}
 details:not([open])>.detail-disclosure-copy{display:none}

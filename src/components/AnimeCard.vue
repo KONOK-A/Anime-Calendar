@@ -164,8 +164,11 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
   .lightframe-poster:hover h3{color:var(--accent)}
   .lightframe-schedule:hover{border-color:var(--accent);transform:translateY(-2px)}
 }
+@media(max-width:767px),(pointer:coarse){
+  .lightframe-poster .save-card:after,.lightframe-collection .save-card:after{content:'';position:absolute;inset:-8px;border-radius:inherit}
+  .lightframe-schedule .save-card:after{content:'';position:absolute;inset:-9px;border-radius:inherit}
+}
 @media(max-width:767px){
-  .lightframe-poster .save-card:after,.lightframe-schedule .save-card:after,.lightframe-collection .save-card:after{content:'';position:absolute;inset:-8px;border-radius:inherit}
   .anime-card.lightframe-poster{--poster-inset:6px;padding:6px 6px 0;border-radius:15px}.lightframe-poster .poster-frame{border-radius:9px}.lightframe-poster .card-copy{padding:12px 5px}.lightframe-poster .card-copy h3{font-size:14px}.lightframe-poster .original-title{font-size:11px;margin:6px 0 10px}.lightframe-poster .card-tags{font-size:11px;gap:6px}.lightframe-poster .save-card{width:32px;height:32px}.lightframe-poster .card-rating{font-size:11px;padding:3px 5px}
   .lightframe-schedule .poster-frame,.lightframe-schedule .poster{width:54px;min-width:54px;flex-basis:54px}.lightframe-schedule .event-time time{font-size:22px}.lightframe-schedule .save-card{width:28px;height:28px}.lightframe-schedule .anime-card-body{gap:12px}.lightframe-schedule .card-copy h3{font-size:14px;-webkit-line-clamp:2}.lightframe-schedule .card-tags{font-size:11px;margin-top:6px}
 }

@@ -42,3 +42,54 @@ test('触控横屏时，顶栏、底栏和结果区避开左右安全区', async
   await search.fill('星旅别名');
   await expect(page.getByRole('link', { name: '查看星旅详情', exact: true })).toBeVisible();
 });
+
+test('触控平板与手机满足热区、无横向溢出、封面加载中不露出暂无封面占位图', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
+  let releasePoster!: () => void;
+  const posterPending = new Promise<void>(resolve => { releasePoster = resolve; });
+  await page.route('**/media/posters/*/hero*', async route => {
+    await posterPending;
+    await route.fulfill({ status: 404 });
+  });
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto('/#/weekly');
+  await expect(page.getByRole('heading', { name: '本周番表', exact: false })).toBeVisible();
+
+  const heroPoster = page.locator('.hero-poster img.poster');
+  await expect(heroPoster).toHaveClass(/poster-loading/);
+  const loadingBg = await heroPoster.evaluate(el => getComputedStyle(el).backgroundImage);
+  expect(loadingBg).not.toContain('poster-placeholder');
+  releasePoster();
+  await expect(heroPoster).toHaveAttribute('src', '/poster-placeholder.svg');
+
+  const tabletMetrics = await page.evaluate(() => {
+    const h = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().height;
+    const saveAfter = getComputedStyle(document.querySelector('.lightframe-schedule .save-card')!, '::after');
+    return {
+      tz: h('.toolbar-controls .timezone-control'),
+      theme: h('.toolbar-controls .theme-control'),
+      refresh: h('.toolbar-controls .refresh-button'),
+      help: h('.schedule-help summary'),
+      saveAfterContent: saveAfter.content,
+      overscroll: getComputedStyle(document.querySelector('.data-source-body')!).overscrollBehavior,
+    };
+  });
+  expect(tabletMetrics.tz).toBeGreaterThanOrEqual(44);
+  expect(tabletMetrics.theme).toBeGreaterThanOrEqual(44);
+  expect(tabletMetrics.refresh).toBeGreaterThanOrEqual(44);
+  expect(tabletMetrics.help).toBeGreaterThanOrEqual(44);
+  expect(tabletMetrics.saveAfterContent).not.toBe('none');
+  expect(tabletMetrics.overscroll).toBe('contain');
+
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+    expect(overflow, `${width}px 触控顶栏无横向溢出`).toBe(false);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/season/2026/4');
+  const searchLinkHeight = await page.locator('.catalog-search-link').evaluate(el => el.getBoundingClientRect().height);
+  expect(searchLinkHeight).toBeGreaterThanOrEqual(44);
+});

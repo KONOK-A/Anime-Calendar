@@ -15,9 +15,11 @@
 .cast-list{list-style:none;margin:0;padding:0;display:grid;gap:12px;font-size:13px;line-height:1.9}
 .cast-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
 .cast-character{color:var(--ink);overflow-wrap:anywhere}.cast-character small{display:block;color:var(--muted);font-size:11px;line-height:1.6}
-.cast-actors{color:var(--accent);overflow-wrap:anywhere}.cast-list a:hover{text-decoration:underline;text-underline-offset:3px}
+.cast-actors{color:var(--accent);overflow-wrap:anywhere}
+@media(hover:hover) and (pointer:fine){.cast-list a:hover{text-decoration:underline;text-underline-offset:3px}}
 .more-cast{margin-top:16px}.more-cast[open] .cast-list{margin-top:14px}.credits-section>.small{margin-top:20px}
 .platforms-section h2:focus-visible{outline:2px solid var(--accent);outline-offset:6px;border-radius:3px}
 @media(max-width:1199px){.credit-columns{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:767px){.detail-page .detail-content{column-gap:0}.detail-reference{width:100%;border-left:0;padding-left:0}}
 @media(max-width:767px){.credit-columns{grid-template-columns:minmax(0,1fr);gap:27px}.staff-list,.cast-list{font-size:13px;gap:12px}.staff-list>div{grid-template-columns:85px minmax(0,1fr);gap:12px}.synopsis-original{padding:10px 12px}.cast-list li{gap:17px}}
+@media(pointer:coarse){.synopsis-original>summary,.more-cast>summary{min-height:44px;padding-block:8px}}

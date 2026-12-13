@@ -19,4 +19,10 @@ function fail() {
   if (remote.value && attempts.value === 0) retry = setTimeout(() => { attempts.value = 1; failed.value = false; }, 1500);
 }
 </script>
-<template><img class="poster" :class="{ 'poster-ready': loaded }" :style="{ backgroundImage: loaded ? 'none' : `url(${placeholder})`, backgroundSize: 'cover', backgroundPosition: 'center' }" :src="source" :srcset="highDensity" :alt="`${title}海报`" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'auto'" decoding="async" @load="loaded = true" @error="fail" /></template>
+<template><img class="poster" :class="{ 'poster-ready': loaded, 'poster-loading': !loaded && !failed && !!remote }" :src="source" :srcset="highDensity" :alt="`${title}海报`" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'auto'" decoding="async" @load="loaded = true" @error="fail" /></template>
+
+<style scoped>
+.poster-loading {
+  background: linear-gradient(155deg, var(--soft), color-mix(in srgb, var(--surface) 58%, var(--soft)));
+}
+</style>

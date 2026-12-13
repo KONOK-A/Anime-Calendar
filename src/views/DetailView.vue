@@ -127,7 +127,9 @@ function expandCharacters(event: Event) {
 
 <style scoped>
 .detail-entry-loading{display:grid;grid-template-columns:184px minmax(0,1fr);align-items:center;gap:34px;min-height:350px;padding:30px 36px;border:1px solid var(--line);border-radius:23px;background:linear-gradient(120deg,var(--surface),var(--soft));color:var(--muted);font-size:13px}.entry-cover{display:block;width:184px;aspect-ratio:5/7;border-radius:12px;background:linear-gradient(140deg,var(--soft),var(--surface))}.detail-entry-loading i{display:block;height:12px;margin-top:20px;border-radius:4px;background:var(--soft)}.detail-entry-loading i:nth-of-type(2){width:80%}.detail-entry-loading i:nth-of-type(3){width:55%}
-.back-link{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:5px 0;color:var(--muted);font-size:13px}.back-link:hover{color:var(--accent)}
+.back-link{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:5px 0;color:var(--muted);font-size:13px}
+@media(hover:hover) and (pointer:fine){.back-link:hover{color:var(--accent)}}
+@media(pointer:coarse){.back-link{min-height:44px}}
 .detail-hero{position:relative;isolation:isolate;min-height:350px;padding:30px 36px;gap:34px;border-radius:23px;border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line));background:linear-gradient(115deg,var(--surface) 25%,var(--soft));box-shadow:0 16px 40px -28px var(--accent)}
 .detail-image-wash{position:absolute;z-index:0;inset:0;overflow:hidden;border-radius:inherit;opacity:.24;mask-image:linear-gradient(90deg,transparent 25%,#000 100%);pointer-events:none}
 .detail-image-wash img{position:absolute;inset:-8% -4% -8% 34%;width:70%;height:116%;object-fit:cover;filter:blur(2.2px) saturate(1.08)}

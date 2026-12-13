@@ -237,7 +237,7 @@ onBeforeUnmount(removeListeners);
 .watch-select-leading, .watch-select-chevron { color: var(--muted); }
 .watch-select-chevron { transform: rotate(90deg); transition: transform 130ms ease; }
 .watch-select[data-open] .watch-select-chevron { transform: rotate(-90deg); }
-.watch-select-trigger:not(:disabled):hover, .watch-select[data-open] .watch-select-trigger { border-color: var(--watch-focus, var(--muted)); }
+.watch-select[data-open] .watch-select-trigger { border-color: var(--watch-focus, var(--muted)); }
 .watch-select .watch-select-trigger:focus-visible {
   outline: 1px solid var(--watch-focus, var(--muted));
   outline-offset: 1px;
@@ -273,8 +273,13 @@ onBeforeUnmount(removeListeners);
 .watch-select-list [role='option'] + [role='option'] { margin-top: 2px; }
 .watch-select-list [aria-selected='true'] { background: var(--watch-selected, var(--soft)); color: var(--ink); font-weight: 630; }
 .watch-select-list [aria-selected='true'] > svg { color: var(--watch-focus, var(--accent)); }
-.watch-select-list [data-active], .watch-select-list [role='option']:hover { border-color: var(--watch-control-line, var(--line)); }
-.watch-select-list [aria-selected='false']:is([data-active], :hover) { background: color-mix(in srgb, var(--soft) 52%, var(--surface)); }
+.watch-select-list [data-active] { border-color: var(--watch-control-line, var(--line)); }
+.watch-select-list [aria-selected='false'][data-active] { background: color-mix(in srgb, var(--soft) 52%, var(--surface)); }
+@media (hover: hover) and (pointer: fine) {
+  .watch-select-trigger:not(:disabled):hover { border-color: var(--watch-focus, var(--muted)); }
+  .watch-select-list [role='option']:hover { border-color: var(--watch-control-line, var(--line)); }
+  .watch-select-list [aria-selected='false']:hover { background: color-mix(in srgb, var(--soft) 52%, var(--surface)); }
+}
 @media (prefers-reduced-motion: reduce) { .watch-select-chevron { transition: none; } }
 @media (forced-colors: active) { .watch-select-list [data-active] { outline: 1px solid Highlight; outline-offset: -1px; } }
 </style>

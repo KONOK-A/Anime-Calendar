@@ -29,7 +29,10 @@ async function step(direction: -1 | 1) {
 .compact-pagination::before { content: ''; position: absolute; z-index: -1; inset: 5px 0; border: 1px solid color-mix(in srgb, var(--line) 88%, var(--muted)); border-radius: 999px; background: color-mix(in srgb, var(--surface) 89%, var(--bg)); }
 .compact-pagination button { position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); }
 .compact-pagination button::before { content: ''; position: absolute; z-index: -1; inset: 8px 6px; border-radius: 999px; background: color-mix(in srgb, var(--frame-violet) 11%, var(--surface)); opacity: 0; }
-.compact-pagination button:not(:disabled):is(:hover, :focus-visible)::before { opacity: 1; }
+.compact-pagination button:not(:disabled):focus-visible::before { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .compact-pagination button:not(:disabled):hover::before { opacity: 1; }
+}
 .compact-pagination button:focus-visible { outline: 1px solid color-mix(in srgb, var(--frame-violet) 57%, var(--muted)); outline-offset: -6px; }
 .compact-pagination button:disabled { color: var(--muted); opacity: .42; }
 .page-number { min-width: 4ch; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; white-space: nowrap; }

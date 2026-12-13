@@ -73,6 +73,8 @@
   .weekly-grid[data-layout='rows'] .day-empty{flex:1;min-width:100%}
 }
 @media(pointer:coarse){
+  .schedule-help summary{min-height:44px;margin-block:-7px}
+  .schedule-help p{top:42px}
   .weekly-layout-switch{padding-block:0}
   .weekly-layout-switch button{min-height:44px;border-block:4px solid transparent;background-clip:padding-box}
   .weekly-controls .checkbox-label{min-height:44px}
