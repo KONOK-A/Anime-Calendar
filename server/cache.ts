@@ -81,12 +81,15 @@ export class CacheStore {
     const path = this.path(key), envelope: Envelope = { version: 1, data, fetchedAt, ...(validators ? { validators } : {}) };
     const previous = this.writes.get(key) ?? Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
-      this.remember(key, envelope);
+      // A streaming page only becomes authoritative once the on-disk snapshot is replaced.
+      const streaming = key.startsWith('streaming-');
+      if (!streaming) this.remember(key, envelope);
       try {
         await mkdir(this.directory, { recursive: true });
         const valid = this.validSources.get(key);
         if (sourceKey(key) && valid) await atomicWrite(`${path}.previous`, JSON.stringify(valid));
         const text = JSON.stringify(envelope); await atomicWrite(path, text);
+        if (streaming) this.remember(key, envelope);
         if (sourceKey(key)) this.validSources.set(key, envelope);
         this.issue(`write:${key}`); this.issue(`read:${key}`);
         if (derived.test(key)) {
@@ -97,7 +100,10 @@ export class CacheStore {
             await this.sweeping;
           }
         }
-      } catch (error) { this.issue(`write:${key}`, `缓存 ${key} 未保存，当前资料仅在内存中可用。`); throw error; }
+      } catch (error) {
+        this.issue(`write:${key}`, streaming ? `缓存 ${key} 未保存，已保留原有排期。` : `缓存 ${key} 未保存，当前资料仅在内存中可用。`);
+        throw error;
+      }
     });
     this.writes.set(key, operation);
     const clear = () => { if (this.writes.get(key) === operation) this.writes.delete(key); };

@@ -1,17 +1,20 @@
 import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { AnimeRating } from '../shared/types.js';
-import { summarizeRatings, validProviderRating, type ProviderRating, type RatingProvider, type RatingSummary } from '../shared/scores.js';
+import { summarizeRatings, validProviderRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { CacheStore } from './cache.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type FilmarksLink, type ParsedRating } from './rating-providers.js';
 
-export interface RatingItem { id: string; bangumiId: number | null; externalIds?: { mal?: number; aniList?: number } }
+export interface RatingItem { id: string; bangumiId: number | null; externalIds?: { mal?: number; aniList?: number }; filmarksUrl?: string }
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
+  db?: DatabaseSync;
   store: CacheStore; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean;
   filmarksLink?: (item: RatingItem) => FilmarksLink | null | undefined;
 }
-interface Spec { provider: Exclude<RatingProvider, 'bangumi'>; url: string; link: string; maxScore: 5 | 10 | 100; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
+interface Spec extends ExternalRatingKey { url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean }
 interface Queued { spec: Spec; key: string; cached: ProviderRating | null; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
 interface SourceResult { source: ProviderRating; revalidating: boolean; retryAfterMs?: number }
@@ -21,6 +24,8 @@ const intervals = { mal: 1100, filmarks: 1500, anilist: 2100 };
 const providers = ['mal', 'filmarks', 'anilist'] as const;
 const MAX_PENDING = 96, SEASON_PENDING = 24;
 export const ratingCacheKey = (provider: Spec['provider'], url: string) => `ratings-${provider}-${createHash('sha256').update(url).digest('hex').slice(0, 24)}`;
+export const malApiUrl = (id: number) => `https://api.myanimelist.net/v2/anime/${id}?fields=mean,num_scoring_users`;
+export const aniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${id},type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}` });
 
 /** Ratings own only their bounded background queue; HTTP retries/concurrency remain with UpstreamClient. */
 export class MultiRatingService {
@@ -36,7 +41,10 @@ export class MultiRatingService {
   private closed = false;
   private version = 0;
   private wake?: ReturnType<typeof setTimeout>;
-  constructor(private readonly options: MultiRatingOptions) {}
+  private readonly sqlite?: ProviderRatings;
+  constructor(private readonly options: MultiRatingOptions) {
+    if (options.db) this.sqlite = new ProviderRatings(options.db);
+  }
 
   get revision(): number { return this.version; }
   /** Earliest time all queued sources of this title can have started, ignoring network latency. */
@@ -91,19 +99,19 @@ export class MultiRatingService {
       const id = item.externalIds?.mal;
       if (!validId(id)) return empty('unlinked', 10);
       const official = !!this.options.malClientId?.trim();
-      return { provider, maxScore: 10, url: official ? `https://api.myanimelist.net/v2/anime/${id}?fields=mean,num_scoring_users` : `https://myanimelist.net/anime/${id}`, link: `https://myanimelist.net/anime/${id}`, headers: official ? { 'X-MAL-CLIENT-ID': this.options.malClientId!.trim() } : { accept: 'text/html' }, parse: text => official ? parseMalRating(JSON.parse(text), id, 'official') : parseMalPageRating(text, id) };
+      return { provider, externalKey: String(id), maxScore: 10, url: official ? malApiUrl(id) : `https://myanimelist.net/anime/${id}`, link: `https://myanimelist.net/anime/${id}`, headers: official ? { 'X-MAL-CLIENT-ID': this.options.malClientId!.trim() } : { accept: 'text/html' }, parse: text => official ? parseMalRating(JSON.parse(text), id, 'official') : parseMalPageRating(text, id) };
     }
     if (provider === 'anilist') {
       const id = item.externalIds?.aniList;
       if (this.options.aniListEnabled === false) return { ...empty('disabled', 100, 'AniList 评分来源已在当前配置中关闭。'), url: validId(id) ? `https://anilist.co/anime/${id}` : null };
       if (!validId(id)) return empty('unlinked', 100);
-      const query = `{Media(id:${id},type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}`;
-      return { provider, maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: JSON.stringify({ query }), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
+      return { provider, externalKey: String(id), maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: aniListBody(id), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
     }
-    const link = this.options.filmarksLink?.(item);
+    const match = item.filmarksUrl?.match(/^https:\/\/filmarks\.com\/animes\/([1-9]\d*)\/([1-9]\d*)$/);
+    const link = this.options.filmarksLink?.(item) ?? (match && { seriesId: Number(match[1]), seasonId: Number(match[2]) });
     if (!link || !validId(link.seriesId) || !validId(link.seasonId)) return empty('unlinked', 5);
-    const url = `https://filmarks.com/animes/${link.seriesId}/${link.seasonId}`;
-    return { provider, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
+    const externalKey = `${link.seriesId}/${link.seasonId}`, url = 'https://filmarks.com/animes/' + externalKey;
+    return { provider, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
   }
   private remember(key: string, state: State) {
     const previous = this.states.get(key);
@@ -154,23 +162,31 @@ export class MultiRatingService {
   private unavailable(spec: Spec, cached: ProviderRating | null): ProviderRating {
     return { ...(cached ?? { provider: spec.provider, score: null, maxScore: spec.maxScore, votes: null, url: spec.link, fetchedAt: null, status: 'unavailable' }), error: '评分更新失败，可稍后重试。' };
   }
+  private async readSaved(key: string, spec: Spec) {
+    if (this.sqlite) {
+      try { return this.sqlite.read(spec); }
+      catch { return { source: { ...this.unavailable(spec, null), error: '本地评分读取失败。' }, needsRefresh: true }; }
+    }
+    const result = await this.options.store.read(key, value => {
+      if (!validProviderRating(value) || value.provider !== spec.provider || value.url !== spec.link || !['ready', 'unrated'].includes(value.status) || value.maxScore !== spec.maxScore) throw new Error('评分缓存身份无效');
+      const { filmarksCountsVersion, ...source } = value as ProviderRating & { filmarksCountsVersion?: unknown };
+      return { source, needsRefresh: spec.provider === 'filmarks' && filmarksCountsVersion !== 1 };
+    });
+    return result && { source: { ...result.data.source, fetchedAt: result.fetchedAt }, needsRefresh: result.data.needsRefresh };
+  }
   private async cached(key: string, spec: Spec): Promise<ProviderRating | null> {
     const known = this.states.get(key); if (known) { this.remember(key, known); return known.source; }
     if ((this.missing.get(key) ?? 0) > this.options.now().getTime()) return null;
     this.missing.delete(key);
     let lookup = this.lookups.get(key);
     if (!lookup) {
-      lookup = this.options.store.read(key, value => {
-        if (!validProviderRating(value) || value.provider !== spec.provider || value.url !== spec.link || !['ready', 'unrated'].includes(value.status) || value.maxScore !== spec.maxScore) throw new Error('评分缓存身份无效');
-        const { filmarksCountsVersion, ...source } = value as ProviderRating & { filmarksCountsVersion?: unknown };
-        return { source, needsRefresh: spec.provider === 'filmarks' && filmarksCountsVersion !== 1 };
-      }).then(result => {
+      lookup = this.readSaved(key, spec).then(result => {
         if (!result) {
           this.missing.set(key, this.options.now().getTime() + 60_000);
           while (this.missing.size > 256) this.missing.delete(this.missing.keys().next().value!);
           return null;
         }
-        const source = { ...result.data.source, fetchedAt: result.fetchedAt }; this.remember(key, { source, retryUntil: 0, needsRefresh: result.data.needsRefresh }); return source;
+        this.remember(key, { ...result, retryUntil: 0 }); return result.source;
       }).finally(() => { this.lookups.delete(key); });
       this.lookups.set(key, lookup);
     }
@@ -223,9 +239,12 @@ export class MultiRatingService {
       const response = await this.options.upstream.request(spec.url, { background: true, maxBytes: 2 * 1024 * 1024, ...(spec.headers ? { headers: spec.headers } : {}), ...(spec.method ? { method: spec.method, body: spec.body } : {}) });
       received = true;
       const value = spec.parse(response.bytes.toString('utf8')), fetchedAt = this.options.now().toISOString();
-      const source: ProviderRating = { provider: spec.provider, ...value, maxScore: spec.maxScore, url: spec.link, fetchedAt, status: value.score === null ? 'unrated' : 'ready' };
+      let source: ProviderRating = { provider: spec.provider, ...value, maxScore: spec.maxScore, url: spec.link, fetchedAt, status: value.score === null ? 'unrated' : 'ready' };
       if (!validProviderRating(source)) throw new Error('评分来源响应无效');
-      try { await this.options.store.write(key, spec.provider === 'filmarks' ? { ...source, filmarksCountsVersion: 1 } : source, fetchedAt); } catch { source.error = '评分已更新，但缓存未保存。'; }
+      try {
+        if (this.sqlite) source = this.sqlite.write(spec, source);
+        else await this.options.store.write(key, spec.provider === 'filmarks' ? { ...source, filmarksCountsVersion: 1 } : source, fetchedAt);
+      } catch { source.error = '评分已更新，但缓存未保存。'; }
       this.providerFailures.delete(spec.provider); this.strikes.delete(spec.provider);
       this.remember(key, { source, retryUntil: 0 }); return source;
     } catch (error) {

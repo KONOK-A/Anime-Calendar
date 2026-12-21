@@ -1,0 +1,190 @@
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ARCHIVE_FILE, ARCHIVE_RATING_AGE } from '../server/archive.js';
+import { CacheStore } from '../server/cache.js';
+import { AnimeService, detailCacheKey } from '../server/service.js';
+import { readCatalog, registerAlias } from '../server/sqlite/catalog.js';
+import { databaseName, openDatabase, checkDatabase } from '../server/sqlite/database.js';
+import { rawCatalog, rawCalendar } from './fixtures.js';
+
+let directory: string, path: string, overridesPath: string, now: Date, service: AnimeService | undefined;
+const original = '2026-10-29T04:00:00.000Z';
+const offline = vi.fn(async () => { throw Error('offline'); });
+const emptyOverrides = { version: 1, active: [], events: [] };
+async function close() {
+  if (service) { await service.drain(); service.close(); service = undefined; }
+}
+async function open(fetcher: (url: string) => Promise<Response> = offline) {
+  await close();
+  return service = await AnimeService.open({ directory, overridesPath, now: () => now, fetcher });
+}
+function inspect<T>(fn: (db: ReturnType<typeof openDatabase>) => T) {
+  const db = openDatabase(path);
+  try { return fn(db); } finally { db.close(); }
+}
+async function seed() {
+  const store = new CacheStore(directory);
+  await store.write('catalog', rawCatalog, original);
+  await store.write('calendar', rawCalendar, original);
+  return store;
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'anime-sqlite-live-'));
+  path = join(directory, databaseName);
+  overridesPath = join(directory, 'overrides.json');
+  await writeFile(overridesPath, JSON.stringify(emptyOverrides));
+  now = new Date(original);
+  offline.mockClear();
+});
+afterEach(async () => {
+  await close();
+  await rm(directory, { recursive: true, force: true });
+});
+
+it('空库首次刷新后可完全离线启动，详情和进度所需集数只写入 SQLite', async () => {
+  const first = await open(async url => Response.json(url.includes('bangumi-data') ? rawCatalog :
+    url.includes('calendar') ? rawCalendar : { id: 1, name: '星旅', eps: 12, summary: '简介', rating: { score: 8, total: 55 } }));
+  expect(first.status().hasCatalog).toBe(false);
+  expect(first.catalog()).toBeNull();
+  await first.refresh();
+  const snapshot = first.catalog();
+  expect(snapshot?.items).toHaveLength(2);
+  expect(inspect(readCatalog)).toEqual(snapshot);
+  expect(await first.detail('bgm:1')).toMatchObject({ episodes: 12, summary: '简介' });
+  await expect(readFile(join(directory, detailCacheKey('bgm:1') + '.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await close();
+  await unlink(join(directory, 'catalog.json'));
+  await unlink(join(directory, 'calendar.json'));
+  const restored = await open();
+  expect(restored.catalog()).toEqual(snapshot);
+  expect(restored.needsRefresh()).toBe(false);
+  expect(await restored.detail('bgm:1')).toMatchObject({ episodes: 12, summary: '简介', rating: { score: 8 } });
+  expect((await restored.ratings('bgm:1', true))?.score).toBe(8);
+  expect(offline).not.toHaveBeenCalled();
+  inspect(checkDatabase);
+});
+
+it('首次迁移旧缓存，后续忽略同时间戳的篡改文件，按已确认身份兼容旧链接', async () => {
+  const store = await seed();
+  const key = detailCacheKey('bgm:1');
+  await store.write(key, { id: 1, name: '星旅', summary: '初始简介' }, original);
+  const first = await open();
+  expect(await first.detail('bgm:1')).toMatchObject({ summary: '初始简介' });
+  await close();
+  inspect(db => registerAlias(db, 'bgm:1', 'bd:historic'));
+  await store.write(key, { id: 1, name: '星旅', summary: '旧版文件' }, original);
+  await store.write('catalog', { ...rawCatalog, items: rawCatalog.items.slice(0, 1) }, original);
+  const restored = await open();
+  expect(restored.catalog()?.items).toHaveLength(2);
+  expect(await restored.detail('bd:historic')).toMatchObject({ id: 'bgm:1', summary: '初始简介' });
+  expect(offline).not.toHaveBeenCalled();
+});
+
+it('数据库拒写时目录、活动名单、预览和状态时钟都停在已提交版本，可以安全重试', async () => {
+  const store = await seed();
+  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  const next = structuredClone(rawCatalog);
+  next.items[0].titleTranslate['zh-Hans'] = ['新标题'];
+  const app = await open(async url => Response.json(url.includes('bangumi-data') ? next :
+    [{ items: [{ id: 1, type: 2, rating: { score: 9, total: 100 } }, { id: 2, type: 2 }] }]));
+  const before = app.catalog();
+  now = new Date(+now + 60_000);
+  inspect(db => db.exec("CREATE TRIGGER reject_sync BEFORE INSERT ON ratings BEGIN SELECT RAISE(ABORT, 'rollback'); END"));
+  await app.refresh();
+  expect(app.catalog()).toEqual(before);
+  expect(inspect(readCatalog)).toEqual(before);
+  expect(app.status().sources.catalog).toMatchObject({ fetchedAt: original, error: expect.stringContaining('未保存') });
+  expect((await app.detail('bgm:1'))?.rating?.score).toBe(6);
+  inspect(db => db.exec('DROP TRIGGER reject_sync'));
+  await app.refresh();
+  expect(app.status().sources.catalog.error).toBeNull();
+  expect(app.item('bgm:1')?.title).toBe('新标题');
+  expect(app.catalog()?.activeIds).toEqual(['bgm:1', 'bgm:2']);
+  expect((await app.detail('bgm:1'))?.rating?.score).toBe(9);
+  const restarted = await open();
+  expect(restarted.item('bgm:1')?.title).toBe('新标题');
+  expect((await restarted.detail('bgm:1'))?.rating?.score).toBe(9);
+});
+
+it('上游未变时只推进来源时间和预览，不重写作品表；异常缩水不能覆盖基础目录', async () => {
+  await seed();
+  let shrink = false;
+  const app = await open(async url => shrink && url.includes('bangumi-data')
+    ? Response.json({ ...rawCatalog, items: rawCatalog.items.slice(0, 1) }) : new Response(null, { status: 304 }));
+  inspect(db => db.exec("CREATE TRIGGER no_rewrite BEFORE UPDATE ON anime BEGIN SELECT RAISE(ABORT, 'rewrite'); END"));
+  now = new Date(+now + 3600000);
+  await app.refresh();
+  expect(app.status().sources.catalog).toEqual({ error: null, fetchedAt: now.toISOString() });
+  expect(inspect(readCatalog)).toEqual(app.catalog());
+  const accepted = now.toISOString();
+  shrink = true;
+  now = new Date(+now + 3600000);
+  await app.refresh();
+  expect(app.status().sources.catalog).toMatchObject({ error: expect.stringContaining('异常减少'), fetchedAt: accepted });
+  expect((await open()).catalog()?.items).toHaveLength(2);
+});
+
+it('人工修正随启动重新应用；缺失或损坏时不替换已有正式目录', async () => {
+  await seed();
+  await open();
+  await writeFile(overridesPath, JSON.stringify({ ...emptyOverrides, active: [
+    { animeId: 'bgm:2', active: true, sourceUrl: 'https://example.com/show' },
+  ] }));
+  const edited = (await open()).catalog();
+  expect(edited?.overrides.active).toHaveLength(1);
+  await unlink(overridesPath);
+  const app = await open();
+  expect(app.catalog()).toEqual(edited);
+  expect(app.status().warnings.join()).toContain('未保存');
+  await writeFile(overridesPath, '{');
+  expect((await open()).catalog()).toEqual(edited);
+  expect(inspect(readCatalog)).toEqual(edited);
+});
+
+it('早期离线库升级时一次性补入更新的文件目录与新详情', async () => {
+  const store = await seed();
+  await open();
+  await close();
+  inspect(db => db.exec("UPDATE sync_state SET context_json=NULL WHERE source IN ('projection','calendar')"));
+  now = new Date(+now + 60_000);
+  const newer = structuredClone(rawCatalog);
+  newer.items[0].titleTranslate['zh-Hans'] = ['新译名'];
+  await store.write('catalog', newer, now.toISOString());
+  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', summary: '补入资料' }, now.toISOString());
+  const restored = await open();
+  expect(restored.item('bgm:1')?.title).toBe('新译名');
+  expect(await restored.detail('bgm:1')).toMatchObject({ summary: '补入资料' });
+  expect(offline).not.toHaveBeenCalled();
+});
+
+it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有效期后停止采用旧分', async () => {
+  const at = '2027-01-01T00:00:00.000Z';
+  now = new Date(at);
+  const store = await seed();
+  await store.write(detailCacheKey('bgm:2'), { id: 2, name: '归途', rating: { score: 6, total: 8 } }, original);
+  await writeFile(join(directory, ARCHIVE_FILE), gzipSync(JSON.stringify({ version: 1, publishedAt: at, digest: '1'.repeat(64),
+    rows: [{ id: 2, summary: '历史介绍', name: '往事', cn: '', aliases: [], type: 'web', date: '2026-10-30',
+      end: '', episodes: 12, tags: [], include: true, rating: { score: 8, total: 80, rank: 1 } }] })));
+  await open();
+  await unlink(join(directory, ARCHIVE_FILE));
+  const newer = structuredClone(rawCatalog);
+  newer.items[0].titleTranslate['zh-Hans'] = ['更新标题'];
+  const restored = await open(async url => url.includes('bangumi-data') ? Response.json(newer) : new Response(null, { status: 400 }));
+  await restored.refresh();
+  expect(restored.item('bgm:1')?.title).toBe('更新标题');
+  expect(restored.status().warnings.join()).toContain('历史资料');
+  expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', episodes: 12, rating: { score: 8 } });
+  now = new Date(+now + ARCHIVE_RATING_AGE);
+  expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', rating: { score: 6 } });
+});
+
+it('拒绝未知数据库，不能退回文件模式偷偷启动', async () => {
+  await seed();
+  await writeFile(path, 'not a database');
+  await expect(open()).rejects.toThrow();
+  expect(await readFile(path, 'utf8')).toBe('not a database');
+});

@@ -1,0 +1,46 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { validProviderRating, type ProviderRating, type RatingProvider } from '../../shared/scores.js';
+
+// Import and online refresh use the same ordering. Timestamps are canonical UTC strings.
+export function ratingWriter(db: DatabaseSync) {
+  return db.prepare(`INSERT INTO ratings(provider,external_key,score,votes,status,fetched_at,feed) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(provider,external_key) DO UPDATE SET score=excluded.score,votes=excluded.votes,status=excluded.status,
+      fetched_at=excluded.fetched_at,feed=excluded.feed WHERE excluded.fetched_at>ratings.fetched_at
+      OR (excluded.fetched_at=ratings.fetched_at AND (
+        (excluded.provider='bangumi' AND excluded.feed<>ratings.feed) OR
+        (excluded.feed='mal-api' AND ratings.feed='mal-page') OR
+        (excluded.feed='filmarks' AND ratings.feed='filmarks-legacy')))`);
+}
+
+export interface ExternalRatingKey {
+  provider: Exclude<RatingProvider, 'bangumi'>;
+  externalKey: string;
+  link: string;
+  maxScore: ProviderRating['maxScore'];
+}
+
+export class ProviderRatings {
+  private readonly lookup;
+  private readonly save;
+
+  constructor(db: DatabaseSync) {
+    this.lookup = db.prepare('SELECT score,votes,status,fetched_at,feed FROM ratings WHERE provider=? AND external_key=?');
+    this.save = ratingWriter(db);
+  }
+
+  read({ provider, externalKey, link, maxScore }: ExternalRatingKey) {
+    const row = this.lookup.get(provider, externalKey);
+    if (!row) return null;
+    const source = { provider, maxScore, url: link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
+    if (!validProviderRating(source)) return null;
+    return { source, needsRefresh: provider === 'filmarks' && row.feed === 'filmarks-legacy' };
+  }
+
+  write(spec: ExternalRatingKey & { url: string }, source: ProviderRating) {
+    const { provider, externalKey } = spec;
+    const feed = provider === 'mal' ? (spec.url === spec.link ? 'mal-page' : 'mal-api') : provider;
+    const result = this.save.run(provider, externalKey, source.score, source.votes, source.status, source.fetchedAt, feed);
+    if (!result.changes) return this.read(spec)?.source ?? source;
+    return source;
+  }
+}

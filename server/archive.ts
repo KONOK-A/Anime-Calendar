@@ -57,10 +57,22 @@ export async function readArchive(path: string) {
 export class ArchiveIndex {
   private rows = new Map<number, ArchiveRow>();
   private modified = -1;
+  partial = false;
   publishedAt = '';
+  digest = '';
   warning = '';
 
-  async load(directory: string) {
+  // A missing publisher file must not prevent unrelated sources from refreshing.
+  // SQLite retains the normalized Archive rows already matched to the site.
+  restore(data: ArchiveData) {
+    this.rows = new Map(validateArchive(data).rows.map(row => [row.id, row]));
+    this.publishedAt = data.publishedAt;
+    this.digest = data.digest;
+    this.partial = true;
+    this.warning = '历史资料索引暂不可用，沿用已保存的历史资料。';
+  }
+
+  async load(directory: string, accepted?: { at: string; count: number }) {
     const path = join(directory, ARCHIVE_FILE);
     let modified = -1;
     try { modified = (await stat(path)).mtimeMs; }
@@ -74,19 +86,23 @@ export class ArchiveIndex {
     try {
       data = await readArchive(path);
       if (this.publishedAt && Date.parse(data.publishedAt) < Date.parse(this.publishedAt)) throw Error('快照过旧');
+      if (accepted && (Date.parse(data.publishedAt) < Date.parse(accepted.at) || data.rows.length < accepted.count * 0.9)) throw Error('快照过旧或不完整');
       this.warning = '';
     } catch {
       this.warning = '历史资料索引异常，已保留现有目录。';
-      if (this.rows.size) return false;
+      if (this.rows.size || accepted) return false;
       try { data = await readArchive(path + '.previous'); } catch { return false; }
     }
     this.modified = modified;
+    this.partial = false;
     this.publishedAt = data.publishedAt;
+    this.digest = data.digest;
     this.rows = new Map(data.rows.map(r => [r.id, r]));
     return true;
   }
 
   get(item: Anime) { return item.bangumiId ? this.rows.get(item.bangumiId) : undefined; }
+  get size() { return this.rows.size; }
 
   // Index original names and aliases before proposing historical entries, including legacy bd: records.
   additions(base: CatalogBase, other: Addition[]): Addition[] {

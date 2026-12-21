@@ -131,6 +131,7 @@ export function reconcile(items: Anime[], works: Candidate[], subjects: Subject[
   const names = index(works, a => normalizeSearchTitle(a.title));
   const mal = index(works, a => String(a.mal ?? ''));
   const review: Review[] = [], additions: Addition[] = [];
+  const confirmed = new Map<number, number>();
   for (const w of works) {
     const key = normalizeSearchTitle(w.title);
     if (!key || !eligibleTitle(w.title)) continue;
@@ -163,6 +164,7 @@ export function reconcile(items: Anime[], works: Candidate[], subjects: Subject[
     }
     const { episodes: _, preview: _preview, ...addition } = subject;
     additions.push({ ...addition, ...(w.mal ? { malId: w.mal } : {}) });
+    confirmed.set(addition.bangumiId, w.id);
   }
-  return { additions, review };
+  return { additions, review, confirmed };
 }

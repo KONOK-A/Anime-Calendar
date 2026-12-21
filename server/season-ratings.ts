@@ -18,12 +18,30 @@ export class SeasonRatingService {
   private readonly wakes = new Set<() => void>();
   private closed = false;
   constructor(private readonly detail: (id: string) => Promise<DetailState | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
-  invalidate() { this.jobs.clear(); }
+  invalidate(id?: string, next?: DetailState) {
+    if (!id) { this.jobs.clear(); return; }
+    for (const [season, job] of this.jobs) {
+      const known = job.details.get(id);
+      if (!known) continue;
+      const old = known.value;
+      if (next && old.detailFetchedAt === next.detailFetchedAt && old.rating?.score === next.rating?.score
+          && old.rating?.total === next.rating?.total && old.rating?.rank === next.rating?.rank && old.archiveUntil === next.archiveUntil) continue;
+      // An active job may still publish a summary for the old observation.
+      if (job.task || job.work) this.jobs.delete(season);
+      else { job.details.delete(id); job.entries.delete(id); job.until = 0; }
+    }
+  }
   get(season: string, items: Anime[]): SeasonRatings;
   get(season: string, items: Anime[], finalOnly: boolean): SeasonRatings | null;
   get(season: string, items: Anime[], finalOnly = false): SeasonRatings | null {
     if (this.closed) throw Object.assign(new Error('评分服务正在关闭。'), { statusCode: 503 });
     const sorted = [...items].sort((a, b) => a.id.localeCompare(b.id)), ids = sorted.map(item => item.id), signature = JSON.stringify(sorted.map(item => [item.id, item.externalIds?.mal ?? null, item.externalIds?.aniList ?? null, item.filmarksUrl ?? null]));
+    // Archive's hard cutoff also applies during the retry window. Drop the
+    // previous summary so an unavailable source cannot resurrect its score.
+    const now = this.now().getTime();
+    for (const [id, known] of this.jobs.get(season)?.details ?? []) {
+      if (known.value.archiveUntil && known.value.archiveUntil <= now) this.invalidate(id);
+    }
     const previous = this.jobs.get(season);
     if (previous && previous.signature === signature) {
       if (finalOnly && previous.task && previous.view.status === 'loading') return null;
@@ -79,6 +97,8 @@ export class SeasonRatingService {
           let known = job.details.get(item.id);
           const metadataExpired = !known || known.until <= this.now().getTime() && (retryAllowed || !failedDetail(known.value));
           if (metadataExpired) {
+            // This job already owns the refresh. Its result must not invalidate itself.
+            job.details.delete(item.id);
             let state: DetailState | undefined;
             if (item.bangumiId) try {
               const detail = await this.detail(item.id);

@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnimeService } from '../server/service.js';
 import { CacheStore } from '../server/cache.js';
+import { readCatalog } from '../server/sqlite/catalog.js';
+import { databaseName } from '../server/sqlite/database.js';
+import { importLocalCatalog } from '../server/sqlite/import.js';
 import { normalizeStreamingSchedulePage, type StreamingSchedulePage } from '../server/streaming-sources.js';
 import { buildSchedule } from '../shared/schedule.js';
 import { rawCatalog } from './fixtures.js';
@@ -40,12 +44,149 @@ async function setup(at: string, options: { source?: object; ids?: number[]; act
   await store.write('catalog', source, at); await store.write('calendar', active, at);
   return { directory, overridesPath, store, source, active };
 }
-async function start(setup: { directory: string; overridesPath: string }, time: { value: string }, fetcher: (url: string) => Promise<Response> = async () => { throw new Error('Offline fixture only'); }) {
-  const service = new AnimeService({ directory: setup.directory, overridesPath: setup.overridesPath, now: () => new Date(time.value), fetcher });
-  services.push(service); await service.initialize(); return service;
+async function start(setup: { directory: string; overridesPath: string }, time: { value: string }, fetcher: (url: string) => Promise<Response> = async () => { throw new Error('Offline fixture only'); }, sqlite = false) {
+  const options = { directory: setup.directory, overridesPath: setup.overridesPath, now: () => new Date(time.value), fetcher };
+  const service = sqlite ? await AnimeService.open(options) : new AnimeService(options);
+  services.push(service);
+  if (!sqlite) await service.initialize();
+  return service;
 }
 
 describe('官方网络排期跨季与快照边界', () => {
+  it('首次迁移时旧缓存内容残缺，保留完整的同季度种子排期', async () => {
+    const time = { value: '2026-10-29T04:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    const seed = autumnPage(), first = seed.records[0]!;
+    for (let i = 1; i < 10; i++) seed.records.push({ ...first, title: 'Work ' + i });
+    await writeFile(join(fixture.directory, 'streaming-schedules.json'), JSON.stringify(seed));
+    await fixture.store.write('streaming-2026-4', { season: seed.season, records: seed.records.slice(1, 3) }, time.value);
+    const service = await start(fixture, time, undefined, true);
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    expect(service.status().warnings.join()).toContain('异常减少');
+    expect(service.needsRefresh()).toBe(true);
+  });
+
+  it('SQLite 重启跨过下季预读边界，立即应用已经缓存的下季排期', async () => {
+    const time = { value: '2026-12-03T15:59:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    await fixture.store.write('streaming-2027-1', normalizeStreamingSchedulePage(winterHtml, officialUrl('winter')), time.value);
+    const first = await start(fixture, time, undefined, true);
+    expect(first.item('bgm:3')?.networkAiring).toBeUndefined();
+    time.value = '2026-12-03T16:01:00Z';
+    const second = await start(fixture, time, undefined, true);
+    expect(second.needsRefresh()).toBe(false);
+    expect(second.item('bgm:3')?.networkAiring?.platform).toBe('U-NEXT');
+  });
+
+  it.each(['cache', 'seed', 'sqlite'])('同源页面只剩少数可解析标题时保留 %s，正常撤档仍可刷新', async origin => {
+    const time = { value: '2026-10-29T04:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    const saved = autumnPage(), first = saved.records[0]!;
+    saved.records = Array.from({ length: 12 }, (_, i) => ({
+      ...first, title: i ? 'Work ' + i : first.title, sourceUrl: first.sourceUrl.replace('www.', ''),
+    }));
+    const path = join(fixture.directory, 'streaming-2026-4.json');
+    if (origin !== 'seed') await fixture.store.write('streaming-2026-4', saved, '2026-10-27T04:00:00Z');
+    else await writeFile(join(fixture.directory, 'streaming-schedules.json'), JSON.stringify(saved));
+    const before = await readFile(path, 'utf8').catch(() => null);
+    let titles = Array<string>(12).fill('Work 1');
+    const service = await start(fixture, time, async url => {
+      if (url.includes('bangumi-data')) return new Response(JSON.stringify(fixture.source));
+      if (url.includes('bgm.tv')) return new Response(JSON.stringify(fixture.active));
+      return new Response(titles.map(title => autumnHtml.replace('Autumn work', title)).join(''));
+    }, origin === 'sqlite');
+    await service.refresh('stale');
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    expect(service.status().warnings.join()).toContain('异常减少');
+    expect(await readFile(path, 'utf8').catch(() => null)).toBe(before);
+    expect((await start(fixture, time, undefined, origin === 'sqlite')).item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    titles = saved.records.slice(1).map(row => row.title);
+    await service.refresh();
+    expect(service.item('bgm:1')?.networkAiring).toBeUndefined();
+    expect(service.status().warnings.join()).not.toContain('异常减少');
+  });
+
+  it('同季新版页面撤回旧记录和同源种子，保留其他来源，刷新、重启和离线导入一致', async () => {
+    const time = { value: '2026-10-29T04:00:00Z' };
+    const source = catalog();
+    for (const [id, title] of [[2, 'Other work'], [4, 'Seed work'], [5, 'Cached work'], [6, 'Withdrawn work']] as const) {
+      source.items.push(work(id, title, '2026-10-03T13:00:00Z'));
+    }
+    const fixture = await setup(time.value, { source, ids: [1, 2, 4, 5] });
+    const original = autumnPage(), first = original.records[0]!;
+    const independent = { ...first, title: 'Seed work', platform: 'dアニメストア', sourceUrl: 'https://animestore.docomo.ne.jp/animestore/ci_pc?workId=4' };
+    await writeFile(join(fixture.directory, 'streaming-schedules.json'), JSON.stringify({ ...original, records: [first, independent] }));
+    original.records.push({ ...first, title: 'Other work' }, { ...first, title: 'Withdrawn work' },
+      { ...independent, title: 'Cached work', sourceUrl: 'https://animestore.docomo.ne.jp/animestore/ci_pc?workId=5' });
+    await fixture.store.write('streaming-2026-4', original, '2026-10-27T04:00:00Z');
+    const service = await start(fixture, time, async () => new Response(autumnHtml.replace('Autumn work', 'Other work').replaceAll('23:00', '22:00')));
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    expect(service.item('bgm:6')?.networkAiring?.platform).toBe('U-NEXT');
+    await service.refresh('stale');
+    expect(service.item('bgm:1')?.networkAiring).toBeUndefined();
+    expect(service.item('bgm:6')?.networkAiring).toBeUndefined();
+    expect(service.item('bgm:1')?.rule.frequency).toBe('unknown');
+    expect(service.item('bgm:2')?.rule.anchor).toBe('2026-10-03T13:00:00.000Z');
+    for (const id of [4, 5]) expect(service.item('bgm:' + id)?.networkAiring?.platform).toBe('dアニメストア');
+    const snapshot = service.catalog()!;
+    expect((await start(fixture, time)).catalog()).toEqual(snapshot);
+    await importLocalCatalog(fixture.directory, fixture.overridesPath, { now: new Date(time.value) });
+    const db = new DatabaseSync(join(fixture.directory, databaseName), { readOnly: true });
+    try { expect(readCatalog(db)).toEqual(snapshot); } finally { db.close(); }
+  });
+
+  it.each([['错误季度', winterHtml], ['空排期', '<title>2026年秋アニメ</title>']])('%s不替换已保存的网络排期', async (_, invalid) => {
+    const time = { value: '2026-10-29T04:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), '2026-10-27T04:00:00Z');
+    const path = join(fixture.directory, 'streaming-2026-4.json'), original = await readFile(path, 'utf8');
+    const service = await start(fixture, time, async () => new Response(invalid));
+    await service.refresh('stale');
+    expect(service.item('bgm:1')?.rule.anchor).toBe('2026-10-03T14:00:00.000Z');
+    expect(service.status().warnings.join()).toContain('保留已有参考');
+    expect(await readFile(path, 'utf8')).toBe(original);
+  });
+
+  it('季度退出读取范围后丢弃内存中的旧周期，重新在播时可恢复', async () => {
+    const time = { value: '2026-12-31T15:50:00Z' }, fixture = await setup(time.value, { ids: [3] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    await fixture.store.write('streaming-2027-1', normalizeStreamingSchedulePage(winterHtml, officialUrl('winter')), time.value);
+    const service = await start(fixture, time, async url => {
+      if (url === 'https://api.bgm.tv/calendar') return new Response(JSON.stringify(calendar([1, 3])));
+      if (url.includes('bangumi-data')) return new Response(JSON.stringify(fixture.source));
+      return new Response(winterHtml);
+    });
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    time.value = '2026-12-31T16:01:00Z';
+    expect(service.needsRefresh()).toBe(true);
+    await service.refresh('stale');
+    expect(service.item('bgm:1')?.networkAiring).toBeUndefined();
+    expect(service.needsRefresh()).toBe(false);
+    expect((await start(fixture, time)).catalog()).toEqual(service.catalog());
+    await service.refresh();
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+  });
+
+  it('持久化失败不发布新周期或污染热缓存，手动重试后才切换', async () => {
+    const time = { value: '2026-10-29T04:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    const key = 'streaming-2026-4', path = join(fixture.directory, key + '.json');
+    await fixture.store.write(key, autumnPage(), '2026-10-27T04:00:00Z');
+    const service = await start(fixture, time, async url => {
+      if (url === 'https://api.bgm.tv/calendar') return new Response(JSON.stringify(fixture.active));
+      if (url.includes('bangumi-data')) return new Response(JSON.stringify(fixture.source));
+      return new Response(autumnHtml.replaceAll('23:00', '22:00'));
+    });
+    await rename(path, path + '.saved'); await mkdir(path);
+    try {
+      await service.refresh('stale');
+      await expect(fixture.store.write(key, autumnPage(), time.value)).rejects.toThrow();
+    } finally { await rmdir(path); await rename(path + '.saved', path); }
+    expect(service.status().warnings.join()).toContain('未保存');
+    expect(service.item('bgm:1')?.rule.anchor).toBe('2026-10-03T14:00:00.000Z');
+    expect((await fixture.store.read(key, value => value))?.fetchedAt).toBe('2026-10-27T04:00:00Z');
+    expect((await start(fixture, time)).catalog()).toEqual(service.catalog());
+    await service.refresh();
+    expect(service.item('bgm:1')?.rule.anchor).toBe('2026-10-03T13:00:00.000Z');
+    expect(service.status().warnings.join()).not.toContain('未保存');
+  });
+
   it('跨年前为未入在播名单的下季新作预读官网，并且只展示已知的资料', async () => {
     const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);

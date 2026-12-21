@@ -18,7 +18,7 @@ catalog.siteMeta.gamer = { title: '動畫瘋', type: 'onair', urlTemplate: 'http
 catalog.siteMeta.gamer_hk = { title: '動畫瘋 HK', type: 'onair', urlTemplate: 'https://acg.gamer.com.tw/acgDetail.php?s={{id}}', regions: ['HK', 'MO'] };
 catalog.items[0].sites.push({ site: 'gamer', id: '12345' }, { site: 'gamer_hk', id: '12345' });
 const calendar = [{ items: [{ id: 1, type: 2 }, { id: 2, type: 2 }, { id: 3, type: 2 }, { id: 5, type: 2 }] }];
-const service = new AnimeService({ directory, now: () => new Date('2026-10-29T04:00:00Z'), fetcher: async url => {
+const service = await AnimeService.open({ directory, now: () => new Date('2026-10-29T04:00:00Z'), fetcher: async url => {
   let value;
   const profile = url.match(/\/v0\/characters\/(\d+)$/);
   if (profile) {
@@ -34,7 +34,14 @@ const service = new AnimeService({ directory, now: () => new Date('2026-10-29T04
   else value = url.includes('/calendar') ? calendar : catalog;
   return new Response(JSON.stringify(value), { status: 200 });
 } });
-await service.initialize(); await service.refresh();
+await service.refresh();
 const server = createApp(service, join(process.cwd(), 'dist/client')).listen(4321, '127.0.0.1');
-async function stop() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, { recursive: true, force: true }); process.exit(0); }
+async function stop() {
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  await service.drain();
+  service.close();
+  await rm(directory, { recursive: true, force: true });
+  process.exit(0);
+}
 process.on('SIGINT', stop); process.on('SIGTERM', stop);

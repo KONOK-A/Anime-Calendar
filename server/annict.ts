@@ -117,18 +117,30 @@ function readState(raw: unknown): State {
     }
     batches[season] = { at: batch.at, works: batch.works, months };
   }
-  return { batches, additions: readAdditions(raw.additions), review: [] };
+  const review: Review[] = [];
+  if (Array.isArray(raw.review)) for (const row of raw.review) {
+    if (!isRecord(row) || !positive(row.id) || typeof row.issue !== 'string' ||
+        !/^(ambiguous|identity|episodes|date|season|media|unmatched|evidence)$/.test(row.issue)) continue;
+    review.push({ id: row.id, issue: row.issue, ...(positive(row.bangumiId) ? { bangumiId: row.bangumiId } : {}) });
+  }
+  return { batches, additions: readAdditions(raw.additions), review };
 }
 
 export class AnnictCatalog {
+  fetchedAt: string | null = null;
   private state: State = { batches: {}, additions: [], review: [] };
   private retryAt = 0;
   constructor(private readonly access: string | undefined, private readonly store: CacheStore, private readonly upstream: UpstreamClient) {}
   async initialize() {
     const cached = await this.store.read(key, readState);
-    if (cached) this.state = cached.data;
+    if (cached) { this.state = cached.data; this.fetchedAt = cached.fetchedAt; }
+  }
+  restore(state: unknown, at: string) {
+    this.state = readState(state);
+    this.fetchedAt = at;
   }
   get additions() { return this.state.additions; }
+  get snapshot() { return this.state; }
   *previews() {
     for (const batch of Object.values(this.state.batches)) {
       for (const month of Object.values(batch.months)) for (const subject of month) {
@@ -189,6 +201,7 @@ export class AnnictCatalog {
     }
     const state = { batches, additions: [...retained.values()], review };
     await this.store.write(key, state, now.toISOString());
+    this.fetchedAt = now.toISOString();
     this.state = state;
     if (!failed) this.retryAt = 0;
     return { failed, added, updated, review: review.length };

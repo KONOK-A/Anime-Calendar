@@ -10,7 +10,7 @@ export interface RatingSummary {
   confirmAfterMs?: number;
 }
 export const ratingProviders: RatingProvider[] = ['bangumi', 'mal', 'filmarks', 'anilist'];
-const scales = { bangumi: 10, mal: 10, filmarks: 5, anilist: 100 } as const;
+export const scales = { bangumi: 10, mal: 10, filmarks: 5, anilist: 100 } as const;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const instant = (value: unknown) => value === null || typeof value === 'string' && Number.isFinite(Date.parse(value));
 function providerUrl(provider: RatingProvider, value: unknown) {

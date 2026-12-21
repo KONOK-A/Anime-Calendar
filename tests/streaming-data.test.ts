@@ -12,6 +12,13 @@ describe('官方网络缓存数据边界', () => {
     const original = page(); original.records[0] = { ...original.records[0]!, begin: '', premiereDate: null, premiereAt: null };
     expect(normalizeStreamingData(JSON.parse(JSON.stringify(original)))).toEqual(original);
   });
+  it('同一季度页的新版本替换整页，保留其他年份的页面和新版本中的所有标题', () => {
+    const item = page().records[0]!;
+    const old = { ...item, sourceUrl: item.sourceUrl.replace('www.', '') };
+    const previousYear = { ...old, season: '2025-4' };
+    const latest = [{ ...item, title: '第一部' }, { ...item, title: '第二部' }];
+    expect(mergeStreamingRecords([old, previousYear], latest)).toEqual([...latest, previousYear]);
+  });
   it.each(['https://example.com/season_anime/autumn', 'https://video.unext.jp.attacker.test/season_anime/autumn', 'https://animestore.docomo.ne.jp/redirect?url=bad'])('拒绝未授权来源%s', sourceUrl => {
     const original = page(); original.records[0]!.sourceUrl = sourceUrl;
     expect(() => normalizeStreamingData(original)).toThrow();

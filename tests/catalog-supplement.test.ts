@@ -15,7 +15,7 @@ const subject: Subject = { bangumiId: 11, title: '空の旅 第２期', titleCn:
 const base = normalizeCatalog(rawCatalog);
 const directories: string[] = [], services: AnimeService[] = [];
 afterEach(async () => {
-  for (const s of services.splice(0)) { s.close(); await s.drain(); }
+  for (const s of services.splice(0)) { await s.drain(); s.close(); }
   for (const d of directories.splice(0)) await rm(d, { recursive: true, force: true });
 });
 
@@ -77,7 +77,7 @@ describe('季度补充目录', () => {
   });
 });
 
-async function setup() {
+async function setup(sqlite = false) {
   const directory = await mkdtemp(join(tmpdir(), 'anime-supplement-'));
   directories.push(directory);
   let clock = Date.parse('2026-12-21T00:00:00Z');
@@ -113,18 +113,19 @@ async function setup() {
     return Response.json(u.pathname==='/calendar' ? rawCalendar : rawCatalog);
   };
   async function open(enable = true) {
-    const service = new AnimeService({directory, overridesPath:join(directory,'overrides.json'), fetcher,
-      now:()=>new Date(clock), annictAccess:enable ? crypto.randomUUID() : undefined});
+    const options = {directory, overridesPath:join(directory,'overrides.json'), fetcher,
+      now:()=>new Date(clock), annictAccess:enable ? crypto.randomUUID() : undefined};
+    const service = sqlite ? await AnimeService.open(options) : new AnimeService(options);
     services.push(service);
-    await service.initialize();
+    if (!sqlite) await service.initialize();
     return service;
   }
   return { open, calls, directory, errors:()=>invalidHeaders, fail:(mode:string)=>{broken=mode;}, advance:(hours:number)=>{clock+=hours*3600000;} };
 }
 
 describe('后台核对与保留', () => {
-  it('按月取得的 Bangumi 海报和评分在重启后可复用，不公开图源字段或再取详情', async () => {
-    const ctx = await setup(), s = await ctx.open();
+  it.each([false, true])('按月取得的 Bangumi 海报和评分在重启后可复用，不公开图源字段或再取详情，SQLite=%s', async sqlite => {
+    const ctx = await setup(sqlite), s = await ctx.open();
     await s.refresh();
     await s.drain();
     const restored = await ctx.open(false);
@@ -174,8 +175,8 @@ describe('后台核对与保留', () => {
     expect(ctx.calls.map(u=>u.searchParams.get('month'))).toEqual(['1']);
     expect(s.item('bgm:11')).toBeDefined();
   });
-  it('缺月时暂缓收录，标题未标注的剪辑版也不能进入目录，改期需重新核对',async()=>{
-    const ctx=await setup(),s=await ctx.open();
+  it.each([false, true])('缺月时暂缓收录，标题未标注的剪辑版也不能进入目录，改期需重新核对，SQLite=%s',async sqlite=>{
+    const ctx=await setup(sqlite),s=await ctx.open();
     ctx.fail('feb');await s.refresh();await s.drain();
     expect(s.item('bgm:11')).toBeUndefined();
     ctx.advance(25);ctx.fail('recap');await s.refresh();await s.drain();

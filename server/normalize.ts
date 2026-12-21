@@ -39,7 +39,8 @@ export function parseNetworkRule(broadcast: string, begin: string, end: string, 
   return { ...rule, end: new Date(cutoff).toISOString() };
 }
 
-export function normalizeCatalog(input: unknown, overrides: readonly RuleOverride[] = []): CatalogBase {
+export type DuplicateEntries = Map<string, { title: string; begin: string }[]>;
+export function normalizeCatalog(input: unknown, overrides: readonly RuleOverride[] = [], duplicates?: DuplicateEntries): CatalogBase {
   if (!isRecord(input) || !isRecord(input.siteMeta) || !Array.isArray(input.items) || !input.items.length) throw new Error('目录响应结构无效，旧数据已保留');
   const meta = input.siteMeta;
   const items: Anime[] = [], warnings: string[] = [], ids = new Set<string>();
@@ -71,7 +72,15 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
     }
     const officialSite = safeUrl(raw.officialSite);
     const id = bangumiId ? `bgm:${bangumiId}` : `bd:${createHash('sha256').update(JSON.stringify([raw.type, originalTitle, text(raw.officialSite)])).digest('hex').slice(0, 24)}`;
-    if (ids.has(id)) { warnings.push(`重复或冲突ID：${id}，保留首条`); continue; }
+    if (ids.has(id)) {
+      if (duplicates) {
+        const skipped = duplicates.get(id) ?? [];
+        skipped.push({ title: originalTitle, begin: text(raw.begin) });
+        duplicates.set(id, skipped);
+      }
+      warnings.push(`重复或冲突ID：${id}，保留首条`);
+      continue;
+    }
     ids.add(id);
     const translate = isRecord(raw.titleTranslate) ? raw.titleTranslate : {};
     const translations = Object.values(translate).flatMap(value => Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())) : []);

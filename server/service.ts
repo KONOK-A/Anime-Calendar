@@ -1,15 +1,21 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { databasePath, openDatabase, transaction, checkDatabase } from './sqlite/database.js';
+import { readPublication, timedCatalog, writePublication, type Publication } from './sqlite/publication.js';
+import { loadResources } from './sqlite/resources.js';
+import { checkpoints, loadArchiveSource, revision } from './sqlite/sources.js';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogBase, CatalogSnapshot, CharacterName, CharacterNames, Overrides } from '../shared/types.js';
 import { CacheStore } from './cache.js';
 import { AnnictCatalog } from './annict.js';
-import { bangumiPreview, bangumiRating, trustedCover, type BangumiPreview } from './bangumi-preview.js';
-import { ArchiveIndex, ARCHIVE_RATING_AGE } from './archive.js';
+import { bangumiPreview, trustedCover, type BangumiPreview } from './bangumi-preview.js';
+import { ArchiveIndex } from './archive.js';
+import { ratingTime, selectBangumiRating, type BangumiRatingSources } from './rating-policy.js';
 import { readAdditions, supplementCatalog, type Addition } from './catalog-supplement.js';
-import { instant, isRecord, normalizeCalendar, normalizeCatalog, parseNetworkRule, parseRule, safeUrl } from './normalize.js';
+import { instant, isRecord, normalizeCalendar, normalizeCatalog, parseNetworkRule, parseRule, safeUrl, type DuplicateEntries } from './normalize.js';
 import { dateKey, seasonFrom } from '../shared/schedule.js';
-import { infoboxStaff, mergeStaff, normalizeCast, normalizeCharacterName, normalizeStaff } from './credits.js';
+import { mergeStaff, normalizeCast, normalizeCharacterName, normalizeStaff } from './credits.js';
 import { UpstreamClient } from './upstream.js';
 import { ResourceCache, type ResourceValue } from './resources.js';
 import { PosterError, PosterStore } from './posters.js';
@@ -20,30 +26,19 @@ import { summarizeRatings, type RatingSummary } from '../shared/scores.js';
 import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
 import { normalizeRatingLinks, reviewedRatingLink, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
-import { applyStreamingSchedules, mergeStreamingRecords, normalizeStreamingData, normalizeStreamingSchedulePage, type StreamingScheduleRecord } from './streaming-sources.js';
+import { applyStreamingSchedules, mergeStreamingRecords, normalizeStreamingData, normalizeStreamingSchedulePage, streamingPageShrank, type StreamingScheduleRecord } from './streaming-sources.js';
+
+import { detailCacheKey, isHistorical, metadata, type Metadata } from './metadata.js';
+export { detailCacheKey, isHistorical, metadata } from './metadata.js';
 
 interface Options { directory: string; now?: () => Date; fetcher?: (url: string, init?: RequestInit) => Promise<Response>; overridesPath?: string; observe?: (event: Record<string, unknown>) => void; ratings?: { malClientId?: string; aniListEnabled?: boolean }; annictAccess?: string }
 const CATALOG_URL = 'https://raw.githubusercontent.com/bangumi-data/bangumi-data/master/dist/data.json';
 const CALENDAR_URL = 'https://api.bgm.tv/calendar';
 const HOUR = 3_600_000;
 const emptyOverrides = (): Overrides => ({ version: 1, active: [], events: [], rules: [] });
-type Metadata = Pick<AnimeDetail, 'summary' | 'image' | 'imageVariants' | 'episodes' | 'tags' | 'adaptation' | 'staff' | 'rating'>;
-type RatingDetail = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'>;
+type RatingDetail = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'> & { archiveUntil?: number };
 const failedDetail = (detail: RatingDetail) => detail.detailFetchFailed ?? !!detail.detailError;
 const ratingState = (detail?: RatingDetail, pending = false): BangumiRatingState => ({ rating: detail?.rating ?? null, fetchedAt: detail?.detailFetchedAt ?? null, error: detail?.detailError ?? (pending && !detail ? '评分资料仍在读取。' : null), fetchFailed: detail?.detailFetchFailed, revalidating: pending });
-
-const detailCacheKey = (id: string) => `detail-${createHash('sha256').update(id).digest('hex').slice(0, 24)}`;
-
-function metadata(input: unknown, id: number): Metadata {
-  if (!isRecord(input) || input.id !== id || typeof input.name !== 'string') throw new Error('作品详情响应无效');
-  const images = isRecord(input.images) ? input.images : {};
-  // total_episodes counts database chapters (including extras), not the declared run.
-  const episodes = Number.isSafeInteger(input.eps) && Number(input.eps) > 0 ? Number(input.eps) : null;
-  const rating = bangumiRating(input.rating);
-  const image = safeUrl(images.large) ?? safeUrl(images.common) ?? safeUrl(images.medium);
-  const tags = Array.isArray(input.tags) ? input.tags.filter(isRecord).filter((tag): tag is Record<string, unknown> & { name: string } => typeof tag.name === 'string') : [];
-  return { summary: typeof input.summary === 'string' ? input.summary : '', image, imageVariants: { thumb: safeUrl(images.small) ?? safeUrl(images.common) ?? image, card: safeUrl(images.common) ?? safeUrl(images.medium) ?? image, hero: safeUrl(images.medium) ?? image }, episodes, rating, staff: infoboxStaff(input.infobox), tags: tags.map(tag => tag.name).slice(0, 12), adaptation: adaptationFromTags(tags.map(tag => ({ name: tag.name, count: typeof tag.count === 'number' ? tag.count : undefined }))) };
-}
 
 function readOverrides(input: unknown): Overrides {
   if (!isRecord(input) || input.version !== 1 || !Array.isArray(input.active) || !Array.isArray(input.events) || (input.rules !== undefined && !Array.isArray(input.rules))) throw new Error('人工修正格式无效');
@@ -97,15 +92,17 @@ export class AnimeService {
   readonly seasonRatings: SeasonRatingService;
   private readonly ratingSources: MultiRatingService;
   private readonly ratingDetails = new Map<string, RatingDetail>();
-  private readonly previews = new Map<string, BangumiPreview & { at: number }>();
+  // A detail view may display a newer score without changing the age of its metadata.
+  private readonly viewRatings = new WeakMap<AnimeDetail, RatingDetail>();
+  private readonly previews = new Map<string, BangumiPreview & { at: number; imageAt: number }>();
   private readonly detailImages = new Map<string, { at: number; images: BangumiPreview['images'] }>();
   private readonly ratingMetadataPending = new Map<string, Promise<void>>();
   private catalogFacts: ReturnType<typeof normalizeCatalogFacts> = new Map();
   private readonly ratingLinks = new Map<string, RatingLink>();
-  private streamingRecords: StreamingScheduleRecord[] = [];
+  private streamingSeed: StreamingScheduleRecord[] = [];
+  private readonly streamingPages = new Map<string, StreamingScheduleRecord[]>();
   private readonly streamingFetchedAt = new Map<string, string>();
   private readonly streamingRetryAt = new Map<string, number>();
-  private readonly loadedStreamingSeasons = new Set<string>();
   private catalogWarnings: string[] = [];
   private base: CatalogBase | null = null;
   private activeIds: string[] = [];
@@ -126,12 +123,35 @@ export class AnimeService {
   private readonly validators = new Map<string, { etag?: string; lastModified?: string }>();
   private readonly retries = new Map<string, { at: number; failures: number }>();
 
-  constructor(private readonly options: Options) {
+  private readonly editorial = new Map<string, string>();
+  private duplicates: DuplicateEntries = new Map();
+  private published: Publication | null = null;
+  private view?: ReturnType<typeof timedCatalog>;
+  private retryPublicationAt = 0;
+  private rawRevision?: string;
+
+  // All application entry points open the same database. The plain constructor
+  // remains available to read the independent file baseline during migration.
+  static async open(options: Options) {
+    const db = openDatabase(await databasePath(options.directory, true));
+    let service: AnimeService | undefined;
+    try {
+      service = new AnimeService(options, db);
+      await service.initialize();
+      return service;
+    } catch (error) {
+      if (service) service.close();
+      else db.close();
+      throw error;
+    }
+  }
+
+  constructor(private readonly options: Options, private readonly db?: DatabaseSync) {
     this.store = new CacheStore(options.directory); this.now = options.now ?? (() => new Date()); this.upstream = new UpstreamClient(options.fetcher, options.observe);
-    this.resources = new ResourceCache(this.store, this.upstream, this.now);
+    this.resources = new ResourceCache(this.store, this.upstream, this.now, db);
     this.annict = new AnnictCatalog(options.annictAccess, this.store, this.upstream);
-    this.ratingSources = new MultiRatingService({ store: this.store, upstream: this.upstream, now: this.now, ...options.ratings, filmarksLink: item => reviewedRatingLink(item, this.ratingLinks)?.filmarks });
-    this.seasonRatings = new SeasonRatingService(async id => await this.localRating(id) ?? this.detail(id, true), this.now, {
+    this.ratingSources = new MultiRatingService({ db, store: this.store, upstream: this.upstream, now: this.now, ...options.ratings, filmarksLink: db ? undefined : item => reviewedRatingLink(item, this.ratingLinks)?.filmarks });
+    this.seasonRatings = new SeasonRatingService(async id => await this.localRating(id) ?? this.fetchRating(id, true), this.now, {
       summary: async (id, detail) => {
         const item = this.item(id); if (!item) return null;
         return detail ? this.ratingSources.get(item, ratingState(detail, detail.revalidating === true), false, 0, true) : this.ratings(id);
@@ -144,59 +164,199 @@ export class AnimeService {
     }, (id, size) => {
       if (!this.catalog()) throw new PosterError('目录正在初始化。', 503);
       if (!this.item(id)) throw new PosterError('当前目录未收录该作品。', 404);
-      const recent = this.detailImages.get(id), preview = this.previews.get(id);
-      if (recent && recent.at >= (preview?.at ?? 0) && this.now().getTime() - recent.at < 24 * HOUR) return recent.images[size];
+      const recent = this.detailImages.get(id), preview = this.preview(id);
+      if (recent && recent.at >= (preview?.imageAt ?? 0) && this.now().getTime() - recent.at < 24 * HOUR) return recent.images[size];
       return preview?.images[size] ?? undefined;
     });
   }
-  private indexPreviews() {
+  private preview(id: string) {
+    return this.db ? this.published?.previews.get(this.published.byId.get(id)?.id ?? id) : this.previews.get(id);
+  }
+  private history(item: Anime) {
+    return this.db ? this.published?.history(item) : this.archive.get(item);
+  }
+  private get archiveDate() { return this.published?.publishedAt ?? this.archive.publishedAt; }
+
+  private indexPreviews(previousActive = this.activeIds) {
+    const previous = new Map(this.previews);
     this.previews.clear();
+    const now = this.now().getTime();
     const include = (id: string, at: number, preview?: BangumiPreview) => {
-      if (!preview || !Number.isFinite(at)) return;
+      if (!preview || !Number.isSafeInteger(at) || at < 0 || at > now) return;
       const old = this.previews.get(id);
-      if (!old || at >= old.at) this.previews.set(id, { ...preview, at });
+      // Calendar and monthly lists can each omit either field.
+      const useRating = !old?.rating || !!preview.rating && at >= old.at;
+      const useImage = !old?.images.card || !!preview.images.card && at >= old.imageAt;
+      this.previews.set(id, {
+        at: useRating ? at : old.at, rating: useRating ? preview.rating : old.rating,
+        imageAt: useImage ? at : old.imageAt, images: useImage ? preview.images : old.images,
+      });
     };
     for (const row of this.annict.previews()) include(row.id, row.at, row.preview);
     const calendar = this.sourceRaw.get('calendar');
-    const at = Date.parse(this.sources.calendar.fetchedAt ?? '');
+    const at = ratingTime(this.sources.calendar.fetchedAt ?? '');
     if (Array.isArray(calendar)) for (const group of calendar) {
       for (const item of group.items) {
         if (isRecord(item) && item.type === 2 && Number.isSafeInteger(item.id)) include('bgm:' + item.id, at, bangumiPreview(item));
       }
     }
+    if (this.db) return;
+    const active = new Set(this.activeIds), wasActive = new Set(previousActive);
+    for (const id of new Set([...previous.keys(), ...this.previews.keys(), ...active, ...wasActive])) {
+      const old = previous.get(id), next = this.previews.get(id);
+      if (active.has(id) === wasActive.has(id) && old?.at === next?.at && old?.rating?.score === next?.rating?.score
+          && old?.rating?.total === next?.rating?.total && old?.rating?.rank === next?.rating?.rank) continue;
+      this.ratingDetails.delete(id);
+      this.seasonRatings.invalidate(id);
+    }
   }
   async initialize(): Promise<void> {
-    try { this.overrides = readOverrides(JSON.parse(await readFile(this.options.overridesPath ?? join(dirname(this.options.directory), 'data', 'overrides.json'), 'utf8'))); }
-    catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('overrides', `人工修正未加载：${error instanceof Error ? error.message : '未知错误'}`); }
-    const [catalog, calendar] = await Promise.all([this.store.read('catalog', raw => normalizeCatalog(raw, this.overrides.rules)), this.store.read('calendar', normalizeCalendar)]);
-    if (catalog) { this.base = catalog.data; this.sources.catalog.fetchedAt = catalog.fetchedAt; }
-    if (calendar) { this.activeIds = calendar.data; this.sources.calendar.fetchedAt = calendar.fetchedAt; }
-    for (const [key, value] of [['catalog', catalog], ['calendar', calendar]] as const) if (value) { this.sourceRaw.set(key, value.raw); if (value.validators) this.validators.set(key, value.validators); }
-    const dataDirectory = dirname(this.options.overridesPath ?? join(dirname(this.options.directory), 'data', 'overrides.json'));
-    await this.annict.initialize();
-    this.indexPreviews();
-    await this.loadArchive();
-    try {
-      this.additions = readAdditions(JSON.parse(await readFile(join(dataDirectory, 'catalog-additions.json'), 'utf8')));
-    } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('additions', '已核实的补充目录无法读取。'); }
-    try {
-      this.catalogFacts = normalizeCatalogFacts(JSON.parse(await readFile(join(dataDirectory, 'catalog-facts.json'), 'utf8')));
-    } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('facts', '部分作品的核对资料无法读取。'); }
-    try {
-      const links = normalizeRatingLinks(JSON.parse(await readFile(join(dataDirectory, 'rating-links.json'), 'utf8')));
-      this.ratingLinks.clear(); for (const [id, link] of links) this.ratingLinks.set(id, link);
-    } catch (error) { this.ratingLinks.clear(); if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('rating-links', '部分外站评分关联无法读取。'); }
-    try { this.streamingRecords = normalizeStreamingData(JSON.parse(await readFile(join(dataDirectory, 'streaming-schedules.json'), 'utf8'))).records; }
-    catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('streaming', '官方网络排期补充暂不可用。'); }
-    await this.loadStreamingCaches();
+    await this.loadEditorial();
+    this.published = this.db ? readPublication(this.db) : null;
+    const saved = this.published && this.db && checkpoints(this.db, this.editorial);
+    if (!saved || !this.published) {
+      // The old JSON service may have refreshed after an offline import.
+      await this.loadInputs();
+      if (this.db && (this.base || this.published)) await this.publish(true);
+    } else {
+      this.sources.catalog.fetchedAt = this.published.snapshot.fetchedAt.catalog;
+      this.sources.calendar.fetchedAt = this.published.snapshot.fetchedAt.calendar;
+      this.rawRevision = saved.rawRevision;
+      if (saved.calendar) {
+        this.activeIds = normalizeCalendar(saved.calendar);
+        this.sourceRaw.set('calendar', saved.calendar);
+      }
+      if (saved.supplement) this.annict.restore(saved.supplement.data, saved.supplement.at);
+      for (const page of saved.pages) {
+        this.streamingPages.set(page.season, page.records);
+        this.streamingFetchedAt.set(page.season, page.fetchedAt);
+      }
+      this.indexPreviews();
+      const { changed } = await this.loadStreamingCaches();
+      await this.loadArchive();
+      if (changed || saved.editorialChanged || (this.archive.digest && this.archive.digest !== saved.archive)) {
+        await this.loadBase();
+        await this.publish();
+      }
+    }
     await this.store.maintain().catch(() => this.issues.set('cache-maintenance', '缓存容量整理暂未完成，已有资料仍可使用。'));
   }
-  private async loadArchive() {
-    if (await this.archive.load(this.options.directory)) {
-      this.snapshot = null;
+
+  // The importer must see the same projection as the website without running cache maintenance or fetching data.
+  static async readLocalCatalog(directory: string, overridesPath: string, at: Date) {
+    const service = new AnimeService({ directory, overridesPath, now: () => at,
+      fetcher: async () => { throw new Error('离线导入不能访问上游。'); } });
+    try {
+      await service.loadEditorial();
+      await service.loadInputs();
+      if (service.base && (service.issues.size || service.store.warnings.length)) throw new Error('本地来源或修正文件读取异常，请核对缓存后重新导入。');
+      return service.localCatalog();
+    } finally { service.close(); }
+  }
+
+  private localCatalog() {
+    const snapshot = this.project();
+    if (!this.base || !snapshot) throw new Error('缺少有效的基础目录，请先在本机完成目录更新。');
+    const raw = this.sourceRaw.get('calendar');
+    const calendar = Array.isArray(raw) ? [{ items: raw.flatMap(group => group.items)
+      .filter(item => isRecord(item) && item.type === 2 && Number.isSafeInteger(item.id) && Number(item.id) > 0)
+      .map(item => ({ id: item.id, type: 2, ...bangumiPreview(item) })) }] : undefined;
+    return {
+      snapshot, base: this.base, archive: this.archive, previews: this.previews, calendar, rawRevision: this.rawRevision,
+      additions: this.additions, annict: this.annict.snapshot, annictAt: this.annict.fetchedAt,
+      ratingLinks: this.ratingLinks, catalogWarnings: this.catalogWarnings, editorial: this.editorial,
+      duplicates: this.duplicates, streamingSeasons: new Set(this.streamingPages.keys()),
+      streamingPages: this.streamingPages, streamingFetchedAt: this.streamingFetchedAt, streamingRecords: this.streamingRecords,
+    };
+  }
+
+  private async publish(migrate = false) {
+    const db = this.db;
+    if (!db) return true;
+    try {
+      const at = this.now(), local = this.localCatalog();
+      if (['overrides', 'additions', 'facts', 'rating-links', 'streaming'].some(key => this.issues.has(key))) throw new Error('人工资料不完整。');
+      const resources = await loadResources(migrate ? this.options.directory : null, local.snapshot, local.archive, local.previews, at);
+      const next = transaction(db, () => {
+        const { sameCatalog } = writePublication(db, local, at, resources, !migrate);
+        if (migrate) checkDatabase(db);
+        return readPublication(db, sameCatalog ? this.published ?? undefined : undefined)!;
+      });
+      this.published = next;
+      this.view = undefined;
       this.ratingDetails.clear();
       this.adaptations.clear();
       this.seasonRatings.invalidate();
+      this.issues.delete('sqlite');
+      if (resources.skipped) this.issues.set('migration', '部分旧缓存无效，访问作品时将重新获取。');
+      this.retryPublicationAt = 0;
+      this.statusVersion++;
+      return true;
+    } catch {
+      this.retryPublicationAt = this.now().getTime() + 15 * 60_000;
+      this.issues.set('sqlite', '目录未保存到 SQLite 缓存，请核对来源和存储后重试。');
+      this.statusVersion++;
+      return false;
+    }
+  }
+
+  private async loadEditorial() {
+    const overridesPath = this.options.overridesPath ?? join(dirname(this.options.directory), 'data', 'overrides.json');
+    const read = async (name: string) => {
+      const path = name === 'overrides.json' ? overridesPath : join(dirname(overridesPath), name);
+      const text = await readFile(path, 'utf8');
+      this.editorial.set(name, createHash('sha256').update(text).digest('hex'));
+      return JSON.parse(text) as unknown;
+    };
+    try { this.overrides = readOverrides(await read('overrides.json')); }
+    catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('overrides', `人工修正未加载：${error instanceof Error ? error.message : '未知错误'}`); }
+    try {
+      this.additions = readAdditions(await read('catalog-additions.json'));
+    } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('additions', '已核实的补充目录无法读取。'); }
+    try {
+      this.catalogFacts = normalizeCatalogFacts(await read('catalog-facts.json'));
+    } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('facts', '部分作品的核对资料无法读取。'); }
+    try {
+      const links = normalizeRatingLinks(await read('rating-links.json'));
+      this.ratingLinks.clear(); for (const [id, link] of links) this.ratingLinks.set(id, link);
+    } catch (error) { this.ratingLinks.clear(); if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('rating-links', '部分外站评分关联无法读取。'); }
+    try { this.streamingSeed = normalizeStreamingData(await read('streaming-schedules.json')).records; }
+    catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('streaming', '官方网络排期补充暂不可用。'); }
+  }
+  private async loadBase() {
+    const duplicates: DuplicateEntries = new Map();
+    const catalog = await this.store.read('catalog', raw => normalizeCatalog(raw, this.overrides.rules, duplicates));
+    if (!catalog || this.rawRevision && this.published && catalog.fetchedAt !== this.published.snapshot.fetchedAt.catalog) return;
+    const digest = revision(catalog.raw);
+    if (this.rawRevision && digest !== this.rawRevision) return;
+    this.rawRevision = digest;
+    this.duplicates = duplicates;
+    this.base = catalog.data;
+    this.sources.catalog.fetchedAt = catalog.fetchedAt;
+    this.sourceRaw.set('catalog', catalog.raw);
+    if (catalog.validators) this.validators.set('catalog', catalog.validators);
+  }
+  private async loadCalendar() {
+    const calendar = await this.store.read('calendar', normalizeCalendar);
+    if (!calendar) return;
+    this.activeIds = calendar.data;
+    this.sources.calendar.fetchedAt = calendar.fetchedAt;
+    this.sourceRaw.set('calendar', calendar.raw);
+    if (calendar.validators) this.validators.set('calendar', calendar.validators);
+  }
+  private async loadInputs() {
+    await Promise.all([this.loadBase(), this.loadCalendar(), this.annict.initialize(), this.loadArchive()]);
+    this.indexPreviews();
+    await this.loadStreamingCaches();
+  }
+  private async loadArchive() {
+    if (await loadArchiveSource(this.options.directory, this.archive, this.db)) {
+      this.snapshot = null;
+      if (!this.db) {
+        this.ratingDetails.clear();
+        this.adaptations.clear();
+        this.seasonRatings.invalidate();
+      }
       this.statusVersion++;
     }
     if (this.archive.warning) this.issues.set('archive', this.archive.warning);
@@ -213,9 +373,23 @@ export class AnimeService {
     return result;
   }
   status(catalog: CatalogSnapshot | null = this.catalog()): AppStatus {
-    return { appId: 'anime-calendar', version: '1.0.0', refreshing: this.refreshPromise !== null, hasCatalog: this.base !== null, sources: structuredClone(this.sources), warnings: [...new Set([...this.issues.values(), ...this.store.warnings, ...this.posters.warnings, ...(catalog?.warnings ?? [])])] };
+    const sources = structuredClone(this.sources);
+    if (this.db) {
+      for (const name of ['catalog', 'calendar'] as const) sources[name].fetchedAt = this.published?.snapshot.fetchedAt[name] ?? null;
+      if (this.issues.has('sqlite')) sources.catalog.error = this.issues.get('sqlite')!;
+    }
+    return { appId: 'anime-calendar', version: '1.0.0', refreshing: this.refreshPromise !== null, hasCatalog: !!(this.db ? this.published : this.base), sources, warnings: [...new Set([...this.issues.values(), ...this.store.warnings, ...this.posters.warnings, ...(catalog?.warnings ?? [])])] };
   }
   catalog(): CatalogSnapshot | null {
+    if (!this.db) return this.project();
+    if (!this.published) return null;
+    const now = this.now().getTime();
+    if (!this.view || now < this.view.at || now >= this.view.boundary) {
+      this.view = timedCatalog(this.published.snapshot, this.published.warnings, now);
+    }
+    return this.view.snapshot;
+  }
+  private project(): CatalogSnapshot | null {
     if (!this.base) return null;
     const at = this.now().getTime();
     if (this.snapshot && at >= this.snapshotAt && at < this.nextBoundary) return this.snapshot;
@@ -279,24 +453,29 @@ export class AnimeService {
       return item;
     });
     if (streamingBase) this.catalogWarnings = streamingBase.warnings;
-    const warnings = [...this.catalogWarnings];
-    const active = new Set(this.activeIds); this.nextBoundary = Infinity;
-    for (const item of items) {
-      if (item.rule.end) { const end = Date.parse(item.rule.end); if (end >= at) this.nextBoundary = Math.min(this.nextBoundary, end + 1); if (active.has(item.id) && end < at && !item.resumeDate) warnings.push(`来源冲突：${item.title}（${item.id}）仍在放送名单中，但已有结束日期；不继续展开周期。`); }
-    }
+    const view = timedCatalog({ schemaVersion: 1, schedulePolicy: 'streaming', streamingAccessPolicy: STREAMING_ACCESS_POLICY,
+      items, warnings: this.catalogWarnings, activeIds: this.activeIds, overrides: this.overrides,
+      fetchedAt: { catalog: this.sources.catalog.fetchedAt, calendar: this.sources.calendar.fetchedAt } }, this.catalogWarnings, at);
     this.snapshotAt = at;
-    this.byId.clear(); for (const item of items) this.byId.set(item.id, item);
-    return this.snapshot = { schemaVersion: 1, schedulePolicy: 'streaming', streamingAccessPolicy: STREAMING_ACCESS_POLICY, items, warnings, activeIds: this.activeIds, overrides: this.overrides, fetchedAt: { catalog: this.sources.catalog.fetchedAt, calendar: this.sources.calendar.fetchedAt } };
+    this.nextBoundary = view.boundary;
+    if (!this.db) {
+      this.byId.clear(); for (const item of items) this.byId.set(item.id, item);
+    }
+    return this.snapshot = view.snapshot;
   }
-  item(id: string): Anime | undefined { this.catalog(); return this.byId.get(id); }
-  epoch(): string { this.catalog(); return `${this.statusVersion}:${this.store.revision}:${this.posters.revision}:${this.snapshotAt}`; }
+  item(id: string): Anime | undefined {
+    if (this.db) return this.published?.byId.get(id);
+    this.catalog();
+    return this.byId.get(id);
+  }
+  epoch(): string { this.catalog(); return [this.statusVersion, this.store.revision, this.posters.revision, this.view?.at ?? this.snapshotAt].join(':'); }
   async drain(): Promise<void> {
     do {
       await Promise.allSettled([this.refreshPromise, this.maintenancePromise, ...this.readingAdaptations.values(), ...this.details.values(), ...this.ratingMetadataPending.values(), ...this.creditRequests.values(), ...this.characterRequests.values(), this.seasonRatings.drain(), this.ratingSources.drain(), this.resources.drain(), this.posters.drain()]);
       await this.supplementTask; await this.resources.drain(); await this.store.drain(); await this.upstream.idle();
     } while (this.refreshPromise || this.maintenancePromise || this.details.size || this.creditRequests.size || this.characterRequests.size);
   }
-  close(): void { this.seasonRatings.close(); this.ratingSources.close(); this.upstream.close(); }
+  close(): void { this.seasonRatings.close(); this.ratingSources.close(); this.upstream.close(); if (this.db?.isOpen) this.db.close(); }
   refresh(mode: 'all' | 'stale' = 'all'): Promise<void> {
     if (this.refreshPromise) return this.refreshPromise;
     this.statusVersion++;
@@ -304,17 +483,20 @@ export class AnimeService {
     return this.refreshPromise;
   }
   private normalizeCatalogUpdate(raw: unknown): CatalogBase {
-    const next = normalizeCatalog(raw, this.overrides.rules);
+    const duplicates: DuplicateEntries = new Map();
+    const next = normalizeCatalog(raw, this.overrides.rules, duplicates);
     // Compare the same source after filtering and deduplication, without supplements.
-    const previous = this.base?.items.length;
+    const previous = this.base?.items.length ?? Number(this.db?.prepare("SELECT accepted_count FROM sync_state WHERE source='catalog'").get()?.accepted_count);
     if (previous && next.items.length < previous * 0.9) {
       throw new Error(`基础目录从 ${previous} 部异常减少至 ${next.items.length} 部，已保留原目录。`);
     }
+    this.duplicates = duplicates;
     return next;
   }
   private async performRefresh(mode: 'all' | 'stale'): Promise<void> {
+    if (this.published && !this.base) await this.loadBase();
     await this.loadArchive();
-    const started = Date.now(), selected = (['catalog', 'calendar'] as const).filter(source => mode === 'all' || this.sourceIsDue(source));
+    const started = Date.now(), selected = (['catalog', 'calendar'] as const).filter(source => mode === 'all' || this.sourceIsDue(source) || source === 'catalog' && !this.base);
     await Promise.all(selected.map(async source => {
       try {
         const previous = this.validators.get(source), headers: Record<string, string> = {};
@@ -322,13 +504,19 @@ export class AnimeService {
         if (previous?.lastModified) headers['if-modified-since'] = previous.lastModified;
         const response = await this.upstream.request(source === 'catalog' ? CATALOG_URL : CALENDAR_URL, { timeoutMs: 60_000, maxBytes: source === 'catalog' ? 16 * 1024 * 1024 : 4 * 1024 * 1024, background: mode === 'stale', headers });
         const raw = response.status === 304 ? this.sourceRaw.get(source) : JSON.parse(response.bytes.toString('utf8')) as unknown;
-        const normalized = source === 'catalog' ? this.normalizeCatalogUpdate(raw) : normalizeCalendar(raw);
+        const normalized = source === 'catalog'
+          ? response.status === 304 && this.base ? this.base : this.normalizeCatalogUpdate(raw)
+          : normalizeCalendar(raw);
         const at = this.now().toISOString(), validators = { etag: response.headers.get('etag') ?? previous?.etag, lastModified: response.headers.get('last-modified') ?? previous?.lastModified };
         try { await this.store.write(source, raw, at, validators); this.issues.delete(`source-${source}`); } catch { this.issues.set(`source-${source}`, `来源 ${source} 已更新，但缓存未保存。`); }
-        if (source === 'catalog') this.base = normalized as CatalogBase; else this.activeIds = normalized as string[];
+        const previousActive = this.activeIds;
+        if (source === 'catalog') {
+          this.base = normalized as CatalogBase;
+          if (this.db && response.status !== 304) this.rawRevision = revision(raw);
+        } else this.activeIds = normalized as string[];
         this.sourceRaw.set(source, raw); this.validators.set(source, validators); this.retries.delete(source);
         this.sources[source] = { fetchedAt: at, error: null };
-        if (source === 'calendar') this.indexPreviews();
+        if (source === 'calendar') this.indexPreviews(previousActive);
         this.snapshot = null; this.statusVersion++;
       } catch (error) {
         this.sources[source].error = error instanceof Error ? error.message : '获取失败';
@@ -336,14 +524,16 @@ export class AnimeService {
         this.retries.set(source, { at: this.now().getTime() + Math.min(60, 15 * 2 ** (failures - 1)) * 60_000, failures }); this.statusVersion++;
       }
     }));
-    await this.loadStreamingCaches();
-    const seasons = this.streamingSeasons();
+    const { refresh: seasons } = await this.loadStreamingCaches();
     for (const season of seasons) await this.refreshStreaming(season, mode === 'all' && season === seasons[0]);
+    const saved = !this.db || (!!this.base && await this.publish(!this.published));
     // Keep the optional cross-check off the page's refresh/polling path.
-    if (!this.supplementTask && this.base && this.annict.dueNow(this.now())) {
+    if (saved && !this.supplementTask && this.base && this.annict.dueNow(this.now())) {
       this.supplementTask = this.syncSupplement().finally(() => { this.supplementTask = undefined; });
     }
-    this.options.observe?.({ event: 'refresh', mode, durationMs: Date.now() - started, results: selected.map(source => ({ source, ok: !this.sources[source].error, fetchedAt: this.sources[source].fetchedAt })) });
+    this.options.observe?.({ event: 'refresh', mode, durationMs: Date.now() - started,
+      results: selected.map(source => ({ source, ok: saved && !this.sources[source].error,
+        fetchedAt: this.db ? this.published?.snapshot.fetchedAt[source] ?? null : this.sources[source].fetchedAt })) });
   }
   private async syncSupplement() {
     try {
@@ -355,9 +545,16 @@ export class AnimeService {
       if (result.failed) this.issues.set('annict', '部分补充资料暂未更新，已保留原有目录。');
       else this.issues.delete('annict');
       if (result.added || result.updated) this.snapshot = null;
+      // A second manual refresh can still be collecting its sources.
+      if (this.db && this.refreshPromise) await this.refreshPromise;
+      await this.publish();
       this.options.observe?.({ event: 'catalog_supplement', ...result });
     } catch { this.issues.set('annict', '补充目录缓存未保存，已保留原有目录。'); }
     this.statusVersion++;
+  }
+  private get streamingRecords() {
+    const pages = [...this.streamingPages.keys()].sort().map(season => this.streamingPages.get(season)!);
+    return mergeStreamingRecords(this.streamingSeed, ...pages);
   }
   private streamingSeasons() {
     const now = this.now(), current = seasonFrom(now.toISOString());
@@ -365,30 +562,48 @@ export class AnimeService {
     const previous = quarter === 1 ? `${year - 1}-4` : `${year}-${quarter - 1}`;
     // During the final four weeks include not-yet-active titles in the next catalog.
     const next = seasonFrom(new Date(now.getTime() + 28 * 24 * HOUR).toISOString());
-    const seasons = new Set([current]), active = new Set(this.activeIds);
+    const refresh = new Set([current]), activeSeasons = new Set<string>(), active = new Set(this.activeIds);
     for (const entry of this.overrides.active) entry.active ? active.add(entry.animeId) : active.delete(entry.animeId);
-    for (const item of this.base?.items ?? []) {
-      if ((item.season === next && !active.has(item.id)) || (item.season === previous && active.has(item.id))) seasons.add(item.season);
+    for (const item of this.base?.items ?? this.published?.snapshot.items ?? []) {
+      const airing = active.has(item.id);
+      if ((item.season === next && !airing) || (item.season === previous && airing)) refresh.add(item.season);
+      if (airing) activeSeasons.add(item.season);
     }
-    return [...seasons];
+    const required = new Set([...refresh, ...activeSeasons].filter(season => /^20\d{2}-[1-4]$/.test(season)));
+    return { refresh: [...refresh], required };
   }
   private async loadStreamingCaches() {
-    const seasons = new Set(this.streamingSeasons()), active = new Set(this.activeIds);
-    for (const entry of this.overrides.active) entry.active ? active.add(entry.animeId) : active.delete(entry.animeId);
-    for (const item of this.base?.items ?? []) if (active.has(item.id)) seasons.add(item.season);
-    const required = [...seasons].filter(season => /^20\d{2}-[1-4]$/.test(season));
+    const { refresh, required } = this.streamingSeasons();
+    let changed = false;
     this.store.retainStreamingSeasons(required);
-    await Promise.all(required.filter(season => !this.loadedStreamingSeasons.has(season)).map(async season => {
-      this.loadedStreamingSeasons.add(season);
-      const stored = await this.store.read(`streaming-${season}`, normalizeStreamingData);
-      if (stored?.data.season === season) {
-        this.streamingRecords = mergeStreamingRecords(this.streamingRecords, stored.data.records); this.streamingFetchedAt.set(season, stored.fetchedAt);
-        this.snapshot = null; this.statusVersion++;
+    for (const season of this.streamingPages.keys()) {
+      if (required.has(season)) continue;
+      this.streamingPages.delete(season);
+      this.streamingFetchedAt.delete(season);
+      this.streamingRetryAt.delete(season);
+      this.issues.delete('streaming-' + season);
+      changed = true; this.snapshot = null; this.statusVersion++;
+    }
+    await Promise.all([...required].filter(season => !this.streamingPages.has(season)).map(async season => {
+      const stored = await this.store.read(`streaming-${season}`, raw => {
+        const page = normalizeStreamingData(raw);
+        if (page.season !== season) throw new Error('官方网络缓存季度不符');
+        return page;
+      });
+      if (stored && streamingPageShrank(this.streamingSeed, stored.data.records)) {
+        this.issues.set('streaming-' + season, '官方网络排期缓存条目异常减少，当前保留已有参考。');
+        this.streamingPages.set(season, []);
+        return;
       }
+      this.streamingPages.set(season, stored?.data.records ?? []);
+      if (!stored) return;
+      this.streamingFetchedAt.set(season, stored.fetchedAt);
+      changed = true; this.snapshot = null; this.statusVersion++;
     }));
+    return { refresh, changed };
   }
   private hasStreamingSource(season: string) {
-    return !!this.base?.items.some(item => item.season === season && item.platforms.some(platform => /^https:\/\/(?:www\.)?video\.unext\.jp\/title\/SID\d+/.test(platform.url)));
+    return !!(this.base ?? this.published?.snapshot)?.items.some(item => item.season === season && item.platforms.some(platform => /^https:\/\/(?:www\.)?video\.unext\.jp\/title\/SID\d+/.test(platform.url)));
   }
   private streamingDue(season: string) {
     const fetchedAt = this.streamingFetchedAt.get(season);
@@ -407,16 +622,28 @@ export class AnimeService {
         this.streamingRetryAt.set(season, this.now().getTime() + 24 * HOUR);
         return;
       }
+      if (streamingPageShrank(this.streamingRecords, page.records)) {
+        this.streamingRetryAt.set(season, this.now().getTime() + HOUR);
+        this.issues.set(issue, '官方网络排期条目异常减少，当前保留已有参考。');
+        return;
+      }
       const at = this.now().toISOString();
-      this.streamingRecords = mergeStreamingRecords(this.streamingRecords, page.records); this.streamingFetchedAt.set(season, at); this.streamingRetryAt.delete(season);
-      try { await this.store.write(`streaming-${season}`, page, at); this.issues.delete(issue); } catch { this.issues.set(issue, '官方网络排期已核对，但缓存未保存。'); }
+      const records = mergeStreamingRecords(this.streamingPages.get(season) ?? [], page.records);
+      await this.store.write(issue, { season, records }, at);
+      this.streamingPages.set(season, records);
+      this.streamingFetchedAt.set(season, at); this.streamingRetryAt.delete(season);
+      this.issues.delete(issue);
       this.snapshot = null; this.statusVersion++;
     } catch { this.streamingRetryAt.set(season, this.now().getTime() + HOUR); this.issues.set(issue, '官方网络排期暂未更新，当前保留已有参考。'); }
   }
   private sourceIsDue(source: 'catalog' | 'calendar') { const value = this.sources[source]; return (!value.fetchedAt || this.now().getTime() - Date.parse(value.fetchedAt) >= 6 * HOUR) && (this.retries.get(source)?.at ?? 0) <= this.now().getTime(); }
   needsRefresh(): boolean {
-    return (['catalog', 'calendar'] as const).some(source => this.sourceIsDue(source)) || this.streamingSeasons().some(season => this.streamingDue(season))
-      || !!this.base && !this.supplementTask && this.annict.dueNow(this.now());
+    const { refresh, required } = this.streamingSeasons();
+    return (['catalog', 'calendar'] as const).some(source => this.sourceIsDue(source))
+      || required.size !== this.streamingPages.size || [...required].some(season => !this.streamingPages.has(season))
+      || refresh.some(season => this.streamingDue(season))
+      || this.retryPublicationAt > 0 && this.retryPublicationAt <= this.now().getTime()
+      || !!(this.base || this.published) && !this.supplementTask && this.annict.dueNow(this.now());
   }
   async ratings(id: string, wait = false): Promise<RatingSummary | null> {
     const item = this.item(id); if (!item) return null;
@@ -427,7 +654,7 @@ export class AnimeService {
     let returned: RatingSummary | undefined;
     const snapshot = () => {
       const pending = this.ratingMetadataPending.has(id);
-      const known = this.ratingSources.peekKnown(item, ratingState(this.ratingDetails.get(id), pending));
+      const known = this.ratingSources.peekKnown(item, ratingState(this.knownRating(id), pending));
       const sources = known.sources.map(source => {
         if (source.provider === 'bangumi') return source;
         const result = returned?.sources.find(value => value.provider === source.provider && value.url === source.url);
@@ -443,7 +670,7 @@ export class AnimeService {
       return { ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
         ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) };
     };
-    const scores = this.ratingSources.get(item, ratingState(this.ratingDetails.get(id), this.ratingMetadataPending.has(id)), confirm, Math.max(0, deadline - Date.now())).then(value => { returned = value; return value; }).finally(() => { querying = false; });
+    const scores = this.ratingSources.get(item, ratingState(this.knownRating(id), this.ratingMetadataPending.has(id)), confirm, Math.max(0, deadline - Date.now())).then(value => { returned = value; return value; }).finally(() => { querying = false; });
     const ready = confirm ? Promise.all([metadata, scores]).then(snapshot) : scores.then(snapshot);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -451,61 +678,68 @@ export class AnimeService {
     } finally { clearTimeout(timer); }
   }
   private rememberRatingDetail(id: string, detail: RatingDetail) {
-    const old = this.ratingDetails.get(id);
+    const old = this.knownRating(id);
     const value: RatingDetail = !detail.rating && failedDetail(detail) && old?.rating
       ? { ...old, rating: { ...old.rating }, detailError: detail.detailError, detailFetchFailed: true, revalidating: detail.revalidating }
-      : { rating: detail.rating ? { ...detail.rating } : null, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating };
+      : { rating: detail.rating ? { ...detail.rating } : null, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating, archiveUntil: detail.archiveUntil };
     this.ratingDetails.delete(id); this.ratingDetails.set(id, value);
     while (this.ratingDetails.size > 256) this.ratingDetails.delete(this.ratingDetails.keys().next().value!);
   }
   private isHistorical(item: Anime, date: string) {
-    const year = this.archive.publishedAt.slice(0, 4);
-    return !!date && date.slice(0, 4) < year && item.season.slice(0, 4) < year
-      && !this.activeIds.includes(item.id) && item.resumeDate === undefined
-      && !this.overrides.active.some(a => a.animeId === item.id && a.active);
+    return isHistorical(item, date, this.archiveDate, this.published?.snapshot.activeIds ?? this.activeIds, this.published?.snapshot.overrides ?? this.overrides);
   }
-  // Historical sorting only needs the score. Visible cards still use the full
-  // detail path for artwork and always retain the online source's real timestamp.
+  private knownRating(id: string) {
+    const known = this.ratingDetails.get(id);
+    if (known?.archiveUntil && this.now().getTime() >= known.archiveUntil) {
+      this.ratingDetails.delete(id);
+      return;
+    }
+    return known;
+  }
+  private selectRating(item: Anime, detail?: BangumiRatingSources['detail']) {
+    const row = this.history(item);
+    return selectBangumiRating(this.now().getTime(), {
+      detail, preview: this.preview(item.id),
+      archive: row?.rating ? { at: ratingTime(this.archiveDate), rating: row.rating, historical: this.isHistorical(item, row.date) } : undefined,
+    });
+  }
+  private ratingObservation(selected: ReturnType<typeof selectBangumiRating>): RatingDetail {
+    return { rating: selected?.rating ?? null, detailFetchedAt: selected ? new Date(selected.at).toISOString() : null,
+      detailError: null, archiveUntil: selected?.feed === 'archive' ? selected.until : undefined };
+  }
+  private async fetchRating(id: string, wait = false) {
+    const detail = await this.detail(id, wait);
+    return detail && (this.viewRatings.get(detail) ?? detail);
+  }
+  // Don't fetch full details for a fresh preview or historical score. A saved
+  // detail can supersede either observation, including with an explicit null.
   private async localRating(id: string) {
     const item = this.item(id);
     if (!item?.bangumiId) return;
-    const preview = this.previews.get(id);
-    const now = this.now().getTime();
-    if (preview?.rating && now >= preview.at && now - preview.at < 24 * HOUR) {
-      const known = this.ratingDetails.get(id);
-      if (known?.detailFetchedAt && !failedDetail(known) && Date.parse(known.detailFetchedAt) > preview.at) return known;
-      const saved = await this.store.read(detailCacheKey(id), raw => metadata(raw, item.bangumiId!).rating);
-      if (saved && Date.parse(saved.fetchedAt) > preview.at) return { rating: saved.data, detailFetchedAt: saved.fetchedAt, detailError: null };
-      return { rating: preview.rating, detailFetchedAt: new Date(preview.at).toISOString(), detailError: null };
-    }
-    if (!this.archive.publishedAt) return;
-    const row = this.archive.get(item), at = Date.parse(this.archive.publishedAt);
-    if (!row?.rating || !this.isHistorical(item, row.date) || now < at || now >= at + ARCHIVE_RATING_AGE) return;
-    const known = this.ratingDetails.get(id);
-    if (known?.detailFetchedAt && !failedDetail(known) && Date.parse(known.detailFetchedAt) > at) {
-      if (now - Date.parse(known.detailFetchedAt) < 24 * HOUR) return known;
-      return;
-    }
-    const cached = await this.store.read(detailCacheKey(id), raw => metadata(raw, item.bangumiId!).rating);
-    if (cached && Date.parse(cached.fetchedAt) > at) {
-      if (now - Date.parse(cached.fetchedAt) >= 24 * HOUR) return;
-      return { rating: cached.data, detailFetchedAt: cached.fetchedAt, detailError: null };
-    }
-    return { rating: row.rating, detailFetchedAt: this.archive.publishedAt, detailError: null, archiveUntil: at + ARCHIVE_RATING_AGE };
+    const other = this.selectRating(item);
+    if (!other || other.until <= this.now().getTime()) return;
+    const cached = await this.cachedDetail(item);
+    const selected = this.selectRating(item, cached ? { at: ratingTime(cached.fetchedAt), rating: cached.data.rating } : undefined);
+    if (selected && selected.until > this.now().getTime()) return this.ratingObservation(selected);
+  }
+  private detailKey(item: Anime) {
+    return this.db ? 'detail-' + item.bangumiId : detailCacheKey(item.id);
+  }
+  private cachedDetail(item: Anime) {
+    return this.resources.read(this.detailKey(item), raw => metadata(raw, item.bangumiId!));
   }
   private ratingMetadata(id: string): Promise<void> {
     const pending = this.ratingMetadataPending.get(id); if (pending) return pending;
-    const known = this.ratingDetails.get(id);
-    if (!this.item(id)?.bangumiId || known && !failedDetail(known) && !known.revalidating && known.detailFetchedAt && this.now().getTime() - Date.parse(known.detailFetchedAt) < 24 * HOUR) return Promise.resolve();
+    const known = this.knownRating(id);
+    if (!this.item(id)?.bangumiId || known && !failedDetail(known) && !known.revalidating && known.detailFetchedAt && (known.archiveUntil || this.now().getTime() - Date.parse(known.detailFetchedAt) < 24 * HOUR)) return Promise.resolve();
     const task = (async () => {
       const local = await this.localRating(id);
       if (local) { this.rememberRatingDetail(id, local); return; }
-      let detail = await this.detail(id);
+      let detail = await this.fetchRating(id);
       if (detail) this.rememberRatingDetail(id, detail);
-      if (detail?.revalidating) { detail = await this.detail(id, true); if (detail) this.rememberRatingDetail(id, detail); }
+      if (detail?.revalidating) { detail = await this.fetchRating(id, true); if (detail) this.rememberRatingDetail(id, detail); }
     })().catch(() => {
-      const old = this.ratingDetails.get(id);
-      this.rememberRatingDetail(id, { rating: old?.rating ?? null, detailFetchedAt: old?.detailFetchedAt ?? null, detailError: '评分资料暂不可用，可稍后重试。', detailFetchFailed: true, revalidating: false });
+      this.rememberRatingDetail(id, { rating: null, detailFetchedAt: null, detailError: '评分资料暂不可用，可稍后重试。', detailFetchFailed: true, revalidating: false });
     }).finally(() => { this.ratingMetadataPending.delete(id); });
     this.ratingMetadataPending.set(id, task); return task;
   }
@@ -522,8 +756,8 @@ export class AnimeService {
         const missing = items.filter(item => item.bangumiId && item.adaptation === undefined && !this.adaptations.has(item.id));
         for (let i = 0; i < missing.length; i += 4) {
           await Promise.all(missing.slice(i, i + 4).map(async item => {
-            const cached = await this.store.read(detailCacheKey(item.id), raw => metadata(raw, item.bangumiId!).adaptation);
-            if (!this.adaptations.has(item.id)) this.adaptations.set(item.id, cached?.data ?? adaptationFromTags(this.archive.get(item)?.tags ?? []));
+            const cached = await this.cachedDetail(item);
+            if (!this.adaptations.has(item.id)) this.adaptations.set(item.id, cached?.data.adaptation ?? adaptationFromTags(this.history(item)?.tags ?? []));
           }));
         }
       })().finally(() => this.readingAdaptations.delete(season));
@@ -544,7 +778,7 @@ export class AnimeService {
   async detailForView(id: string, wait: boolean): Promise<AnimeDetail | null> {
     const task = this.detail(id, wait);
     const anime = this.item(id);
-    if (wait || !anime?.bangumiId || !(this.archive.get(anime)?.summary || this.previews.get(id)?.images.card)) return task;
+    if (wait || !anime?.bangumiId || !(this.history(anime)?.summary || this.preview(id)?.images.card)) return task;
     // A slow cold lookup can continue behind an immediately usable local view.
     // The existing wait=1 confirmation joins the same ResourceCache operation.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -561,7 +795,7 @@ export class AnimeService {
     if (!anime.bangumiId) return this.composeDetail(anime, {
       data: null, fetchedAt: null, error: '缺少 Bangumi 关联，仍可查看基础信息。', revalidating: false,
     });
-    const key = detailCacheKey(id);
+    const key = this.detailKey(anime);
     const result = await this.resources.get(key, `https://api.bgm.tv/v0/subjects/${anime.bangumiId}`, raw => metadata(raw, anime.bangumiId!), wait);
     if (result.data?.imageVariants && result.fetchedAt) {
       const images = bangumiPreview({ images: result.data.imageVariants })?.images;
@@ -572,7 +806,9 @@ export class AnimeService {
       }
     }
     const detail = this.composeDetail(anime, result);
-    this.rememberRatingDetail(id, detail);
+    const observation = this.viewRatings.get(detail)!;
+    this.rememberRatingDetail(id, observation);
+    if (result.data && !result.revalidating && !failedDetail(observation)) this.seasonRatings.invalidate(id, observation);
     return detail;
   }
   private composeDetail(anime: Anime, result: ResourceValue<Metadata>): AnimeDetail {
@@ -580,28 +816,26 @@ export class AnimeService {
     const detail: AnimeDetail = {
       ...anime, summary: '', image: null, episodes: null, tags: [], staff: [], rating: null,
       ...result.data, detailFetchedAt: result.fetchedAt, detailError: result.error,
-      detailFetchFailed: result.errorSource === 'upstream', ...(result.revalidating ? { revalidating: true } : {}),
+      detailFetchFailed: result.errorSource === 'upstream' || !!this.db && result.errorSource === 'persistence', ...(result.revalidating ? { revalidating: true } : {}),
     };
-    const row = this.archive.get(anime);
+    const row = this.history(anime);
     if (row) {
       if (!detail.summary.trim()) detail.summary = row.summary;
       if (!detail.tags.length) detail.tags = row.tags;
       if (!detail.adaptation && !result.data?.tags.length) detail.adaptation = adaptationFromTags(row.tags);
-      if (!result.data) {
-        detail.detailFetchedAt = this.archive.publishedAt;
-        detail.rating = row.rating;
-      }
+      if (!result.data) detail.detailFetchedAt = this.archiveDate;
       if (this.isHistorical(anime, row.date)) detail.episodes ??= row.episodes;
     }
-    const preview = this.previews.get(id);
+    const preview = this.preview(id);
     if (preview && !result.data) {
       detail.imageVariants = preview.images;
       detail.image = preview.images.hero ?? preview.images.card ?? null;
-      if (preview.rating && (!detail.rating || preview.at > Date.parse(detail.detailFetchedAt ?? ''))) {
-        detail.rating = preview.rating;
-        detail.detailFetchedAt = new Date(preview.at).toISOString();
-      }
     }
+    const selected = this.selectRating(anime, result.data && result.fetchedAt
+      ? { rating: result.data.rating, at: ratingTime(result.fetchedAt) } : undefined);
+    detail.rating = selected?.rating ? { ...selected.rating } : null;
+    this.viewRatings.set(detail, { ...this.ratingObservation(selected),
+      detailError: result.error, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating });
     if (anime.reviewedEpisodes !== undefined) detail.episodes = anime.reviewedEpisodes;
     if (anime.adaptation !== undefined) {
       detail.adaptation = anime.adaptation;

@@ -47,11 +47,35 @@ export function normalizeStreamingData(input: unknown): StreamingSchedulePage {
   return structuredClone(input) as unknown as StreamingSchedulePage;
 }
 
-/** A fetched record replaces its older seed from the same publisher and season. */
+function pageKey(record: StreamingScheduleRecord) {
+  return record.season + ':' + record.sourceUrl.replace('https://www.video.unext.jp/', 'https://video.unext.jp/');
+}
+
+// Compare distinct titles from the same publisher page only. Allow small, genuine withdrawals.
+export function streamingPageShrank(previous: StreamingScheduleRecord[], incoming: StreamingScheduleRecord[]) {
+  for (const key of new Set(incoming.map(pageKey))) {
+    const count = (rows: StreamingScheduleRecord[]) => new Set(rows.filter(r => pageKey(r) === key).map(r => titleKey(r.title))).size;
+    const before = count(previous), after = count(incoming);
+    if (before - after >= 3 && after < before * 0.75) return true;
+  }
+  return false;
+}
+
+/** Each collection contains complete publisher pages. Omitted titles on a newer page are withdrawn. */
 export function mergeStreamingRecords(...collections: readonly StreamingScheduleRecord[][]): StreamingScheduleRecord[] {
-  const merged = new Map<string, StreamingScheduleRecord>();
-  for (const records of collections) for (const record of records) merged.set(JSON.stringify([record.sourceUrl, record.season, titleKey(record.title)]), record);
-  return [...merged.values()];
+  const pages = new Map<string, Map<string, StreamingScheduleRecord>>();
+  for (const records of collections) {
+    const replaced = new Set<string>();
+    for (const record of records) {
+      const key = pageKey(record);
+      if (!replaced.has(key)) {
+        pages.set(key, new Map());
+        replaced.add(key);
+      }
+      pages.get(key)!.set(titleKey(record.title), record);
+    }
+  }
+  return [...pages.values()].flatMap(page => [...page.values()]);
 }
 
 /** Parse only the publisher's explicit recurring release text, never a listing date alone. */
