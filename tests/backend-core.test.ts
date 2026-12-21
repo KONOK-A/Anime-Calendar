@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnimeService } from '../server/service.js';
@@ -14,6 +14,58 @@ async function setup(fetcher?: (url: string, init?: RequestInit) => Promise<Resp
   return { service, directory, setTime: (value: string) => { time = new Date(value); } };
 }
 describe('服务端快照与来源更新', () => {
+  const catalog = (count: number) => ({
+    siteMeta: rawCatalog.siteMeta,
+    items: Array.from({ length: count }, (_, i) => ({
+      ...rawCatalog.items[0], title: '作品' + (i + 1), sites: [{ site: 'bangumi', id: String(i + 1) }],
+    })),
+  });
+  it('过期刷新遇到目录骤减时保留内存、两代磁盘快照及校验器，放送名单仍能独立更新', async () => {
+    let count = 101;
+    const validators: (string | null)[] = [];
+    const { service, directory, setTime } = await setup(async (url, init) => {
+      if (url.includes('/calendar')) return Response.json([{ items: [{ id: count === 1 ? 2 : 1, type: 2 }] }]);
+      validators.push(new Headers(init?.headers).get('if-none-match'));
+      return Response.json(catalog(count), { headers: { etag: '"catalog-' + count + '"' } });
+    });
+    await service.refresh();
+    count = 100;
+    await service.refresh();
+    const readSnapshots = () => Promise.all(['catalog.json', 'catalog.json.previous'].map(file => readFile(join(directory, file), 'utf8')));
+    const before = await readSnapshots();
+    const lastGood = service.status().sources.catalog.fetchedAt;
+    setTime('2026-10-30T06:00:00Z');
+    count = 1;
+    await service.refresh('stale');
+    expect(service.catalog()?.items).toHaveLength(100);
+    expect(service.catalog()?.activeIds).toEqual(['bgm:2']);
+    expect(service.status().sources.catalog).toMatchObject({ fetchedAt: lastGood, error: expect.stringMatching(/100.*1.*保留/) });
+    expect(await readSnapshots()).toEqual(before);
+    const restarted = new AnimeService({ directory });
+    await restarted.initialize();
+    expect(restarted.catalog()?.items).toHaveLength(100);
+    count = 102;
+    setTime('2026-10-30T06:15:01Z');
+    await service.refresh('stale');
+    expect(validators.at(-1)).toBe('"catalog-100"');
+    expect(service.status().sources.catalog.error).toBeNull();
+    expect(service.catalog()?.items).toHaveLength(102);
+    expect((await readSnapshots())[1]).toBe(before[0]);
+  });
+  it('手动刷新按筛选去重后的基础目录判断，减少超过一成才拒绝', async () => {
+    let source = catalog(100);
+    const { service } = await setup(async url => Response.json(url.includes('/calendar') ? rawCalendar : source));
+    await service.refresh();
+    source = catalog(89);
+    source.items.push(...source.items.slice(0, 11));
+    await service.refresh();
+    expect(service.catalog()?.items).toHaveLength(100);
+    expect(service.status().sources.catalog.error).toContain('89');
+    source = catalog(90);
+    await service.refresh();
+    expect(service.catalog()?.items).toHaveLength(90);
+    expect(service.status().sources.catalog.error).toBeNull();
+  });
   it('credits和角色名跨入口复用同一角色列表，过期详情返回旧值供后台更新', async () => {
     let calls = 0, release!: () => void, delayed = false;
     const { service, setTime } = await setup(async url => {

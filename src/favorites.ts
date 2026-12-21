@@ -6,11 +6,11 @@ function validIds(value: unknown): value is string[] {
 export function readFavorites(storage: StorageTarget): { ids: string[]; error?: string } {
   try {
     const raw = storage.getItem(FAVORITES_KEY);
-    if (!raw) return { ids: [] };
+    if (raw === null) return { ids: [] };
     const value: unknown = JSON.parse(raw);
     if (!validIds(value)) throw new Error('格式无效');
     return { ids: [...new Set(value)] };
-  } catch { return { ids: [], error: '追番列表读取失败，原有数据没有改动。可以刷新页面，或从备份导入。' }; }
+  } catch { return { ids: [], error: '追番列表读取失败，原有数据没有改动。请检查浏览器存储后重试。' }; }
 }
 export function saveFavorites(storage: StorageTarget, ids: string[]): { saved: boolean; error?: string } {
   try {

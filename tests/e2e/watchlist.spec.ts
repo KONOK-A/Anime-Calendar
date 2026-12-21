@@ -167,6 +167,39 @@ test('自定义清单、批量状态、归档及取消收藏保留个人进度',
   await expect(star.getByText('已看 1 集', { exact: true })).toBeVisible();
 });
 
+test('预览后本机收藏损坏时不写入清单，恢复后可在原弹窗重试', async ({ page }) => {
+  await page.goto('/#/favorites');
+  const key = 'anime-calendar:favorites:v1';
+  await page.evaluate(key => localStorage.setItem(key, '["bgm:2"]'), key);
+  const preview = await openBackup(page, {
+    version: 2, exportedAt: now.toISOString(), favorites: ['bgm:1'],
+    lists: [{ id: 'weekend', name: '周末补番', description: '', pinned: false, createdAt: now.toISOString() }],
+    records: [], titles: [], memberships: [{ listId: 'weekend', animeId: 'bgm:1' }],
+  });
+  const confirm = preview.getByRole('button', { name: '合并导入' });
+  await expect(confirm).toBeVisible();
+  await page.evaluate(key => localStorage.setItem(key, '{broken'), key);
+  await confirm.click();
+  await expect(preview.getByRole('alert')).toContainText('追番列表读取失败');
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe('{broken');
+  const listCount = () => page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open('anime-calendar:watchlist');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const count = open.result.transaction('lists').objectStore('lists').count();
+      count.onsuccess = () => resolve(count.result);
+      count.onerror = () => reject(count.error);
+      open.result.close();
+    };
+  }));
+  expect(await listCount()).toBe(0);
+  await page.evaluate(key => localStorage.setItem(key, '["bgm:2","bgm:3"]'), key);
+  await confirm.click();
+  await expect(preview).not.toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe('["bgm:2","bgm:3","bgm:1"]');
+  expect(await listCount()).toBe(1);
+});
+
 test('完整备份先预览，收藏写入失败可安全重试，离线可编辑与导出', async ({ page }) => {
   await page.clock.install({ time: now });
   await page.goto('/#/favorites');
@@ -409,7 +442,7 @@ test('近期排期保留未来七天的有效更新，追番列表区分完结�
     const rule: AiringRule = { anchor, frequency, end, raw: '' };
     return { id: `bgm:${id}`, bangumiId: id, title, originalTitle: title, aliases: [], type: 'tv', begin: '2026-10-01', season: '2026-4', officialSite: null, platforms: [], rule, broadcastRule: rule, sourceUrl: `https://bgm.tv/subject/${id}` };
   };
-  const items = [
+  const items: Anime[] = [
     anime(101, '收藏的日更作品', '2026-10-29T06:00:00Z', 'daily'),
     anime(102, '收藏的深夜作品', '2026-11-02T15:30:00Z'),
     anime(103, '未收藏作品', '2026-10-29T07:00:00Z'),

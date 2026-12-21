@@ -228,13 +228,20 @@ export function useWatchLibrary(options: LibraryOptions) {
     }, 120);
   }
 
+  function mergeImportedFavorites(incoming: string[]) {
+    const { ids, error } = readFavorites(storage);
+    if (error) throw new Error(error);
+    const next = [...new Set([...ids, ...incoming])];
+    if (next.length > 30_000) throw new Error('导入后追番数量超出上限');
+    return { next, addedFavorites: next.length - ids.length };
+  }
+
   async function previewWatchBackup(file: File): Promise<WatchBackupPreview | null> {
     try {
       if (file.size > maxBackupBytes) throw new Error('备份文件太大，原有数据没有改动');
       const backup = parseWatchBackup(await file.text());
-      const existing = new Set(favorites.value);
-      const addedFavorites = backup.favorites.filter(id => !existing.has(id)).length;
-      if (existing.size + addedFavorites > 30_000) throw new Error('导入后追番数量超出上限');
+      let addedFavorites = 0;
+      await lock(() => { addedFavorites = mergeImportedFavorites(backup.favorites).addedFavorites; });
       if (backup.version === 1) return { ...backup, addedRecords: 0, conflicts: 0, addedLists: 0, addedFavorites, addedMemberships: 0, listConflicts: 0, conflictingRecords: [] };
       await ensureWatchLibrary();
       const { snapshot: _, ...changes } = mergeWatchBackup(await store.read(), backup.snapshot);
@@ -249,9 +256,7 @@ export function useWatchLibrary(options: LibraryOptions) {
     let recordsSaved = false;
     try {
       await lock(async () => {
-        const latest = readFavorites(storage);
-        const next = [...new Set([...(latest.error ? favorites.value : latest.ids), ...backup.favorites])];
-        if (next.length > 30_000) throw new Error('导入后追番数量超出上限');
+        const { next } = mergeImportedFavorites(backup.favorites);
         if (backup.version === 2) {
           publish(await store.mutate(snapshot => {
             const merged = mergeWatchBackup(snapshot, backup.snapshot, policy);

@@ -84,8 +84,11 @@ describe('HTTPS反向代理后的同源API', () => {
     const { service, url } = await boot(origin, fetcher);
     try {
       expect((await siteRequest(url, '/api/refresh', 'POST', { origin })).status).toBe(202);
+      // The API acknowledges the refresh before the asynchronous archive check finishes.
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
       expect((await siteRequest(url, '/api/refresh', 'POST', { origin })).status).toBe(202);
       expect(fetcher).toHaveBeenCalledTimes(2);
     } finally { release(); await service.refresh(); }
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });

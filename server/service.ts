@@ -303,6 +303,15 @@ export class AnimeService {
     this.refreshPromise = this.performRefresh(mode).finally(() => { this.refreshPromise = null; this.statusVersion++; });
     return this.refreshPromise;
   }
+  private normalizeCatalogUpdate(raw: unknown): CatalogBase {
+    const next = normalizeCatalog(raw, this.overrides.rules);
+    // Compare the same source after filtering and deduplication, without supplements.
+    const previous = this.base?.items.length;
+    if (previous && next.items.length < previous * 0.9) {
+      throw new Error(`基础目录从 ${previous} 部异常减少至 ${next.items.length} 部，已保留原目录。`);
+    }
+    return next;
+  }
   private async performRefresh(mode: 'all' | 'stale'): Promise<void> {
     await this.loadArchive();
     const started = Date.now(), selected = (['catalog', 'calendar'] as const).filter(source => mode === 'all' || this.sourceIsDue(source));
@@ -313,7 +322,7 @@ export class AnimeService {
         if (previous?.lastModified) headers['if-modified-since'] = previous.lastModified;
         const response = await this.upstream.request(source === 'catalog' ? CATALOG_URL : CALENDAR_URL, { timeoutMs: 60_000, maxBytes: source === 'catalog' ? 16 * 1024 * 1024 : 4 * 1024 * 1024, background: mode === 'stale', headers });
         const raw = response.status === 304 ? this.sourceRaw.get(source) : JSON.parse(response.bytes.toString('utf8')) as unknown;
-        const normalized = source === 'catalog' ? normalizeCatalog(raw, this.overrides.rules) : normalizeCalendar(raw);
+        const normalized = source === 'catalog' ? this.normalizeCatalogUpdate(raw) : normalizeCalendar(raw);
         const at = this.now().toISOString(), validators = { etag: response.headers.get('etag') ?? previous?.etag, lastModified: response.headers.get('last-modified') ?? previous?.lastModified };
         try { await this.store.write(source, raw, at, validators); this.issues.delete(`source-${source}`); } catch { this.issues.set(`source-${source}`, `来源 ${source} 已更新，但缓存未保存。`); }
         if (source === 'catalog') this.base = normalized as CatalogBase; else this.activeIds = normalized as string[];
