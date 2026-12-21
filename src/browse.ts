@@ -5,7 +5,11 @@ import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search';
 
 export const WATCHLIST_PAGE_SIZE = 12;
 
-export interface SeasonBrowse { query: string; type: '' | 'tv' | 'web'; page: number; sort?: SeasonSort }
+export interface SeasonBrowse { query: string; type: '' | 'tv' | 'web'; page: number; sort?: SeasonSort;
+  airing?: '' | 'upcoming' | 'airing' | 'paused' | 'ended' | 'unknown';
+  adaptation?: '' | import('../shared/adaptation').Adaptation;
+  hideSaved?: boolean;
+}
 export interface WatchBrowse {
   section: 'plan' | 'all' | 'inbox' | 'lists' | 'archive';
   listId: string;
@@ -22,6 +26,7 @@ interface BrowseState {
   search: { query: string; page: number };
   watchlist: WatchBrowse;
   scroll: Record<string, number>;
+  searchFrom?: string;
   detailFrom: string;
   lastSeason: string;
 }
@@ -50,13 +55,18 @@ export function useBrowseState(notify: (text: string) => void) {
       for (const [view, position] of Object.entries(saved.weekly?.horizontalScroll ?? {})) {
         if (/^(Asia\/Shanghai|Asia\/Tokyo)\|\d{4}-\d{2}-\d{2}\|rows\|(all|favorites)$/.test(view) && typeof position === 'number' && Number.isFinite(position) && position >= 0) (state.weekly.horizontalScroll ??= {})[view] = position;
       }
+      if (typeof saved.searchFrom === 'string' && isListRoute(saved.searchFrom) && saved.searchFrom !== '#/search') state.searchFrom = saved.searchFrom;
       if (typeof saved.detailFrom === 'string' && isListRoute(saved.detailFrom)) state.detailFrom = saved.detailFrom;
       if (typeof saved.lastSeason === 'string' && saved.lastSeason.startsWith('#/season') && isListRoute(saved.lastSeason)) state.lastSeason = saved.lastSeason;
       for (const [route, position] of Object.entries(saved.scroll ?? {})) if (isListRoute(route) && typeof position === 'number' && Number.isFinite(position) && position >= 0) state.scroll[route] = position;
       for (const [season, entry] of Object.entries(saved.seasons ?? {})) {
         if (!/^\d{4}-[1-4]$/.test(season) || !entry || typeof entry !== 'object') continue;
         const value = entry as Partial<SeasonBrowse>;
-        state.seasons[season] = { query: typeof value.query === 'string' ? value.query.slice(0, 500) : '', type: value.type === 'tv' || value.type === 'web' ? value.type : '', page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 1, sort: value.sort === 'rating' ? 'rating' : 'premiere' };
+        state.seasons[season] = { query: typeof value.query === 'string' ? value.query.slice(0, 500) : '', type: value.type === 'tv' || value.type === 'web' ? value.type : '', page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 1, sort: value.sort === 'rating' ? 'rating' : 'premiere',
+          airing: value.airing && ['upcoming','airing','paused','ended','unknown'].includes(value.airing) ? value.airing : '',
+          adaptation: value.adaptation && ['漫改','小说改','原创','游戏改'].includes(value.adaptation) ? value.adaptation : '',
+          hideSaved: value.hideSaved === true,
+        };
       }
     }
   } catch { notify('未能恢复上次的浏览位置'); }

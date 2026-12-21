@@ -113,9 +113,19 @@ export function defaultWatchRecord(id: string): WatchRecord {
   return { id, status: 'wanted', watched: null, plannedDate: null, personalScore: null, note: '', archived: false, updatedAt: '' };
 }
 
-export function updateWatchRecord(previous: WatchRecord, patch: WatchRecordPatch, at: string): WatchRecord {
+export function statusForProgress(previous: WatchRecord, watched: number | null, total: number | null): WatchStatus {
+  const { status } = previous;
+  if (watched === previous.watched || status === 'paused' || status === 'dropped') return status;
+  if (total !== null && Number.isSafeInteger(total) && total > 0) {
+    if (watched === total) return 'completed';
+    if (status === 'completed' && (previous.watched ?? 0) >= total && (watched ?? 0) < total) return 'watching';
+  }
+  return status === 'wanted' && !previous.watched && (watched ?? 0) > 0 ? 'watching' : status;
+}
+
+export function updateWatchRecord(previous: WatchRecord, patch: WatchRecordPatch, at: string, total: number | null = null): WatchRecord {
   const next = checkedRecord({ ...previous, ...patch, id: previous.id, updatedAt: at });
-  if (previous.status === 'wanted' && (previous.watched ?? 0) === 0 && (next.watched ?? 0) > 0 && next.status === 'wanted') next.status = 'watching';
+  if (patch.status === undefined) next.status = statusForProgress(previous, next.watched, total);
   return next;
 }
 
@@ -214,20 +224,29 @@ function differentRecord(left: WatchRecord, right: WatchRecord) {
     left.personalScore !== right.personalScore || left.note !== right.note || left.archived !== right.archived;
 }
 
-export function mergeWatchBackup(current: WatchSnapshot, incoming: WatchSnapshot) {
+export type WatchConflictPolicy = 'local' | 'backup';
+export function mergeWatchBackup(current: WatchSnapshot, incoming: WatchSnapshot, policy: WatchConflictPolicy = 'local') {
   const records = new Map(current.records.map(record => [record.id, record]));
   const lists = new Map(current.lists.map(list => [list.id, list]));
   const titles = new Map(current.titles.map(title => [title.id, title]));
   const memberships = new Map(current.memberships.map(row => [watchMembershipKey(row), row]));
   const taken = new Set(current.lists.map(list => listNameKey(list.name)));
-  let addedRecords = 0, conflicts = 0, addedLists = 0;
+  const conflictingRecords: WatchRecord[] = [];
+  let addedRecords = 0, addedLists = 0, listConflicts = 0;
   for (const record of incoming.records) {
     const existing = records.get(record.id);
     if (!existing) { records.set(record.id, record); addedRecords++; }
-    else if (differentRecord(existing, record)) conflicts++;
+    else if (differentRecord(existing, record)) {
+      conflictingRecords.push(existing);
+      if (policy === 'backup') records.set(record.id, record);
+    }
   }
   for (const list of incoming.lists) {
-    if (lists.has(list.id)) continue;
+    const existing = lists.get(list.id);
+    if (existing) {
+      if (existing.name !== list.name || existing.description !== list.description || existing.pinned !== list.pinned) listConflicts++;
+      continue;
+    }
     lists.set(list.id, { ...list, name: availableListName(list.name, taken) });
     addedLists++;
   }
@@ -236,5 +255,5 @@ export function mergeWatchBackup(current: WatchSnapshot, incoming: WatchSnapshot
   const snapshot = validateWatchSnapshot({
     records: [...records.values()], lists: [...lists.values()], memberships: [...memberships.values()], titles: [...titles.values()],
   });
-  return { snapshot, addedRecords, conflicts, addedLists };
+  return { snapshot, addedRecords, conflicts: conflictingRecords.length, conflictingRecords, addedLists, listConflicts, addedMemberships: memberships.size - current.memberships.length };
 }

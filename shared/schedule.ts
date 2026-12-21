@@ -1,4 +1,4 @@
-import type { AiringEvent, CatalogSnapshot, Timezone } from './types.js';
+import type { AiringEvent, Anime, CatalogSnapshot, Timezone } from './types.js';
 import { isEligibleNetwork, isMemberAdvance } from './airing-policy.js';
 
 const DAY = 86_400_000;
@@ -9,8 +9,65 @@ export function effectiveActiveIds(snapshot: CatalogSnapshot): Set<string> {
   return active;
 }
 
+const dayFormat = new Map<Timezone, Intl.DateTimeFormat>();
 export function dateKey(iso: string, zone: Timezone): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  if (!dayFormat.has(zone)) dayFormat.set(zone, new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }));
+  return dayFormat.get(zone)!.format(new Date(iso));
+}
+
+export function premiereDate(item: Anime, zone: Timezone): string {
+  for (const date of [!isMemberAdvance(item.networkAiring) && item.networkAiring?.begin, item.begin]) {
+    if (!date || !Number.isFinite(Date.parse(date))) continue;
+    if (/^\d{4}-\d\d-\d\d$/.test(date)) {
+      if (new Date(date).toISOString().startsWith(date)) return date;
+    } else if (date.includes('T')) return dateKey(date, zone);
+  }
+  return '';
+}
+
+export type AiringStatus = 'upcoming' | 'airing' | 'paused' | 'ended' | 'unknown';
+
+function isActive(item: Anime, snapshot: CatalogSnapshot) {
+  return snapshot.overrides.active.findLast(entry => entry.animeId === item.id)?.active ?? snapshot.activeIds.includes(item.id);
+}
+
+export function getAiringStatus(item: Anime, snapshot: CatalogSnapshot, now: string): AiringStatus {
+  const at = Date.parse(now);
+  const rules = item.networkAiring?.rules?.length ? item.networkAiring.rules : [item.rule];
+  const exceptions = snapshot.overrides.events.filter(event => event.animeId === item.id && !isMemberAdvance(event));
+  const announced = exceptions.some(event => event.status === 'scheduled' && Date.parse(event.at) >= at);
+  const end = Date.parse(item.rule.end ?? '');
+  if (item.resumeDate && end < at && !announced) {
+    // A return date alone must never restart the previous cour's weekly rule.
+    return dateKey(now, 'Asia/Tokyo') < item.resumeDate ? 'paused' : 'unknown';
+  }
+  const start = (!isMemberAdvance(item.networkAiring) && item.networkAiring?.begin) || item.begin;
+  const first = Date.parse(/^\d{4}-\d\d-\d\d$/.test(start) ? start + 'T00:00:00+08:00' : start);
+  if (first > at) return 'upcoming';
+  if (isMemberAdvance(item.networkAiring)) return 'unknown';
+  const active = isActive(item, snapshot);
+  const finished = rules.every(rule => rule.end ? Date.parse(rule.end) < at : rule.frequency === 'once' && Date.parse(rule.anchor ?? '') < at);
+  if (!announced && finished && rules.some(rule => !!rule.end)) return 'ended';
+  if (!active && !announced && Date.parse(item.broadcastRule.end ?? '') < at &&
+      !rules.some(rule => Date.parse(rule.end ?? '') >= at || Date.parse(rule.anchor ?? '') >= at)) return 'ended';
+  for (const event of exceptions) {
+    if (event.status !== 'cancelled') continue;
+    const cancelled = Date.parse(event.at);
+    const period = item.rule.frequency === 'daily' ? DAY : 7 * DAY;
+    if (cancelled - period < at && at < cancelled + period &&
+        !exceptions.some(other => other.status === 'scheduled' && Math.abs(Date.parse(other.at) - cancelled) < period)) return 'paused';
+  }
+  if (!active && !announced) return 'unknown';
+  return announced || rules.some(rule => rule.anchor && (rule.frequency === 'weekly' || rule.frequency === 'daily')) ? 'airing' : 'unknown';
+}
+
+export function isPendingSchedule(item: Anime, snapshot: CatalogSnapshot, now: string, season: string, active = isActive(item, snapshot)) {
+  if (!active && item.season !== season) return false;
+  if (snapshot.overrides.active.findLast(entry => entry.animeId === item.id)?.active === false) return false;
+  const rule = item.rule;
+  if (rule.anchor && rule.frequency !== 'unsupported' && rule.frequency !== 'unknown' && (active || rule.frequency === 'once')) return false;
+  const status = getAiringStatus(item, snapshot, now);
+  return status !== 'ended' && status !== 'paused';
 }
 export function formatClock(iso: string, zone: Timezone): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
@@ -49,7 +106,7 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
       if (!isEligibleNetwork(anime.id, { rule, sourceUrl: anime.networkAiring?.sourceUrl ?? anime.scheduleSource ?? anime.sourceUrl, releaseKind: anime.networkAiring?.releaseKind }, snapshot.overrides.rules)) continue;
       let time = interval ? first + Math.max(0, Math.ceil((start - first) / interval)) * interval : first;
       while (time < end && time <= final) {
-        const overridden = overrides.some(x => x.animeId === anime.id && Date.parse(x.originalAt ?? x.at) === time);
+        const overridden = overrides.some(x => x.animeId === anime.id && (Date.parse(x.at) === time || Date.parse(x.originalAt ?? '') === time));
         const key = `${anime.id}|${time}`;
         if (time >= start && !overridden && !eventKeys.has(key)) {
           events.push({ animeId: anime.id, at: new Date(time).toISOString(), basis: interval ? 'estimated' : 'source', status: 'scheduled', sourceUrl: anime.scheduleSource ?? anime.networkAiring?.sourceUrl ?? anime.sourceUrl });

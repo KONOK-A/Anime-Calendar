@@ -1,5 +1,13 @@
 /* Header preferences use the same native picker surface as the catalog filters. */
 .toolbar-controls{gap:8px}
+.global-search{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:38px;height:38px;border-radius:10px;color:var(--muted);font-size:13px;white-space:nowrap}
+.global-search kbd{margin-left:4px;padding:2px 5px;font-family:inherit;font-size:11px;line-height:1.4;background:var(--surface);border:1px solid var(--line);border-radius:5px}
+.global-search:focus-visible{outline:2px solid var(--frame-violet);outline-offset:0}
+.global-search[aria-current],.global-search:active{color:var(--accent);background:var(--soft)}
+@media(hover:hover) and (pointer:fine){.global-search:hover{background:var(--soft);color:var(--accent)}}
+@media(min-width:1280px){.global-search{padding-inline:10px}}
+@media(max-width:1279px){.global-search span,.global-search kbd{display:none}}
+@media(pointer:coarse){.global-search{height:44px;min-width:44px}.global-search kbd{display:none}}
 .toolbar-controls>label{position:relative;display:inline-flex;align-items:center;gap:0;flex-shrink:0;height:36px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--muted);transition:background-color .16s,border-color .16s}
 .toolbar-controls>label>svg{position:absolute;left:10px;width:16px;height:16px;pointer-events:none}
 @media(hover:hover) and (pointer:fine){.toolbar-controls>label:hover{background:var(--soft);border-color:color-mix(in srgb,var(--accent) 30%,var(--line))}}
@@ -77,3 +85,18 @@
   .site-header.lightframe-header .toolbar-controls .refresh-button{margin-inline-end:-4px}
 }
 @media(prefers-reduced-motion:reduce){.toolbar-controls select::picker(select),.toolbar-controls select::picker-icon{transition:none!important}}
+@media(max-width:389px), (min-width:901px) and (max-width:1039px){
+  .site-header.lightframe-header .toolbar-controls .theme-control select{width:42px;color:transparent;padding:0;overflow:clip;transition:none}
+  .site-header.lightframe-header .toolbar-controls .theme-control select::picker-icon{display:none}
+  .site-header.lightframe-header .toolbar-controls .theme-control>svg{display:block;left:50%;transform:translateX(-50%);width:18px;height:18px}
+}
+@media(min-width:390px) and (max-width:459px){
+  .site-header.lightframe-header .brand-mark{display:none}
+  .site-header.lightframe-header .brand>span:last-child{font-size:20px;letter-spacing:0}
+  .site-header.lightframe-header .header-inner{padding-inline-start:max(12px,calc(var(--safe-area-left) + 8px));padding-inline-end:max(12px,calc(var(--safe-area-right) + 8px));gap:4px}
+  .site-header.lightframe-header .toolbar-controls{gap:3px}
+}
+@media(max-width:359px){
+  .site-header.lightframe-header .brand>span:last-child{font-size:16px;letter-spacing:0}
+  .site-header.lightframe-header .toolbar-controls{gap:2px}
+}

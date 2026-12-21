@@ -7,6 +7,24 @@ const detail = (id: string) => ({ id, rating: { score: Number(id.split(':')[1]) 
 const summary = (score: number, revalidating = false): RatingSummary => summarizeRatings([{ provider: 'filmarks', score: score / 2, maxScore: 5, votes: null, url: null, fetchedAt: '2026-10-30T00:00:00Z', status: 'ready' }], undefined, revalidating);
 afterEach(() => vi.useRealTimers());
 describe('按需季度评分摘要', () => {
+  it('超期刷新时同一来源暂时不可用保留旧分，明确无分后移除', async () => {
+    const good = { ...summary(8.6).sources[0]!, url: 'https://filmarks.com/animes/1/2' };
+    let clock = Date.parse('2026-10-30T00:00:00Z');
+    let source = good;
+    const service = new SeasonRatingService(async id => detail(id), () => new Date(clock), {
+      summary: async () => summarizeRatings([source]),
+    });
+    const list = items.slice(0, 1);
+    service.get('2026-4', list); await service.drain();
+    clock += 86_400_001;
+    source = { ...good, status: 'unavailable', score: null, error: '更新失败' };
+    service.get('2026-4', list); await service.drain();
+    expect(service.get('2026-4', list)).toMatchObject({ status: 'partial', entries: [{ summary: { score: 8.6 } }] });
+    clock += 60_001;
+    source = { ...good, status: 'unrated', score: null };
+    service.get('2026-4', list); await service.drain();
+    expect(service.get('2026-4', list)).toMatchObject({ status: 'ready', entries: [{ summary: { score: null } }] });
+  });
   it('同季度并发读取复用任务，至多两部并行，只返回评分不返回详情', async () => {
     let active = 0, peak = 0, calls = 0;
     const service = new SeasonRatingService(async id => { calls++; peak = Math.max(peak, ++active); await new Promise(resolve => setTimeout(resolve, 5)); active--; return detail(id); }, () => new Date('2026-10-30T00:00:00Z'));

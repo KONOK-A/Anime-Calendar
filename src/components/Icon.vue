@@ -3,6 +3,7 @@ defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
   calendar: 'M7 3v4m10-4v4M4 10h16M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M7 14h2m6 0h2m-10 3h2',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  edit: 'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4',
   bookmark: 'M6 3h12v18l-6-4-6 4z',
   archive: 'M3 4h18v4H3zM5 8v12h14V8m-10 4h6',
   refresh: 'M20 7v5h-5M4 17v-5h5M6.1 6a8 8 0 0 1 13.3 3M4.6 15a8 8 0 0 0 13.3 3',

@@ -18,12 +18,23 @@ const providers = {
 } as const;
 const statuses = { ready: '', unrated: '暂无评分', unlinked: '未匹配', unavailable: '暂不可用', disabled: '未启用' };
 
-export function ratingSourceRows(summary: RatingSummary | null | undefined): RatingSourceRow[] {
+/** Distinguish a temporary single source from a settled average (including unlinked sites). */
+export function ratingCaption(summary?: RatingSummary | null): string {
+  if (summary?.count === 1 && (summary.sources.length < ratingProviders.length || summary.sources.some(source => source.status === 'unavailable'))) {
+    const source = summary.sources.find(row => row.status === 'ready');
+    if (source) return `${providers[source.provider].name} ${source.maxScore === 10 ? '评分' : '折算分'}`;
+  }
+  return '综合评分';
+}
+
+export function ratingSourceRows(summary: RatingSummary | null | undefined, loading = true): RatingSourceRow[] {
   return ratingProviders.map(provider => {
     const info = providers[provider], actual = summary?.sources.find(source => source.provider === provider);
     const source: ProviderRating = actual ?? { provider, score: null, maxScore: info.maxScore, votes: null, url: null, fetchedAt: null, status: 'unavailable' };
-    const note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 评分已关闭，不计入综合分。' : source.error || (!actual ? '暂时没有拿到这个站的评分。' : '');
+    const pending = loading && source.status === 'unavailable' && !source.error;
+    const note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 评分已关闭，不计入综合分。' : source.error || (!actual && !pending ? '暂时没有拿到这个站的评分。' : '');
     const score = source.score !== null && Number.isInteger(source.score) && source.maxScore !== 100 ? source.score.toFixed(1) : String(source.score);
-    return { ...source, name: info.name, scoreLabel: source.status === 'ready' && source.score !== null ? `${score} / ${source.maxScore}` : actual ? statuses[source.status] : '加载中', votesLabel: source.votes === null ? '人数未知' : `${source.votes.toLocaleString('zh-CN')} 人评分`, note };
+    const scoreLabel = source.status === 'ready' && source.score !== null ? `${score} / ${source.maxScore}` : pending ? '加载中' : statuses[source.status];
+    return { ...source, name: info.name, scoreLabel, votesLabel: source.votes === null ? '人数未知' : `${source.votes.toLocaleString('zh-CN')} 人评分`, note };
   });
 }

@@ -26,13 +26,18 @@ watch([state.notice, noticeHovered, noticeFocused, pageHidden], ([notice, hovere
   if (!notice || hovered || focused || hidden) return;
   const timer = window.setTimeout(() => {
     if (state.notice.value === notice) state.notice.value = null;
-  }, notice.kind === 'error' ? 8_000 : 3_500);
+  }, notice.kind === 'error' ? 8_000 : notice.action ? 5_000 : 3_500);
   cleanup(() => window.clearTimeout(timer));
 }, { immediate: true });
 function noticeVisibilityChanged() { pageHidden.value = document.hidden; }
 document.addEventListener('visibilitychange', noticeVisibilityChanged);
 onUnmounted(() => document.removeEventListener('visibilitychange', noticeVisibilityChanged));
 function closeNotice() { state.notice.value = null; void nextTick(() => { if (noticeOrigin?.isConnected) noticeOrigin.focus({ preventScroll: true }); }); }
+function runNoticeAction() {
+  const action = state.notice.value?.action;
+  closeNotice();
+  action?.run();
+}
 function retireFeedback(element: Element) {
   noticeHovered.value = false; noticeFocused.value = false;
   element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true');
@@ -55,7 +60,8 @@ async function restorePosition(focusContent = false) {
   cancelAnimationFrame(scrollFrame);
   scrollFrame = requestAnimationFrame(() => {
     if (target !== hash.value) return;
-    if (focusContent) document.getElementById('content')?.focus({ preventScroll: true });
+    const focusSearch = target === '#/search' && !state.browse.scroll[target] && matchMedia('(hover:hover) and (pointer:fine)').matches;
+    if (focusContent) document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
     window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : 0, behavior: 'instant' });
   });
 }
@@ -69,6 +75,7 @@ function changeHash() {
   state.watchEditor.value = null;
   const viewChanged = next.split('/')[1] !== hash.value.split('/')[1];
   if (next.startsWith('#/anime/') && isListRoute(hash.value)) state.browse.detailFrom = hash.value;
+  if (next === '#/search' && isListRoute(hash.value) && hash.value !== next) state.browse.searchFrom = hash.value;
   if (next.startsWith('#/season') && isListRoute(next)) state.browse.lastSeason = next;
   hash.value = next;
   void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(viewChanged); });
@@ -126,7 +133,9 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
           <div v-if="state.notice.value" class="notice" :class="state.notice.value.kind" :role="state.notice.value.kind === 'error' ? 'alert' : 'status'"
             @pointerenter="noticeHovered = $event.pointerType === 'mouse'" @pointerleave="noticeHovered = false"
             @focusin="noticeFocused = true" @focusout="noticeFocused = false">
-            <Icon name="info" :size="19" /><span>{{ state.notice.value.text }}</span><button aria-label="关闭提示" @click="closeNotice"><Icon name="close" :size="16" /></button>
+            <Icon name="info" :size="19" /><span>{{ state.notice.value.text }}</span>
+            <button v-if="state.notice.value.action" type="button" class="notice-action" @click="runNoticeAction">{{ state.notice.value.action.label }}</button>
+            <button aria-label="关闭提示" @click="closeNotice"><Icon name="close" :size="16" /></button>
           </div>
         </Transition>
         <div v-if="sourceErrors.length" class="source-error"><strong>部分数据更新失败，先显示上次的结果。</strong><span v-for="message in sourceErrors" :key="message">{{ message }}</span><button class="text-button" :disabled="state.status.value?.refreshing" @click="state.refresh">重试</button></div>

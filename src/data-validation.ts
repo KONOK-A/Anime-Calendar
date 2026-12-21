@@ -8,6 +8,7 @@ const source = (value: unknown) => record(value) && instant(value.fetchedAt) && 
 const rule = (value: unknown) => record(value) && instant(value.anchor) && instant(value.end) && typeof value.raw === 'string' && ['once', 'daily', 'weekly', 'unsupported', 'unknown'].includes(String(value.frequency));
 const releaseKind = (value: unknown) => value === undefined || value === 'regular' || value === 'member-advance';
 function anime(value: unknown): value is Anime {
+  if (record(value) && value.adaptation != null && !['漫改', '小说改', '原创', '游戏改'].includes(String(value.adaptation))) return false;
   if (record(value) && record(value.networkAiring) && value.networkAiring.rules !== undefined && (!Array.isArray(value.networkAiring.rules) || !value.networkAiring.rules.every(rule))) return false;
   return record(value) && typeof value.id === 'string' && /^(bgm:\d+|bd:[\w-]+)$/.test(value.id) && typeof value.title === 'string' && typeof value.originalTitle === 'string' && strings(value.aliases) && ['tv', 'web'].includes(String(value.type)) && typeof value.begin === 'string' && typeof value.season === 'string' && Array.isArray(value.platforms) && value.platforms.every(item => record(item) && typeof item.name === 'string' && typeof item.url === 'string' && strings(item.regions)) && rule(value.rule) && rule(value.broadcastRule) && (!value.networkAiring || record(value.networkAiring) && typeof value.networkAiring.platform === 'string' && strings(value.networkAiring.regions) && typeof value.networkAiring.begin === 'string' && typeof value.networkAiring.sourceUrl === 'string' && rule(value.networkAiring.rule) && releaseKind(value.networkAiring.releaseKind));
 }
@@ -36,7 +37,6 @@ export function isAnimeDetail(value: unknown): value is AnimeDetail {
   const detail = value as unknown as Record<string, unknown>;
   if (detail.revalidating !== undefined && typeof detail.revalidating !== 'boolean') return false;
   if (detail.detailFetchFailed !== undefined && typeof detail.detailFetchFailed !== 'boolean') return false;
-  if (detail.adaptation !== undefined && detail.adaptation !== null && !['漫改', '小说改', '原创', '游戏改'].includes(String(detail.adaptation))) return false;
   const variants = detail.imageVariants;
   if (variants !== undefined && (!record(variants) || !['thumb', 'card', 'hero'].every(key => variants[key] === null || typeof variants[key] === 'string'))) return false;
   return typeof detail.summary === 'string' && (detail.image === null || typeof detail.image === 'string') && (detail.episodes === null || typeof detail.episodes === 'number') && strings(detail.tags) && Array.isArray(detail.staff) && detail.staff.every(item => record(item) && typeof item.role === 'string' && strings(item.names)) && instant(detail.detailFetchedAt) && (detail.detailError === null || typeof detail.detailError === 'string') && (detail.rating === null || record(detail.rating) && typeof detail.rating.score === 'number' && typeof detail.rating.total === 'number');

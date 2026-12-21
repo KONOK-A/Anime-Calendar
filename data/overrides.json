@@ -1,6 +1,12 @@
 {
   "version": 1,
   "active": [],
+  "platforms": [
+    { "animeId": "bgm:548156", "name": "Disney+", "regions": ["JP"], "url": "https://www.disneyplus.com/ja-jp/browse/entity-2e05cfaf-57d3-453c-85b3-661c5301c478" },
+    { "animeId": "bgm:664395", "name": "dアニメストア", "regions": ["JP"], "url": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28793" },
+    { "animeId": "bgm:688204", "name": "FOD", "regions": ["JP"], "url": "https://fod.fujitv.co.jp/title/817o" },
+    { "animeId": "bgm:688204", "name": "TVer", "regions": ["JP"], "url": "https://tver.jp/series/srei57hq4j" }
+  ],
   "events": [
     {
       "animeId": "bgm:548156", "at": "2026-11-01T08:00:00Z", "status": "cancelled",
@@ -9,6 +15,16 @@
     }
   ],
   "rules": [
+    {
+      "animeId": "bgm:551304", "kind": "network", "broadcast": "R/2026-10-25T11:30:00Z/P0D", "end": "2026-10-25T11:30:00Z",
+      "platform": "Netflix / U-NEXT 等", "regions": ["JP"], "sourceUrl": "https://watakon-anime.com/onair/",
+      "note": "特別篇共 3 集，2026 年 10 月 25 日日本时间 20:30 起上线，按单次配信处理。"
+    },
+    {
+      "animeId": "bgm:548905", "kind": "network", "broadcast": "R/2027-01-10T08:30:00Z/P7D",
+      "platform": "ABEMA / U-NEXT / Netflix 等", "regions": ["JP"], "sourceUrl": "https://anime.shangrilafrontier.com/onair/",
+      "note": "第三季自 2027 年 1 月 10 日起，每周日日本时间 17:30 起陆续配信。"
+    },
     {
       "animeId": "bgm:548156", "kind": "network", "broadcast": "R/2026-10-25T08:00:00Z/P7D", "begin": "",
       "platform": "Disney+", "regions": ["JP"], "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
@@ -62,9 +78,9 @@
       "note": "官网：9月27日起每周日23:30日本时间地上波先行；其他平台10月4日起。"
     },
     {
-      "animeId": "bgm:622288", "kind": "network", "broadcast": "R/2026-10-01T13:00:00Z/P7D",
+      "animeId": "bgm:622288", "kind": "network", "broadcast": "R/2026-10-01T13:00:00Z/P7D", "end": "2026-12-17T13:00:00Z",
       "platform": "dアニメストア / ABEMA / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://fxkurumi-info.com/onair/",
-      "note": "官网：10月1日起每周四22:00日本时间最速先行配信；晚于AT-X21:30，早于地上波22:30。"
+      "note": "日本时间每周四 22:00 配信。官网于 12 月 17 日公布最终话，全 12 集。"
     },
     {
       "animeId": "bgm:624923", "kind": "network", "broadcast": "R/2026-10-05T13:00:00Z/P7D",
@@ -161,9 +177,11 @@
     {
       "animeId": "bgm:568244",
       "kind": "network",
-      "begin": "",
-      "sourceUrl": "https://www.video.unext.jp/season_anime/autumn",
-      "note": "U-NEXT本季官方周表明确日本周六00:00常规更新，即北京时间周五23:00；仅确认常规时分，10月3日首次上架的精确分钟未另行推定。聚合早日期不视为已核实先行。",
+      "begin": "2026-10-03",
+      "end": "2026-12-18T15:00:00Z",
+      "resumeDate": "2027-04-02",
+      "sourceUrl": "https://kusuriyanohitorigoto.jp/season3/",
+      "note": "第一部分 U-NEXT 于日本时间周六 00:00 常规更新，第 60 话为本段最后一集。第二部分定于 2027 年 4 月 2 日复播，具体网络配信时间待定。",
       "broadcast": "R/2026-10-09T15:00:00Z/P7D",
       "platform": "U-NEXT",
       "regions": [

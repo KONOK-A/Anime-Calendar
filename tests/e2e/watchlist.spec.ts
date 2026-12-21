@@ -53,6 +53,40 @@ test('旧收藏可以编辑进度和计划，刷新与另一标签页可读取�
   await expect(other.getByRole('dialog', { name: '编辑追番记录', exact: true }).getByLabel('计划观看日期', { exact: true })).toHaveValue('2026-10-30');
 });
 
+test('连续记录保持同一张卡片的位置，可撤销最后一次，编辑达到总集数或回退时状态同步', async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1","bgm:2"]'));
+  await page.goto('/#/favorites');
+  await nav(page).getByRole('button', { name: '全部作品' }).click();
+  const cards = page.locator('.watch-library .watch-entry');
+  const star = cards.nth(1);
+  await expect(star).toHaveAttribute('data-anime-id', 'bgm:1');
+  const plus = star.getByRole('button', { name: '为星旅记录一集' });
+  await plus.evaluate(button => button.scrollIntoView({ block: 'center' }));
+  await expect(star.getByText('共 12 集')).toBeVisible();
+  const point = await plus.boundingBox();
+  const click = () => page.mouse.click(point!.x + point!.width / 2, point!.y + point!.height / 2);
+  await click();
+  await expect(star.getByText('已看 1 集', { exact: true })).toBeVisible();
+  await page.clock.fastForward(500);
+  await click();
+  await expect(star.getByText('已看 2 集', { exact: true })).toBeVisible();
+  await expect(cards.first().getByText('未记录进度')).toBeVisible();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  const current = page.locator('.watch-entry[data-anime-id="bgm:1"]');
+  await expect(current.getByText('已看 1 集', { exact: true })).toBeVisible();
+  await page.clock.fastForward(4000);
+  await expect(cards.first()).toHaveAttribute('data-anime-id', 'bgm:1');
+  for (const [count, state, label] of [[12, 'completed', '看完'], [10, 'watching', '在看']] as const) {
+    await current.getByRole('button', { name: '编辑星旅追番记录' }).click();
+    const editor = dialog(page, '编辑追番记录');
+    await editor.getByLabel('已看集数', { exact: true }).fill(String(count));
+    await expect(editor.getByRole('radio', { name: label, exact: true })).toBeChecked();
+    await editor.getByRole('button', { name: '保存记录' }).click();
+    await expect(current).toHaveAttribute('data-status', state);
+  }
+});
+
 test('自定义清单、批量状态、归档及取消收藏保留个人进度', async ({ page }) => {
   await page.clock.install({ time: now });
   await page.addInitScript(() => {
@@ -86,6 +120,11 @@ test('自定义清单、批量状态、归档及取消收藏保留个人进度',
   await nav(page).getByRole('button', { name: '归档' }).click();
   await expect(page.getByRole('heading', { name: '取消追番后保留的记录' })).toBeVisible();
   await expect(star.getByText('已看 1 集', { exact: true })).toBeVisible();
+  await star.getByLabel('星旅的更多操作').click();
+  await star.getByRole('button', { name: '清除记录' }).click();
+  const clear = dialog(page, '清除观看记录');
+  await expect(clear).toContainText('从归档中移除');
+  await clear.getByRole('button', { name: '取消' }).click();
   await star.getByRole('button', { name: '重新追番' }).click();
   await expect(star).toHaveCount(0);
   await nav(page).getByRole('button', { name: '全部作品' }).click();
@@ -134,7 +173,8 @@ test('完整备份先预览，收藏写入失败可安全重试，离线可编�
   await expect(preview).not.toBeVisible();
 
   const duplicate = await openBackup(page, { ...backup, records: [{ ...backup.records[0], watched: 10 }] });
-  await expect(duplicate.getByText('冲突（保留本机）')).toBeVisible();
+  await expect(duplicate.getByText('1 部作品的记录有差异')).toBeVisible();
+  await expect(duplicate.getByRole('radio', { name: '保留本机' })).toBeChecked();
   await duplicate.getByRole('button', { name: '合并导入' }).click();
   await expect(duplicate).not.toBeVisible();
   await page.route('**/api/**', route => route.abort('internetdisconnected'));
@@ -151,6 +191,31 @@ test('完整备份先预览，收藏写入失败可安全重试，离线可编�
   expect(exported).toMatchObject({ version: 2, favorites: ['bgm:1', 'bd:orphan'], records: [{ id: 'bgm:1', watched: 3, note: '补看记录' }], lists: backup.lists, memberships: backup.memberships });
 });
 
+test('完整备份预览计入新清单归属，只有指定采用备份才替换本机记录', async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.goto('/#/favorites');
+  const backup = {
+    version: 2, exportedAt: now.toISOString(), favorites: ['bgm:1'],
+    records: [{ id: 'bgm:1', status: 'watching', watched: 3, plannedDate: null, personalScore: null, note: '', archived: false, updatedAt: now.toISOString() }],
+    lists: [{ id: 'weekend', name: '周末计划', description: '', pinned: false, createdAt: now.toISOString() }],
+    titles: [], memberships: [],
+  };
+  const first = await openBackup(page, backup);
+  await first.getByRole('button', { name: '合并导入' }).click();
+  await expect(first).not.toBeVisible();
+  const preview = await openBackup(page, {
+    ...backup, records: [{ ...backup.records[0], watched: 9, note: '从手机带回' }],
+    memberships: [{ listId: 'weekend', animeId: 'bgm:1' }],
+  });
+  await expect(preview.locator('.watch-import-counts > div').filter({ hasText: '新增清单归属' }).locator('dd')).toHaveText('1');
+  await preview.getByRole('radio', { name: '采用备份' }).check();
+  await preview.getByRole('button', { name: '合并导入' }).click();
+  await expect(preview).not.toBeVisible();
+  await nav(page).getByRole('button', { name: '全部作品' }).click();
+  await expect(page.locator('.watch-library .watch-entry')).toContainText('已看 9 集');
+  await expect(page.locator('.watch-library .watch-entry')).toContainText('从手机带回');
+});
+
 test('记录写入失败时保留编辑草稿，重试后详情返回恢复追番筛选', async ({ page }) => {
   await page.clock.install({ time: now });
   await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1","bgm:2"]'));
@@ -165,6 +230,10 @@ test('记录写入失败时保留编辑草稿，重试后详情返回恢复追�
   await page.getByRole('button', { name: '编辑追番记录' }).click();
   const editor = dialog(page, '编辑追番记录');
   await editor.getByLabel('备注', { exact: true }).fill('草稿不会丢失');
+  await page.mouse.click(2, 2);
+  await expect(editor.getByLabel('备注', { exact: true })).toHaveValue('草稿不会丢失');
+  await page.keyboard.press('Escape');
+  await expect(editor.getByLabel('备注', { exact: true })).toHaveValue('草稿不会丢失');
   await page.evaluate(() => {
     const original = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function (stores, mode, options) {
@@ -328,7 +397,7 @@ test('近期排期保留未来七天的有效更新，追番列表区分完结�
     anime(106, '第八天更新的作品', '2026-11-04T16:00:00Z'),
     anime(107, '暂未排期作品', null, 'unknown'),
     anime(108, '不在播的旧作品', '2026-10-22T11:00:00Z'),
-    anime(109, '今天已经播完的单次作品', '2026-10-29T01:00:00Z', 'once'),
+    anime(109, '今天较早的单次排期', '2026-10-29T01:00:00Z', 'once'),
     {
       ...anime(110, '已全季上线的网络作品', '2023-10-12T00:00:00Z'), type: 'web', begin: '2023-10-11T16:00:00Z', season: '2023-4',
       broadcastRule: { anchor: '2023-10-11T16:00:00Z', end: '2023-10-11T16:00:00Z', frequency: 'once', raw: '' },
@@ -352,11 +421,11 @@ test('近期排期保留未来七天的有效更新，追番列表区分完结�
   const plan = page.getByRole('region', { name: '近期排期', exact: true });
   const rows = plan.locator('.watch-reference-grid .watch-entry');
   const headings = rows.getByRole('heading');
-  await expect(headings).toHaveText(['收藏的日更作品', '收藏的深夜作品']);
+  await expect(headings).toHaveText(['今天较早的单次排期', '收藏的日更作品', '收藏的深夜作品']);
   await expect(plan.getByRole('button', { name: '安排观看', exact: true })).toHaveCount(0);
   await expect(plan.getByRole('heading', { name: '我的计划', exact: true })).toHaveCount(0);
   await expect(plan.getByRole('heading', { name: '正在看', exact: true })).toHaveCount(0);
-  await expect(rows.nth(1).locator('time')).toHaveText('23:30');
+  await expect(rows.last().locator('time')).toHaveText('23:30');
   await expect(plan.locator('.watch-plan-day').last().locator('h3 time')).toHaveAttribute('datetime', '2026-11-02');
 
   const record = { watched: null, personalScore: null, note: '', archived: false, updatedAt: now.toISOString() };
@@ -364,16 +433,17 @@ test('近期排期保留未来七天的有效更新，追番列表区分完结�
     version: 2, exportedAt: now.toISOString(), favorites,
     records: [
       { ...record, id: 'bgm:101', status: 'completed', plannedDate: null },
+      { ...record, id: 'bgm:109', status: 'watching', archived: true, plannedDate: null },
       { ...record, id: 'bgm:104', status: 'watching', plannedDate: '2026-10-30' },
     ],
     lists: [], memberships: [], titles: [],
   });
   await preview.getByRole('button', { name: '合并导入' }).click();
   await expect(preview).not.toBeVisible();
-  await expect(headings).toHaveText(['收藏的日更作品', '收藏的深夜作品']);
+  await expect(headings).toHaveText(['收藏的深夜作品']);
 
   await page.getByRole('combobox', { name: '显示时区' }).selectOption('Asia/Tokyo');
-  await expect(rows.nth(1).locator('time')).toHaveText('00:30');
+  await expect(rows.last().locator('time')).toHaveText('00:30');
   await expect(plan.locator('.watch-plan-day').last().locator('h3 time')).toHaveAttribute('datetime', '2026-11-03');
 
   await nav(page).getByRole('button', { name: '全部作品', exact: true }).click();
@@ -381,9 +451,10 @@ test('近期排期保留未来七天的有效更新，追番列表区分完结�
   await expect(card(104).getByText('已完结', { exact: true })).toBeVisible();
   await expect(card(104).getByText('在看', { exact: true })).toBeVisible();
   await expect(card(110).getByText('已完结', { exact: true })).toBeVisible();
-  for (const id of [107, 108, 109, 111, 112]) {
-    await expect(card(id).getByText('14 天内没有排期', { exact: true })).toBeVisible();
-  }
+  for (const id of [107, 108, 112]) await expect(card(id).getByText('排期待定', { exact: true })).toBeVisible();
+  await expect(card(111).getByText('14 天内没有排期', { exact: true })).toBeVisible();
+  await nav(page).getByRole('button', { name: '归档' }).click();
+  await expect(card(109).getByText('排期待定', { exact: true })).toBeVisible();
 });
 
 test('短屏编辑可加减集数和清空日期，滚动备注时保存仍在视口内', async ({ page }) => {

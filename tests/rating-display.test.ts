@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ratingSourceRows, resolveRatingSummary } from '../src/rating-display';
+import { ratingCaption, ratingSourceRows, resolveRatingSummary } from '../src/rating-display';
 import type { RatingSummary } from '../shared/scores';
 
 const summary: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-30T00:00:00Z', sources: [
@@ -21,8 +21,20 @@ describe('跨页面评分展示', () => {
     expect(fallback?.score).toBe(7.8);
     expect(fallback?.count).toBe(1);
     expect(fallback?.sources.map(source => source.provider)).toEqual(['bangumi']);
+    expect(ratingCaption(fallback)).toBe('Bangumi 评分');
     expect(resolveRatingSummary(undefined, undefined, null, 'https://bgm.tv/subject/1', null)).toBeNull();
     expect(resolveRatingSummary(undefined, summary, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.3);
+  });
+
+  it('只有单站临时分时说明来源，加载失败后缺失行不再停在加载中', () => {
+    const pending: RatingSummary = { ...summary, score: 8, count: 1, revalidating: true, sources: [
+      summary.sources[0]!, { ...summary.sources[1]!, score: null, status: 'unavailable' },
+    ] };
+    expect(ratingCaption(pending)).toBe('Bangumi 评分');
+    expect(ratingCaption(summary)).toBe('综合评分');
+    expect(ratingSourceRows(pending, true)[1]?.scoreLabel).toBe('加载中');
+    expect(ratingSourceRows(pending, false).map(row => row.scoreLabel)).toEqual(['8.0 / 10', '暂不可用', '暂不可用', '暂不可用']);
+    expect(ratingSourceRows(null, false).every(row => row.scoreLabel === '暂不可用')).toBe(true);
   });
 
   it('保留四站原始量纲和独立评分人数，Filmarks 没有评分人数时保持缺失', () => {

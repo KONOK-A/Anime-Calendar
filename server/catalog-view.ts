@@ -1,13 +1,19 @@
 import { createHash } from 'node:crypto';
 import type { AppStatus, CatalogScope, CatalogSnapshot, CatalogView, Timezone } from '../shared/types.js';
-import { buildSchedule, effectiveActiveIds, seasonFrom, weekWindow } from '../shared/schedule.js';
+import { buildSchedule, effectiveActiveIds, isPendingSchedule, seasonFrom, weekWindow } from '../shared/schedule.js';
 
 const indexes = new WeakMap<CatalogSnapshot, { revision: string; seasons: CatalogView['seasons']; bySeason: Map<string, CatalogSnapshot['items']>; byId: Map<string, CatalogSnapshot['items'][number]>; ends: number[] }>();
 function index(snapshot: CatalogSnapshot) {
   const cached = indexes.get(snapshot); if (cached) return cached;
   const bySeason = new Map<string, CatalogSnapshot['items']>();
   for (const item of snapshot.items) { const group = bySeason.get(item.season) ?? []; group.push(item); bySeason.set(item.season, group); }
-  const value = { revision: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 24), seasons: [...bySeason].sort(([a], [b]) => b.localeCompare(a)).map(([season, items]) => ({ season, total: items.length })), bySeason, byId: new Map(snapshot.items.map(item => [item.id, item])), ends: [...new Set(snapshot.items.flatMap(item => item.rule.end ? [Date.parse(item.rule.end)] : []))].sort((a, b) => a - b) };
+  const ends = new Set<number>();
+  for (const item of snapshot.items) {
+    if (item.rule.end) ends.add(Date.parse(item.rule.end));
+    if (item.broadcastRule.end) ends.add(Date.parse(item.broadcastRule.end));
+    if (item.resumeDate) ends.add(Date.parse(item.resumeDate + 'T00:00:00+09:00') - 1);
+  }
+  const value = { revision: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 24), seasons: [...bySeason].sort(([a], [b]) => b.localeCompare(a)).map(([season, items]) => ({ season, total: items.length })), bySeason, byId: new Map(snapshot.items.map(item => [item.id, item])), ends: [...ends].sort((a, b) => a - b) };
   indexes.set(snapshot, value); return value;
 }
 export function catalogTimeEpoch(snapshot: CatalogSnapshot, now: string): number {
@@ -43,9 +49,9 @@ export function projectCatalog(snapshot: CatalogSnapshot | null, status: AppStat
   let ids: Set<string>;
   if (scope.type === 'weekly') {
     ids = new Set(buildSchedule(snapshot, weekWindow(`${scope.week}T12:00:00Z`, scope.timezone)).map(event => event.animeId));
-    const active = effectiveActiveIds(snapshot), inactive = new Set(snapshot.overrides.active.filter(item => !item.active).map(item => item.animeId));
+    const active = effectiveActiveIds(snapshot);
     for (const item of snapshot.items) {
-      if (!inactive.has(item.id) && (item.season === scope.season || active.has(item.id)) && (!item.rule.end || Date.parse(item.rule.end) >= Date.parse(now)) && (!item.rule.anchor || item.rule.frequency === 'unsupported' || ((item.rule.frequency === 'weekly' || item.rule.frequency === 'daily') && !active.has(item.id)))) ids.add(item.id);
+      if (isPendingSchedule(item, snapshot, now, scope.season, active.has(item.id))) ids.add(item.id);
     }
   } else if (scope.type === 'season') ids = new Set(snapshot.items.filter(item => item.season === scope.season).map(item => item.id));
   else ids = new Set(scope.ids);

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
-import { buildSchedule, dateKey, effectiveActiveIds, weekWindow } from '../../shared/schedule';
+import { buildSchedule, dateKey, isPendingSchedule, weekWindow } from '../../shared/schedule';
+import type { AiringEvent } from '../../shared/types';
 import { useAppState } from '../state';
 import AnimeCard from '../components/AnimeCard.vue';
 import Icon from '../components/Icon.vue';
@@ -25,34 +26,51 @@ function showAllEvents() {
   onlyFavorites.value = false;
   favoritesFilter.value?.focus();
 }
-const selectedDay = computed({ get: () => state.browse.weekly.selectedDay, set: value => { state.browse.weekly.selectedDay = value; } });
-if (!selectedDay.value) selectedDay.value = dateKey(state.now.value, state.timezone.value);
 const window = computed(() => weekWindow(state.now.value, state.timezone.value));
 const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
 const today = computed(() => dateKey(state.now.value, state.timezone.value));
-watch(() => state.timezone.value, () => { selectedDay.value = today.value; });
+// Empty means follow today, including after restoring a tab on the next day.
+const selectedDay = computed(() => state.browse.weekly.selectedDay || today.value);
+function selectDay(key: string) {
+  state.browse.weekly.selectedDay = key === today.value ? '' : key;
+}
 const days = computed(() => Array.from({ length: 7 }, (_, index) => {
   const at = new Date(Date.parse(window.value.start) + index * 86_400_000).toISOString(), key = dateKey(at, state.timezone.value);
   return { key, name: weekdays[index], day: Number(key.slice(8)), short: `${Number(key.slice(5, 7))}月${Number(key.slice(8))}日` };
 }));
-watch(window, () => { if (!days.value.some(day => day.key === selectedDay.value)) selectedDay.value = today.value; }, { immediate: true });
+watch(days, week => {
+  if (!week.some(day => day.key === selectedDay.value)) state.browse.weekly.selectedDay = '';
+}, { immediate: true });
 const calendarElement = ref<HTMLElement>();
 const calendarMotion = useListMotion(calendarElement, () => state.weeklyLayout.value);
-const active = computed(() => state.catalog.value ? effectiveActiveIds(state.catalog.value) : new Set<string>());
-const inactive = computed(() => new Set(state.catalog.value?.overrides.active.filter(item => !item.active).map(item => item.animeId)));
+const saved = computed(() => new Set(state.favorites.value));
 const items = computed(() => new Map(state.catalog.value?.items.map(x => [x.id, x])));
-const events = computed(() => state.catalog.value ? buildSchedule(state.catalog.value, window.value).filter(x => !onlyFavorites.value || state.favorites.value.includes(x.animeId)) : []);
-const grouped = computed(() => days.value.map(day => ({ ...day, entries: events.value.filter(x => dateKey(x.at, state.timezone.value) === day.key) })));
-const todayPosters = computed(() => {
-  const current = events.value.filter(event => event.status !== 'cancelled' && dateKey(event.at, state.timezone.value) === today.value);
-  return [...new Set(current.map(event => event.animeId))].slice(0, 4).map(id => items.value.get(id)!);
+const schedule = computed(() => state.catalog.value ? buildSchedule(state.catalog.value, window.value) : []);
+const events = computed(() => onlyFavorites.value ? schedule.value.filter(event => saved.value.has(event.animeId)) : schedule.value);
+const grouped = computed(() => {
+  const byDay = new Map<string, AiringEvent[]>();
+  for (const event of events.value) {
+    const day = dateKey(event.at, state.timezone.value);
+    const entries = byDay.get(day) ?? [];
+    entries.push(event);
+    byDay.set(day, entries);
+  }
+  return days.value.map(day => {
+    const entries = byDay.get(day.key) ?? [];
+    const tracked = entries.filter(event => event.status !== 'cancelled' && saved.value.has(event.animeId)).length;
+    return { ...day, entries, tracked };
+  });
 });
-const pending = computed(() => (state.catalog.value?.items ?? []).filter(item =>
-  !inactive.value.has(item.id) && (item.season === state.currentSeason.value || active.value.has(item.id)) &&
-  (!onlyFavorites.value || state.favorites.value.includes(item.id)) &&
-  (!item.rule.end || Date.parse(item.rule.end) >= Date.parse(state.now.value)) &&
-  (!item.rule.anchor || item.rule.frequency === 'unsupported' || ((item.rule.frequency === 'weekly' || item.rule.frequency === 'daily') && !active.value.has(item.id)))
-));
+const todayEntries = computed(() => grouped.value.find(day => day.key === today.value)?.entries ?? []);
+const todayPosters = computed(() => {
+  const current = todayEntries.value.filter(event => event.status !== 'cancelled');
+  return [...new Set(current.map(event => event.animeId))].map(id => items.value.get(id)!);
+});
+const pending = computed(() => {
+  const snapshot = state.catalog.value;
+  return snapshot?.items.filter(item => (!onlyFavorites.value || saved.value.has(item.id)) &&
+    isPendingSchedule(item, snapshot, state.now.value, state.currentSeason.value)) ?? [];
+});
 
 const horizontalMedia = globalThis.matchMedia('(max-width: 767px)');
 const horizontalViewport = ref(horizontalMedia.matches);
@@ -128,10 +146,17 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="weekly-page" aria-label="本周番表">
-    <FeaturedHero />
+    <FeaturedHero :events="todayEntries" />
     <div class="view-heading weekly-heading"><div><h1>本周番表<span class="heading-dot">.</span></h1><p>{{ days[0]?.short }} — {{ days[6]?.short }}</p></div><div class="weekly-controls"><div class="weekly-layout-switch" role="group" aria-label="番表布局"><button aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button><button aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button></div><label class="checkbox-label"><input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />只看追番</label></div></div>
-    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary @click="markDisclosureInput"><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线；还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
-    <div v-if="events.length" class="day-tabs" role="group" aria-label="选择日期"><button v-for="day in days" :key="day.key" :aria-label="`${day.name} ${day.short}`" :aria-pressed="selectedDay === day.key" :class="{ selected: selectedDay === day.key, today: today === day.key }" @click="selectedDay = day.key"><span>{{ day.name.slice(2) }}</span><strong>{{ day.day }}</strong></button></div>
+    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary @click="markDisclosureInput"><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线。<span class="date-hint">日期上的圆点表示当天有追番排期。</span>还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
+    <div v-if="events.length" class="day-tabs" role="group" aria-label="选择日期">
+      <button v-for="day in grouped" :key="day.key" :aria-label="`${day.name} ${day.short}`"
+        :aria-description="`${day.entries.length} 条排期，追番 ${day.tracked} 条`"
+        :aria-pressed="selectedDay === day.key" :aria-current="today === day.key ? 'date' : undefined"
+        :class="{ selected: selectedDay === day.key, today: today === day.key, tracked: day.tracked }" @click="selectDay(day.key)">
+        <span>{{ day.name.slice(2) }}</span><strong>{{ day.day }}</strong>
+      </button>
+    </div>
     <div v-if="events.length" ref="calendarElement" class="weekly-grid" :data-layout="state.weeklyLayout.value">
       <section v-for="day in grouped" :key="day.key" class="day-column" :class="{ today: day.key === today, 'mobile-selected': day.key === selectedDay }" :data-day="day.key" :aria-label="day.name">
         <header class="day-heading"><div class="day-heading-date"><time :datetime="day.key"><strong>{{ day.day }}</strong><span class="day-month">{{ Number(day.key.slice(5, 7)) }}月</span></time><span>{{ day.name.replace('星期', '周') }}</span></div><div class="day-heading-meta"><span>{{ day.entries.length }} 条</span><small v-if="day.key === today">今天</small></div></header>
@@ -144,7 +169,10 @@ onBeforeUnmount(() => {
       <button v-if="onlyFavorites" class="button" type="button" @click="showAllEvents">查看全部排期</button>
     </div>
     <section v-if="pending.length" class="pending-section"><div class="section-heading"><h2>排期待定 <span>{{ pending.length }}</span></h2></div><div class="pending-links"><a v-for="anime in pending" :key="anime.id" :href="`#/anime/${anime.id}`">{{ anime.title }}<Icon name="chevron" :size="14" /></a></div></section>
-    <section v-if="todayPosters.length" class="today-posters" aria-label="今日片单"><div class="section-heading"><h2>今日片单</h2><span>{{ days.find(day => day.key === today)?.short }}</span></div><div class="poster-grid"><AnimeCard v-for="anime in todayPosters" :key="anime.id" :anime="anime" showcase /></div></section>
+    <section v-if="todayPosters.length" class="today-posters" aria-label="今日片单">
+      <div class="section-heading"><h2>今日片单</h2><span>{{ todayPosters.length }} 部 · {{ days.find(day => day.key === today)?.short }}</span></div>
+      <div class="poster-grid"><AnimeCard v-for="anime in todayPosters" :key="anime.id" :anime="anime" showcase /></div>
+    </section>
   </section>
 </template>
 
@@ -152,7 +180,14 @@ onBeforeUnmount(() => {
 .today-posters{margin-top:42px;padding:28px 0 0;border-top:1px solid var(--line)}
 .today-posters>.section-heading{display:flex;justify-content:space-between;align-items:center;flex-direction:row}
 .today-posters h2{font:24px/1.5 WenKai,serif;letter-spacing:1px}.today-posters>.section-heading>span{font-size:12px;color:var(--muted)}
-.today-posters>.poster-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.today-posters>.poster-grid{
+  --poster-inset:6px;--poster-title-size:14px;--poster-copy-padding:10px 6px 12px;
+  display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:clamp(164px,16vw,216px);
+  gap:16px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;
+  padding:6px 2px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent
+}
+.today-posters :deep(.anime-card){scroll-snap-align:start}
+.today-posters :deep(.original-title),.today-posters :deep(.card-tags){display:none}
 .weekly-page .weekly-heading{margin-bottom:10px}.weekly-page .week-meta{margin-bottom:16px}
-@media(max-width:767px){.today-posters{margin-top:30px;padding-top:22px}.today-posters>.poster-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 12px}.today-posters h2{font-size:23px}.weekly-page .week-meta{margin-bottom:8px}.weekly-page .weekly-heading{gap:8px;margin-bottom:8px}.weekly-page .day-tabs{margin-bottom:12px}.weekly-heading>div:first-child{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}.weekly-heading>div:first-child p{margin-top:0}}
+@media(max-width:767px){.today-posters{margin-top:30px;padding-top:22px}.today-posters>.poster-grid{grid-auto-columns:min(44%,180px);gap:12px}.today-posters h2{font-size:23px}.weekly-page .week-meta{margin-bottom:8px}.weekly-page .weekly-heading{gap:8px;margin-bottom:8px}.weekly-page .day-tabs{margin-bottom:12px}.weekly-heading>div:first-child{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}.weekly-heading>div:first-child p{margin-top:0}}
 </style>

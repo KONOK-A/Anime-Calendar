@@ -36,6 +36,20 @@ async function setup(links: unknown[], sites: { site: string; id: string }[] = [
 }
 
 describe('经核实的跨站评分关联', () => {
+  it('同系列不同季使用独立的 Filmarks 条目，避免借用其他季的评分', async () => {
+    const links = normalizeRatingLinks(JSON.parse(await readFile(new URL('../data/rating-links.json', import.meta.url), 'utf8')));
+    const seasons = [...links.values()].flatMap(link => link.filmarks ? [link.filmarks.seasonId] : []);
+    expect(new Set(seasons).size).toBe(seasons.length);
+    for (const [seriesId, entries] of [
+      [3844, [[400602, 5200], [515759, 6185]]], // 葬送的芙莉莲
+      [3964, [[420628, 5360], [486347, 5997], [568244, 6773]]], // 药屋少女的呢喃
+      [3661, [[390980, 4940], [487684, 6006], [548905, 6442]]], // 香格里拉·弗陇提亚
+    ] as const) {
+      for (const [id, seasonId] of entries) {
+        expect(links.get(`bgm:${id}`)?.filmarks).toEqual({ seriesId, seasonId });
+      }
+    }
+  });
   it('基础目录缺ID时补入完整目录、单条详情和四站评分，首屏不额外查找关联', async () => {
     const { service, calls } = await setup([{ animeId: 'bgm:1', ...filmarks, ...external }]);
     expect(service.catalog()?.items[0]?.externalIds).toEqual({ mal: 61987, aniList: 195516 });
@@ -51,9 +65,12 @@ describe('经核实的跨站评分关联', () => {
     expect(service.status().warnings).not.toContain('部分外站评分关联无法读取。');
   });
   it('关联冲突时保留基础目录并停止整条补齐，避免混合不同作品评分', async () => {
-    const { service } = await setup([{ animeId: 'bgm:1', ...filmarks, ...external }], [{ site: 'mal', id: '123' }]);
+    const { service, calls } = await setup([{ animeId: 'bgm:1', ...filmarks, ...external }], [{ site: 'mal', id: '123' }]);
     expect(service.item('bgm:1')?.externalIds).toEqual({ mal: 123 });
     expect(service.status().warnings.some(warning => /评分关联.*冲突/.test(warning))).toBe(true);
+    const summary = await service.ratings('bgm:1', true);
+    expect(summary?.sources.find(row => row.provider === 'filmarks')?.status).toBe('unlinked');
+    expect(calls.some(url => url.startsWith('https://filmarks.com/'))).toBe(false);
   });
   it.each([
     { ...external.mal, id: 0 },

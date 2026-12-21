@@ -12,8 +12,9 @@ describe('今日主视觉作品', () => {
   it('只使用当前时区的今日排期，排除休播并按时间排序', () => {
     expect(featuredEvents([later, event('tomorrow', '2026-10-29T17:00:00Z'), next, event('cancelled', now, 'cancelled'), earlier], [], now, 'Asia/Shanghai').map(x => x.animeId)).toEqual(['earlier', 'next', 'later']);
   });
-  it('今日有收藏排期时只在这些收藏中切换，其他日的收藏不影响候选', () => {
-    expect(featuredEvents([later, next, earlier], ['next', 'tomorrow'], now, 'Asia/Shanghai').map(x => x.animeId)).toEqual(['next']);
+  it('今日收藏排在前面，仍可切换到其他作品，各组内保持时间顺序', () => {
+    expect(featuredEvents([later, next, earlier], ['next', 'tomorrow'], now, 'Asia/Shanghai').map(x => x.animeId)).toEqual(['next', 'earlier', 'later']);
+    expect(featuredEvents([later, next, earlier], ['later', 'earlier'], now, 'Asia/Shanghai').map(x => x.animeId)).toEqual(['earlier', 'later', 'next']);
     expect(featuredEvents([later, next], ['tomorrow'], now, 'Asia/Shanghai').map(x => x.animeId)).toEqual(['next', 'later']);
   });
   it('同作品多条排期仅保留下一条，全部已过则保留最近一条', () => {
@@ -27,6 +28,8 @@ describe('今日主视觉作品', () => {
   });
   it('初始选择下一条，全部已过选择最近一条，空候选不生成作品', () => {
     expect(initialFeatured([earlier, next, later], now)?.animeId).toBe('next');
+    expect(initialFeatured([earlier, next, later], now, ['earlier'])?.animeId).toBe('earlier');
+    expect(initialFeatured([earlier, next, later], now, ['earlier', 'later'])?.animeId).toBe('later');
     expect(initialFeatured([earlier, next, later], '2026-10-29T13:00:00Z')?.animeId).toBe('later');
     expect(initialFeatured([], now)).toBeUndefined();
   });

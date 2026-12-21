@@ -7,6 +7,7 @@ import Poster from '../components/Poster.vue';
 import RatingBadge from '../components/RatingBadge.vue';
 import { resolveRatingSummary } from '../rating-display';
 import { useAppState } from '../state';
+import RelinkRecord from './RelinkRecord.vue';
 import { WATCH_LIMITS, WATCH_STATUS_LABELS, type WatchRecord, type WatchTitle } from './model';
 
 const props = defineProps<{
@@ -26,9 +27,11 @@ const emit = defineEmits<{
   assign: [id: string];
   removeFromList: [id: string];
   clear: [id: string];
+  increment: [id: string];
 }>();
 const state = useAppState();
 const element = ref<HTMLElement>();
+const editButton = ref<HTMLButtonElement>();
 const menu = ref<HTMLDetailsElement>();
 const menuPanel = ref<HTMLElement>();
 const visible = ref(false);
@@ -41,7 +44,7 @@ let disposed = false;
 const name = computed(() => props.title?.title || props.id);
 const longTitle = computed(() => props.title?.originalTitle && props.title.originalTitle !== name.value ? `${name.value} / ${props.title.originalTitle}` : name.value);
 const detail = computed(() => state.details.get(props.id));
-const episodeTotal = computed(() => detail.value?.episodes ?? props.title?.episodes ?? null);
+const episodeTotal = computed(() => detail.value ? detail.value.episodes : props.title?.episodes ?? null);
 const measuredProgress = computed(() => {
   const total = episodeTotal.value;
   const watched = props.record.watched;
@@ -49,7 +52,16 @@ const measuredProgress = computed(() => {
 });
 const rating = computed(() => resolveRatingSummary(undefined, state.ratingSummaries.get(props.id), detail.value?.rating, `https://bgm.tv/subject/${props.id.slice(4)}`, detail.value?.detailFetchedAt));
 const editable = computed(() => state.watchReady.value && !state.watchStorageError.value);
-const airingEnded = computed(() => !props.availability && state.watchCatalog.airingEnded(props.id, state.now.value));
+const hasPlan = computed(() => !!props.record.plannedDate && props.record.status !== 'completed' && props.record.status !== 'dropped');
+const airing = computed(() => state.watchCatalog.airingStatus(props.id, state.now.value));
+const scheduleLabel = computed(() => {
+  if (airing.value === 'ended') return '已完结';
+  if (state.watchReferenceLoading.value) return '正在加载排期…';
+  if (state.watchReferenceError.value) return '排期加载失败';
+  if (airing.value === 'paused') return '暂停更新';
+  if (airing.value === 'unknown' || (airing.value === 'upcoming' && !state.watchCatalog.items.get(props.id)?.rule.anchor)) return '排期待定';
+  return '14 天内没有排期';
+});
 const nextDay = computed(() => props.next && dateKey(props.next.at, state.timezone.value));
 const nextDate = computed(() => {
   const day = nextDay.value;
@@ -73,6 +85,9 @@ watch(() => visible.value && !!props.title && props.availability === undefined, 
   if (shouldLoad && !props.reference) void state.loadDetail(props.id);
 });
 watch(() => state.appearance.reducedMotion.value, stopMenuMotion);
+watch(() => props.record.watched, count => {
+  if (recordedCount.value !== count) recordedCount.value = null;
+});
 
 async function run(action: () => Promise<unknown>) {
   if (busy.value) return;
@@ -80,14 +95,17 @@ async function run(action: () => Promise<unknown>) {
   try { await action(); } finally { busy.value = false; }
 }
 
-async function increment() {
+async function increment(event: MouseEvent) {
   if (!editable.value || props.record.watched === WATCH_LIMITS.watched) return;
+  const fromKeyboard = event.detail === 0;
   await run(async () => {
     clearTimeout(feedbackTimer);
     recordedCount.value = null;
-    if (!await state.incrementWatch(props.id)) return;
+    emit('increment', props.id);
+    if (!await state.incrementWatch(props.id, detail.value?.episodes)) return;
     await nextTick();
     if (disposed) return;
+    if (fromKeyboard && props.record.status === 'completed') editButton.value?.focus({ preventScroll: true });
     recordedCount.value = props.record.watched;
     feedbackTimer = setTimeout(() => { recordedCount.value = null; }, 1200);
   });
@@ -187,7 +205,7 @@ function menuToggled() {
           <span v-if="episodeTotal !== null && episodeTotal > 0">共 {{ episodeTotal }} 集</span>
         </div>
         <progress v-if="!reference && measuredProgress" class="watch-progress-meter" :max="measuredProgress.total" :value="measuredProgress.value" aria-hidden="true" />
-        <p v-if="record.plannedDate && !reference" class="watch-entry-plan"><Icon name="calendar" :size="14" /><span>计划观看</span><time :datetime="record.plannedDate">{{ record.plannedDate }}</time></p>
+        <p v-if="record.plannedDate && !reference && hasPlan" class="watch-entry-plan"><Icon name="calendar" :size="14" /><span>计划观看</span><time :datetime="record.plannedDate">{{ record.plannedDate }}</time></p>
         <p v-if="record.note && !reference" class="watch-entry-note" :title="record.note">{{ record.note }}</p>
         <p v-if="record.personalScore !== null && !reference" class="watch-entry-personal">个人评分 {{ record.personalScore }} / 10</p>
         <p v-if="availability" class="watch-entry-unavailable">{{ availability === 'missing' ? '未收录' : '资料加载失败' }}<code v-if="title">{{ id }}</code></p>
@@ -197,21 +215,22 @@ function menuToggled() {
         <span v-if="!reference">下次放送</span>
         <p><span>{{ nextDate }}</span> <time :datetime="next.at">{{ formatClock(next.at, state.timezone.value) }}</time></p>
       </div>
-      <p v-else-if="title && !reference" class="next-airing watch-next-empty">{{ airingEnded ? '已完结' : state.watchReferenceLoading.value ? '正在加载排期…' : state.watchReferenceError.value ? '排期加载失败' : '14 天内没有排期' }}</p>
+      <p v-else-if="title && !reference && !availability && scheduleLabel" class="next-airing watch-next-empty">{{ scheduleLabel }}</p>
     </component>
     <label v-if="selectable" class="watch-selection" :class="{ selected }">
       <input type="checkbox" :aria-label="`选择${name}`" :checked="selected" @change="emit('select', id)" />
     </label>
     <div v-if="!reference" class="watch-entry-actions">
-      <button v-if="saved && !record.archived && (record.status === 'wanted' || record.status === 'watching')" type="button"
-        class="watch-increment" :disabled="!editable || record.watched === WATCH_LIMITS.watched" :aria-disabled="busy || undefined" :aria-label="`为${name}记录一集`"
+      <button v-if="saved && !record.archived && (record.status === 'wanted' || record.status === 'watching' || record.status === 'completed' && (busy || recordedCount !== null))" type="button"
+        class="watch-increment" :disabled="!editable || record.status === 'completed' || record.watched === WATCH_LIMITS.watched" :aria-disabled="busy || undefined" :aria-label="`为${name}记录一集`"
         :data-recorded="recordedCount !== null || undefined" @click="increment">
         <Icon v-if="recordedCount !== null" name="check" :size="14" />
-        {{ recordedCount !== null ? '已记录' : '+1 集' }}
+        {{ record.status === 'completed' ? '已看完' : recordedCount !== null ? '已记录' : '+1 集' }}
       </button>
       <span class="watch-entry-announcement" role="status">{{ recordedCount === null ? '' : `${name}，已看 ${recordedCount} 集` }}</span>
-      <button v-if="saved" type="button" :disabled="!editable" :aria-label="`编辑${name}追番记录`" @click="state.openWatchEditor(id, undefined, $event)">编辑</button>
-      <button v-if="saved && record.plannedDate && !record.archived" type="button" :disabled="!editable" :aria-label="`调整${name}计划日期`" @click="state.openWatchEditor(id, 'date', $event)">改期</button>
+      <button v-if="saved" ref="editButton" type="button" :disabled="!editable" :aria-label="`编辑${name}追番记录`" @click="state.openWatchEditor(id, undefined, $event)">编辑</button>
+      <RelinkRecord v-if="availability === 'missing'" :id="id" />
+      <button v-if="saved && hasPlan && !record.archived" type="button" :disabled="!editable" :aria-label="`调整${name}计划日期`" @click="state.openWatchEditor(id, 'date', $event)">改期</button>
       <button v-if="saved && record.archived" type="button" :disabled="!editable" :aria-disabled="busy || undefined" @click="run(() => state.updateWatchRecords([id], { archived: false }))">取消归档</button>
       <button v-if="!saved" type="button" :aria-disabled="busy || undefined" @click="run(() => state.toggleFavorite(id))">重新追番</button>
       <details v-if="!record.archived || record.updatedAt || !saved" ref="menu" class="watch-entry-menu" @toggle="menuToggled" @keydown.esc.stop.prevent="closeMenu(true)" @focusout="menuFocusOut">

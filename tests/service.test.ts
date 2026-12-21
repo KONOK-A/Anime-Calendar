@@ -103,7 +103,7 @@ describe('数据缓存与刷新', () => {
       if (offline) throw new Error('network offline');
       return response(url.includes('/subjects/') ? { id: 1, name: 'テストの旅', name_cn: '星旅', summary: '旅途简介', images: { large: 'https://example.com/cover.jpg' }, total_episodes: 12, tags: [{ name: '冒险' }] } : url.includes('/calendar') ? rawCalendar : rawCatalog);
     } });
-    await service.initialize(); await service.refresh(); expect((await service.detail('bgm:1'))?.summary).toBe('旅途简介');
+    await service.initialize(); await service.refresh(); expect(await service.detail('bgm:1')).toMatchObject({ summary: '旅途简介', episodes: null });
     offline = true; expect((await service.detail('bgm:1'))?.detailError).toBeNull();
     time = new Date('2026-10-31T04:00:00Z');
     expect(await service.detail('bgm:1')).toMatchObject({ summary: '旅途简介', revalidating: true });

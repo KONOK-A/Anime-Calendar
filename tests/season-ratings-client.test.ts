@@ -9,6 +9,31 @@ import type { Anime } from '../shared/types';
 const snapshot = (season = '2026-4'): SeasonRatings => ({ schemaVersion: 1, scope: { type: 'ratings', key: `ratings:${season}`, season }, ids: ['bgm:1'], entries: [{ id: 'bgm:1', rating: { score: 8, total: 20, rank: null }, fetchedAt: '2026-10-30T00:00:00Z', error: null }], total: 1, processed: 1, status: 'ready', updatedAt: '2026-10-30T00:00:00Z' });
 afterEach(() => vi.useRealTimers());
 describe('评分摘要加载与缓存', () => {
+  it('季榜按失效来源逐项回退，保留本次有效更新和站点身份', async () => {
+    const cache = new DataCache(() => {}, undefined);
+    const original = summarizeRatings([
+      { provider: 'bangumi', score: 7, maxScore: 10, votes: 80, url: 'https://bgm.tv/subject/1', fetchedAt: null, status: 'ready' },
+      { provider: 'mal', score: 9, maxScore: 10, votes: 90, url: 'https://myanimelist.net/anime/1', fetchedAt: null, status: 'ready' },
+    ]);
+    const value = (summary: typeof original): SeasonRatings => ({
+      ...snapshot(), status: 'partial', entries: [{ ...snapshot().entries[0]!, summary, error: '部分来源暂不可用' }],
+    });
+    await cache.write('views', 'ratings:2026-4', value(original), null);
+    const current = summarizeRatings([
+      { ...original.sources[0]!, score: 8 },
+      { ...original.sources[1]!, score: null, votes: null, status: 'unavailable' },
+    ]);
+    const loader = createSeasonRatings(cache, async () => Response.json(value(current)));
+    await loader.load('2026-4', ['bgm:1']);
+    await vi.waitFor(() => expect(loader.loading.value).toBe(false));
+    expect(loader.snapshot.value?.entries[0]?.summary).toMatchObject({ count: 2, score: 8.5 });
+    expect(loader.snapshot.value?.entries[0]?.summary?.sources[1]?.votes).toBe(90);
+    const relinked = summarizeRatings([{ ...current.sources[1]!, url: 'https://myanimelist.net/anime/2' }]);
+    const reloaded = createSeasonRatings(cache, async () => Response.json(value(relinked)));
+    await reloaded.load('2026-4', ['bgm:1']);
+    await vi.waitFor(() => expect(reloaded.loading.value).toBe(false));
+    expect(reloaded.snapshot.value?.entries[0]?.summary?.score).toBeNull();
+  });
   it('季度作品ID未变但外站关联改变时重新读取，不复用旧排序或旧摘要', async () => {
     const cache = new DataCache(() => {}, undefined), owner = {};
     const oldItem = { id: 'bgm:1', externalIds: { mal: 1 } }, currentItem = { id: 'bgm:1', externalIds: { mal: 2 } };

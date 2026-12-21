@@ -113,7 +113,13 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       const candidate: NetworkAiring = { platform: '官方网络发行', regions: [], begin: premiere ?? broadcastRule.anchor, rule: { ...broadcastRule }, sourceUrl: officialSite ?? (bangumiId ? `https://bgm.tv/subject/${bangumiId}` : 'https://github.com/bangumi-data/bangumi-data'), ...(releaseKind ? { releaseKind } : {}) };
       if (isEligibleNetwork(id, candidate, overrides)) candidates.push(candidate);
     }
-    const networkAiring = candidates.sort((a, b) => Date.parse(a.begin) - Date.parse(b.begin))[0];
+    // A single preview or an unsupported cadence must not hide a regular network run.
+    const priority = (candidate: NetworkAiring) => {
+      const frequency = candidate.rule.frequency;
+      if (frequency === 'unsupported') return 2;
+      return frequency === 'once' && (broadcastRule.frequency === 'weekly' || broadcastRule.frequency === 'daily') ? 1 : 0;
+    };
+    const networkAiring = candidates.sort((a, b) => priority(a) - priority(b) || Date.parse(a.begin) - Date.parse(b.begin))[0];
     items.push({ id, bangumiId, title: typeof chinese === 'string' ? chinese : originalTitle, originalTitle, aliases: [...new Set([originalTitle, ...translations])], type: raw.type, begin, season: seasonFrom(begin), officialSite, platforms, rule: networkAiring?.rule ?? { anchor: null, frequency: 'unknown', raw: '', end: null }, broadcastRule: { ...broadcastRule }, ...(networkAiring ? { networkAiring } : {}), ...(Object.keys(externalIds).length ? { externalIds } : {}), sourceUrl: bangumiId ? `https://bgm.tv/subject/${bangumiId}` : 'https://github.com/bangumi-data/bangumi-data' });
   }
   if (!items.length) throw new Error('目录中没有有效的日语TV/Web条目，旧数据已保留');

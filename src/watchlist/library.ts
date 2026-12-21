@@ -1,11 +1,14 @@
 import { onUnmounted, ref, shallowRef, type Ref } from 'vue';
 import { readFavorites, saveFavorites } from '../favorites';
-import { defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, mergeWatchBackup, parseWatchBackup, updateWatchRecord, type ParsedWatchBackup, type WatchList, type WatchRecordPatch, type WatchSnapshot, type WatchTitle } from './model';
+import { defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, mergeWatchBackup, parseWatchBackup, updateWatchRecord, type ParsedWatchBackup, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchRecordPatch, type WatchSnapshot, type WatchTitle } from './model';
 import { createWatchStore } from './store';
 
 export interface WatchBackupPreview extends ParsedWatchBackup {
   addedRecords: number;
   addedLists: number;
+  addedMemberships: number;
+  listConflicts: number;
+  conflictingRecords: WatchRecord[];
   conflicts: number;
   addedFavorites: number;
 }
@@ -14,7 +17,7 @@ interface LibraryOptions {
   favorites: Ref<string[]>;
   storage: Pick<Storage, 'getItem' | 'setItem'>;
   lock(work: () => void | Promise<void>): Promise<void>;
-  notify(message: string, kind?: 'info' | 'error'): void;
+  notify(message: string, kind?: 'info' | 'error', action?: { label: string; run: () => void }): void;
 }
 
 const maxBackupBytes = 64 * 1024 * 1024;
@@ -82,27 +85,52 @@ export function useWatchLibrary(options: LibraryOptions) {
     }
   }
 
-  function changeRecords(snapshot: WatchSnapshot, ids: string[], patch: (watched: number | null) => WatchRecordPatch) {
+  function changeRecords(snapshot: WatchSnapshot, ids: string[], patch: WatchRecordPatch, total?: number | null) {
     const records = new Map(snapshot.records.map(record => [record.id, record]));
     const at = stamp();
     for (const id of new Set(ids)) {
       const previous = records.get(id) ?? defaultWatchRecord(id);
-      records.set(id, updateWatchRecord(previous, patch(previous.watched), at));
+      records.set(id, updateWatchRecord(previous, patch, at, total));
     }
     return { ...snapshot, records: [...records.values()] };
   }
 
   function updateWatchRecords(ids: string[], patch: WatchRecordPatch) {
-    return mutate(snapshot => changeRecords(snapshot, ids, () => patch));
+    return mutate(snapshot => changeRecords(snapshot, ids, patch));
   }
 
-  function incrementWatch(id: string) {
-    return mutate(snapshot => changeRecords(snapshot, [id], watched => ({ watched: (watched ?? 0) + 1 })));
+  async function incrementWatch(id: string, total?: number | null) {
+    let previous: WatchRecord | undefined;
+    let saved!: WatchRecord;
+    const ok = await mutate(snapshot => {
+      previous = snapshot.records.find(record => record.id === id);
+      if (previous && (previous.archived || !['wanted', 'watching'].includes(previous.status))) {
+        throw new Error('观看状态已改变，请核对后再试');
+      }
+      const next = changeRecords(snapshot, [id], { watched: (previous?.watched ?? 0) + 1 }, total);
+      saved = next.records.find(record => record.id === id)!;
+      return next;
+    });
+    if (!ok) return false;
+    notify(saved.status === 'completed' ? `已看完 · ${saved.watched} 集` : `已看 ${saved.watched} 集`, 'info', {
+      label: '撤销',
+      run: () => {
+        void mutate(snapshot => {
+          // Never undo edits made in another tab or after this increment.
+          const current = snapshot.records.find(record => record.id === id);
+          if (JSON.stringify(current) !== JSON.stringify(saved)) throw new Error('记录已改变，无法撤销');
+          const records = snapshot.records.filter(record => record.id !== id);
+          if (previous) records.push(previous);
+          return { ...snapshot, records };
+        });
+      },
+    });
+    return true;
   }
 
-  function saveWatchRecord(id: string, patch: WatchRecordPatch, listIds: string[], previousListIds: string[]) {
+  function saveWatchRecord(id: string, patch: WatchRecordPatch, listIds: string[], previousListIds: string[], total?: number | null) {
     return mutate(snapshot => {
-      const next = Object.keys(patch).length ? changeRecords(snapshot, [id], () => patch) : snapshot;
+      const next = Object.keys(patch).length ? changeRecords(snapshot, [id], patch, total) : snapshot;
       const selected = new Set(listIds), previous = new Set(previousListIds);
       const memberships = next.memberships.filter(row => row.animeId !== id || !previous.has(row.listId) || selected.has(row.listId));
       for (const listId of selected) {
@@ -180,17 +208,17 @@ export function useWatchLibrary(options: LibraryOptions) {
       const existing = new Set(favorites.value);
       const addedFavorites = backup.favorites.filter(id => !existing.has(id)).length;
       if (existing.size + addedFavorites > 30_000) throw new Error('导入后追番数量超出上限');
-      if (backup.version === 1) return { ...backup, addedRecords: 0, conflicts: 0, addedLists: 0, addedFavorites };
+      if (backup.version === 1) return { ...backup, addedRecords: 0, conflicts: 0, addedLists: 0, addedFavorites, addedMemberships: 0, listConflicts: 0, conflictingRecords: [] };
       await ensureWatchLibrary();
-      const { addedRecords, conflicts, addedLists } = mergeWatchBackup(await store.read(), backup.snapshot);
-      return { ...backup, addedRecords, conflicts, addedLists, addedFavorites };
+      const { snapshot: _, ...changes } = mergeWatchBackup(await store.read(), backup.snapshot);
+      return { ...backup, ...changes, addedFavorites };
     } catch (error) {
       notify(error instanceof Error ? error.message : '备份文件读取失败', 'error');
       return null;
     }
   }
 
-  async function applyWatchBackup(backup: WatchBackupPreview) {
+  async function applyWatchBackup(backup: WatchBackupPreview, policy: WatchConflictPolicy = 'local') {
     let recordsSaved = false;
     try {
       await lock(async () => {
@@ -198,7 +226,16 @@ export function useWatchLibrary(options: LibraryOptions) {
         const next = [...new Set([...(latest.error ? favorites.value : latest.ids), ...backup.favorites])];
         if (next.length > 30_000) throw new Error('导入后追番数量超出上限');
         if (backup.version === 2) {
-          publish(await store.mutate(snapshot => mergeWatchBackup(snapshot, backup.snapshot).snapshot));
+          publish(await store.mutate(snapshot => {
+            const merged = mergeWatchBackup(snapshot, backup.snapshot, policy);
+            if (policy === 'backup') {
+              const preview = new Map(backup.conflictingRecords.map(row => [row.id, row]));
+              if (merged.conflictingRecords.some(row => JSON.stringify(row) !== JSON.stringify(preview.get(row.id)))) {
+                throw new Error('预览后本机记录已改变，请重新选择备份文件');
+              }
+            }
+            return merged.snapshot;
+          }));
           recordsSaved = true;
         }
         const saved = saveFavorites(storage, next);
@@ -242,7 +279,7 @@ export function useWatchLibrary(options: LibraryOptions) {
 
   return {
     watchlist, watchReady, watchStorageError, watchEditor, ensureWatchLibrary, rememberWatchTitles, openWatchEditor,
-    updateWatchRecords, incrementWatch, saveWatchRecord, saveWatchList, deleteWatchList, addWatchListMembers,
+    mutateWatchlist: mutate, updateWatchRecords, incrementWatch, saveWatchRecord, saveWatchList, deleteWatchList, addWatchListMembers,
     removeWatchListMembers, clearWatchRecord, previewWatchBackup, applyWatchBackup, downloadWatchBackup,
   };
 }

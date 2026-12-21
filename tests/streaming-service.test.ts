@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { AnimeService } from '../server/service.js';
 import { CacheStore } from '../server/cache.js';
 import { normalizeStreamingData, normalizeStreamingSchedulePage } from '../server/streaming-sources.js';
-import { buildSchedule, dateKey, formatClock } from '../shared/schedule.js';
+import { buildSchedule, dateKey, formatClock, getAiringStatus } from '../shared/schedule.js';
 import { rawCalendar, rawCatalog } from './fixtures.js';
 
 const directories: string[] = [], services: AnimeService[] = [];
@@ -37,6 +37,40 @@ async function setup(options: { time?: { value: string }; clock?: number; overri
 }
 
 describe('官方网络排期服务接合', () => {
+  it('补齐播放平台链接且保留排期证据，不重复已有的作品页', async () => {
+    const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
+    const platform = data.platforms.find((item: { animeId: string }) => item.animeId === 'bgm:548156');
+    const correction = data.rules.find((rule: { animeId: string }) => rule.animeId === 'bgm:548156');
+    const { service } = await setup({ overrides: { version: 1, active: [], events: [], rules: [{ ...correction, animeId: 'bgm:1' }], platforms: [
+      { ...platform, animeId: 'bgm:1' }, { animeId: 'bgm:1', name: 'U-NEXT', url: 'https://video.unext.jp/title/SID0000001', regions: ['JP'] },
+    ] } });
+    const item = service.item('bgm:1')!;
+    expect(item.platforms.map(link => link.name)).toEqual(['Disney+', 'U-NEXT']);
+    expect(item.platforms[0]?.url).toContain('/browse/entity-');
+    expect(item.networkAiring?.sourceUrl).toContain('/explore/articles/');
+    expect(item.networkAiring?.begin).toBe('');
+  });
+  it.each([
+    ['bgm:622288', '2026-12-17T13:00:00.000Z', 'ended'],
+    ['bgm:551304', '2026-10-25T11:30:00.000Z', 'ended'],
+    ['bgm:568244', '2026-12-18T15:00:00.000Z', 'paused'],
+    ['bgm:548905', '2027-01-10T08:30:00.000Z', 'upcoming'],
+  ])('跨季排期与播出状态使用相同的官方边界 %s', async (id, date, expected) => {
+    const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
+    const correction = data.rules.find((rule: { animeId: string }) => rule.animeId === id);
+    expect(correction).toBeDefined();
+    const { service } = await setup({ overrides: { version: 1, active: [], events: [], rules: [{ ...correction, animeId: 'bgm:1' }] } });
+    const snapshot = service.catalog()!;
+    const at = '2026-12-21T00:00:00Z';
+    expect(buildSchedule(snapshot, { start: at, end: '2027-01-03T00:00:00Z' })).toEqual([]);
+    expect(buildSchedule(snapshot, { start: date, end: new Date(Date.parse(date) + 86400000).toISOString() }).map(event => event.at)).toEqual([date]);
+    expect(getAiringStatus(snapshot.items[0]!, snapshot, at)).toBe(expected);
+    if (expected === 'paused') {
+      expect(snapshot.items[0]?.resumeDate).toBe('2027-04-02');
+      expect(getAiringStatus(snapshot.items[0]!, snapshot, '2027-04-03T00:00:00Z')).toBe('unknown');
+      expect(buildSchedule(snapshot, { start: '2027-04-01T00:00:00Z', end: '2027-04-08T00:00:00Z' })).toEqual([]);
+    }
+  });
   it('暗部采用ABEMA常规配信，日本周六零点对应北京时间周五深夜', async () => {
     const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
     const correction = data.rules.find((rule: { animeId: string }) => rule.animeId === 'bgm:537738');

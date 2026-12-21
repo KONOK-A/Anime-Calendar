@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { listenTestServer } from './support/listen.js';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,7 +10,7 @@ import { createApp } from '../server/app.js';
 import { AnimeService } from '../server/service.js';
 import { buildSchedule } from '../shared/schedule.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
-import type { Overrides } from '../shared/types.js';
+import type { Anime, Overrides } from '../shared/types.js';
 import type { CatalogSearchResult } from '../shared/catalog-search.js';
 
 let server: Server | undefined, directory: string | undefined;
@@ -38,6 +39,22 @@ async function boot(available = true, overrides?: Overrides) {
 }
 
 describe('按页面读取目录', () => {
+  it('季度原作筛选复用已缓存的作品标签，不额外抓取整季详情', async () => {
+    const { calls, url } = await boot();
+    const before = calls();
+    const key = createHash('sha256').update('bgm:1').digest('hex').slice(0, 24);
+    await writeFile(join(directory!, `detail-${key}.json`), JSON.stringify({
+      version: 1, fetchedAt: '2026-10-29T04:00:00Z', data: { id: 1, name: '星旅', tags: [{ name: '漫改', count: 20 }] },
+    }));
+    const path = `${url}/api/catalog/season?season=2026-4`;
+    const first = await fetch(path);
+    const body = await first.json();
+    expect(body.catalog.items.find((item: Anime) => item.id === 'bgm:1')).toMatchObject({ adaptation: '漫改' });
+    expect(body.catalog.items.find((item: Anime) => item.id === 'bgm:2')).not.toHaveProperty('adaptation');
+    expect((await fetch(path, { headers: { 'if-none-match': first.headers.get('etag')! } })).status).toBe(304);
+    expect(calls()).toBe(before);
+  });
+
   it('周表包含跨季在播和当季待定，不下载无关季度，保留完整季度索引', async () => {
     const { url } = await boot();
     const response = await fetch(`${url}/api/catalog/weekly?week=2026-10-26&timezone=Asia/Shanghai`);

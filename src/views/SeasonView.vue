@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
-import { seasonLabel } from '../../shared/schedule';
-import { SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
+import { getAiringStatus, seasonLabel } from '../../shared/schedule';
+import { createCatalogMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
+import { adaptationFromTags } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
 import AnimeCard from '../components/AnimeCard.vue';
@@ -15,6 +16,10 @@ const props = defineProps<{ season?: string }>(), state = useAppState();
 const resultsHeading = ref<HTMLElement>();
 const searchInput = ref<HTMLInputElement>();
 const sortPicker = ref<HTMLSelectElement>();
+const filtersOpen = ref(false);
+const filterButton = ref<HTMLButtonElement>();
+const airingChoices = { '': '全部', upcoming: '未开播', airing: '连载中', paused: '暂停', ended: '已完结', unknown: '待定' } as const;
+const adaptations = ['', '原创', '漫改', '小说改', '游戏改'] as const;
 const rangeGradient = `season-range-${useId()}`;
 const columnOptions: { count: CatalogColumns; label: string; columns: number; rows: number }[] = [
   { count: 4, label: '舒展布局', columns: 2, rows: 2 },
@@ -51,9 +56,30 @@ watch([sort, season, seasonRatingIdentity, () => state.loading.value], () => {
   if (sort.value === 'rating' && !state.loading.value && seasonItems.value.length) void loadRatings(); else ratings.cancel(ratingOwner);
 }, { immediate: true });
 onUnmounted(() => ratings.cancel(ratingOwner));
-const searchTerm = computed(() => query.value.normalize('NFKC').trim().toLocaleLowerCase());
-const hasFilters = computed(() => Boolean(searchTerm.value || type.value));
-const matching = computed(() => sortSeasonAnime(seasonItems.value.filter(item => (!type.value || item.type === type.value) && (!searchTerm.value || item.aliases.concat(item.title).some(name => name.normalize('NFKC').toLocaleLowerCase().includes(searchTerm.value)))), displayedSort.value, scores.value));
+const searchTerm = computed(() => normalizeSearchTitle(query.value) ? query.value.trim() : '');
+const extraCount = computed(() => [view.value.airing, view.value.adaptation, view.value.hideSaved].filter(Boolean).length);
+const hasFilters = computed(() => Boolean(searchTerm.value || type.value || extraCount.value));
+const names = computed(() => new Map(seasonItems.value.map(item =>
+  [item.id, [item.title, item.originalTitle, ...item.aliases].map(normalizeSearchTitle)])));
+const adaptationById = computed(() => new Map(seasonItems.value.map(item => {
+  const detail = state.details.get(item.id);
+  const label = detail?.adaptation === undefined ? adaptationFromTags(detail?.tags ?? []) ?? item.adaptation : detail.adaptation;
+  return [item.id, label];
+})));
+const unclassified = computed(() => seasonItems.value.filter(item => !adaptationById.value.get(item.id)).length);
+const saved = computed(() => new Set(state.favorites.value));
+const matching = computed(() => {
+  const { airing, adaptation, hideSaved } = view.value;
+  const snapshot = state.catalog.value;
+  const match = createCatalogMatcher(searchTerm.value);
+  const filtered = seasonItems.value.filter(item =>
+    (!type.value || item.type === type.value)
+    && (!hideSaved || !saved.value.has(item.id))
+    && (!airing || snapshot && getAiringStatus(item, snapshot, state.now.value) === airing)
+    && (!adaptation || adaptationById.value.get(item.id) === adaptation)
+    && (!searchTerm.value || match(names.value.get(item.id)!) >= 0));
+  return sortSeasonAnime(filtered, displayedSort.value, scores.value, state.timezone.value);
+});
 const ratingStatus = computed(() => {
   if (sort.value !== 'rating' || !matching.value.length) return '';
   if (!ratings.loading.value) return ratings.error.value ?? '';
@@ -61,7 +87,9 @@ const ratingStatus = computed(() => {
   return `${usableRatings.value ? '正在更新评分' : '正在加载评分'} ${processed}/${total}`;
 });
 const pages = computed(() => Math.max(1, Math.ceil(matching.value.length / 24))), visible = computed(() => matching.value.slice((page.value - 1) * 24, page.value * 24));
-watch([query, type, season, sort], (value, previous) => { if (value[2] === previous[2]) page.value = 1; });
+watch([query, type, season, sort, () => view.value.airing, () => view.value.adaptation, () => view.value.hideSaved], (value, previous) => {
+  if (value[2] === previous[2]) page.value = 1;
+});
 watch([season, pages, page, () => state.loading.value], () => {
   if (state.loading.value || !state.catalog.value) return;
   const valid = Math.max(1, Math.min(pages.value, page.value));
@@ -76,7 +104,17 @@ function clearQuery() {
 function clearFilters() {
   query.value = '';
   type.value = '';
+  clearExtraFilters();
   searchInput.value?.focus();
+}
+function clearExtraFilters() {
+  view.value.airing = '';
+  view.value.adaptation = '';
+  view.value.hideSaved = false;
+}
+function collapseFilters() {
+  filtersOpen.value = false;
+  filterButton.value?.focus({ preventScroll: true });
 }
 function carrySearch(event: MouseEvent) {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !searchTerm.value) return;
@@ -109,7 +147,7 @@ async function changePage(value: number) {
       <div class="catalog-filters">
         <div class="search-field">
           <Icon name="search" :size="18" />
-          <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" aria-label="搜索作品" placeholder="搜索本季作品" />
+          <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT" aria-label="搜索作品" placeholder="搜索本季作品" />
           <button v-if="query" class="search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="clearQuery"><Icon name="close" :size="15" /></button>
           <a class="catalog-search-link" href="#/search" @click="carrySearch">全站搜索<Icon name="chevron" :size="13" /></a>
         </div>
@@ -123,19 +161,41 @@ async function changePage(value: number) {
       </div>
     </div>
     <div class="catalog-results">
-      <div class="section-heading">
+      <div class="section-heading" :class="{ 'has-pager': pages > 1 }">
         <h2 id="season-results" ref="resultsHeading" tabindex="-1">{{ seasonLabel(season) }}</h2>
+        <button ref="filterButton" type="button" class="catalog-filter-toggle" aria-label="更多筛选" aria-controls="season-filters"
+          :aria-expanded="filtersOpen" :class="{ applied: extraCount }" @click="filtersOpen = !filtersOpen" @keydown.esc="collapseFilters">
+          <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true">
+            <path d="M2 6h3m4 0h9M2 14h9m4 0h3"/><circle cx="7" cy="6" r="2"/><circle cx="13" cy="14" r="2"/>
+          </svg>
+          <span>筛选</span><strong v-if="extraCount">{{ extraCount }}</strong>
+        </button>
         <div class="catalog-result-tools">
           <p class="catalog-result-meta">
             <span aria-live="polite">{{ hasFilters && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
             <span>{{ displayedSort === 'rating' ? '评分从高到低' : sort === 'rating' && matching.length ? (ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序') : '首播顺序' }}</span>
-            <span v-if="pages > 1" class="catalog-mobile-page">{{ page }} / {{ pages }}</span>
           </p>
           <div class="rating-status">
             <span aria-live="polite">{{ ratingStatus }}</span>
             <button v-if="ratingStatus && !ratings.loading.value" type="button" class="button" @click="retryRatings">重试</button>
           </div>
           <CompactPagination v-if="pages > 1" class="catalog-quick-pagination" :page="page" :pages="pages" label="顶部作品分页" @change="page = $event" />
+        </div>
+      </div>
+      <div v-show="filtersOpen" id="season-filters" class="season-filter-panel" @keydown.esc="collapseFilters">
+        <div role="group" aria-label="播出状态">
+          <span>播出状态</span>
+          <button v-for="(label, key) in airingChoices" :key="key" type="button" :aria-pressed="(view.airing ?? '') === key" @click="view.airing = key">{{ label }}</button>
+        </div>
+        <div role="group" aria-label="原作类型">
+          <span>原作类型</span>
+          <button v-for="label in adaptations" :key="label" type="button" :aria-pressed="(view.adaptation ?? '') === label" @click="view.adaptation = label">{{ label || '全部' }}</button>
+        </div>
+        <div class="season-filter-actions">
+          <label class="checkbox-label"><input type="checkbox" v-model="view.hideSaved" />隐藏已收藏</label>
+          <small v-if="unclassified">还有 {{ unclassified }} 部未识别原作类型</small>
+          <button type="button" :disabled="!extraCount" @click="clearExtraFilters">重置</button>
+          <button type="button" @click="collapseFilters">收起</button>
         </div>
       </div>
     <div v-if="visible.length" class="poster-grid" :data-density="state.catalogColumns.value" :style="{ '--catalog-columns': state.catalogColumns.value }"><AnimeCard v-for="anime in visible" :key="anime.id" :anime="anime" :summary-override="displayedSort === 'rating' ? summaries.get(anime.id) ?? null : undefined" /></div>

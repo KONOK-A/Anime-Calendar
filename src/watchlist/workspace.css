@@ -362,6 +362,8 @@
 .watch-panel-error { color: var(--error); font-size: 13px; }
 .watch-panel .watch-danger { border-color: color-mix(in srgb, var(--error) 32%, var(--line)); color: var(--error); background: var(--error-bg); }
 .watch-import-counts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.watch-import-policy { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.watch-import-policy .watch-status-choice { padding-inline: 12px; font-size: 14px; }
 .watch-import-counts > div { padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .watch-import-counts dt { color: var(--muted); font-size: 12px; }
 .watch-import-counts dd { margin: 0; color: var(--accent); font-size: 19px; font-variant-numeric: tabular-nums; }
@@ -396,6 +398,9 @@
   .watchlist-page { padding-block: 8px 22px; }
   .watchlist-heading.collection-heading { align-items: center; flex-direction: row; margin-bottom: 10px; gap: 7px; padding-block: 5px 9px; min-height: 0; }
   .watchlist-heading .backup-buttons { gap: 4px; }
+  .watchlist-heading .watch-backup { flex: none; flex-wrap: nowrap; }
+  .watchlist-heading h1 { white-space: nowrap; }
+  .watchlist-heading p { flex-wrap: wrap; }
   .watchlist-heading .watch-backup .button { width: 44px; min-height: 44px; padding: 0; }
   .watch-backup-label { display: none; }
   .watchlist-heading h1 { font-size: 25px; }

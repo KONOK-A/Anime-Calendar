@@ -72,7 +72,7 @@ test('V2：追番卡显示下一次参考排期并区分未知排期', async ({ 
   await expect(today).not.toContainText('预计');
   await expect(nextWeek).toContainText('11月2日');
   await expect(nextWeek).toContainText('23:30');
-  await expect(grid.locator('[data-anime-id="bgm:4"] .next-airing')).toContainText('14 天内没有排期');
+  await expect(grid.locator('[data-anime-id="bgm:4"] .next-airing')).toContainText('排期待定');
   await page.getByRole('combobox', { name: '显示时区' }).selectOption('Asia/Tokyo');
   await expect(nextWeek).toContainText('11月3日');
   await expect(nextWeek).toContainText('00:30');
@@ -180,7 +180,7 @@ test('V2：切换到页数相同的季度也会夹紧已保存的大页码', asy
   await expect(page.locator('.poster-grid .anime-card')).toHaveCount(1);
 });
 
-test('V2：今日作品手动切换保持稳定且遵循收藏候选', async ({ page }) => {
+test('V2：今日作品手动切换保持稳定，追番优先且仅在开启筛选时限制候选', async ({ page }) => {
   const snapshot = await (await page.request.get('/api/catalog')).json();
   snapshot.items.find((item: { id: string }) => item.id === 'bgm:1').rule.anchor = '2026-10-29T05:00:00Z';
   snapshot.items.find((item: { id: string }) => item.id === 'bgm:3').rule.anchor = '2026-10-29T06:00:00Z';
@@ -193,13 +193,21 @@ test('V2：今日作品手动切换保持稳定且遵循收藏候选', async ({ 
   await expect(hero.getByRole('heading', { name: '放课后的音符', exact: true })).toBeVisible();
   await page.clock.fastForward(60_000);
   await expect(hero.getByRole('heading', { name: '放课后的音符', exact: true })).toBeVisible();
-  for (let index = 0; index < 4; index++) {
+  for (const title of ['漫长的夏日', '星旅', '放课后的音符']) {
     await hero.getByRole('button', { name: '下一部今日作品' }).click();
-    await expect(hero.getByRole('heading', { name: index % 2 ? '放课后的音符' : '星旅', exact: true })).toBeVisible();
+    await expect(hero.getByRole('heading', { name: title, exact: true })).toBeVisible();
   }
   await hero.getByRole('button', { name: '取消追番 放课后的音符' }).click();
+  await expect(hero.getByRole('heading', { name: '放课后的音符', exact: true })).toBeVisible();
+  await expect(hero.getByRole('button', { name: '下一部今日作品' })).toBeVisible();
+  const filter = page.getByRole('checkbox', { name: '只看追番' });
+  await filter.check();
   await expect(hero.getByRole('heading', { name: '星旅', exact: true })).toBeVisible();
   await expect(hero.getByRole('button', { name: '下一部今日作品' })).toHaveCount(0);
+  await expect(page.locator('.today-posters .anime-card')).toHaveCount(1);
+  await filter.uncheck();
+  await expect(hero.getByRole('button', { name: '下一部今日作品' })).toBeVisible();
+  await expect(page.locator('.today-posters .anime-card')).toHaveCount(3);
   for (const [id, at] of [['bgm:1', '2026-10-29T05:00:00Z'], ['bgm:2', '2026-10-29T12:00:00Z'], ['bgm:3', '2026-10-29T06:00:00Z']]) snapshot.overrides.events.push({ animeId: id, at, status: 'cancelled', sourceUrl: 'https://example.com' });
   await page.reload();
   await expect(hero).toContainText('今天没有排期');

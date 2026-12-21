@@ -1,4 +1,4 @@
-import { normalizeSearchTitle, SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search.js';
+import { createCatalogMatcher, normalizeSearchTitle, SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search.js';
 import type { Anime } from '../shared/types.js';
 
 const indexes = new WeakMap<Anime[], { item: CatalogSearchItem; names: string[] }[]>();
@@ -15,18 +15,10 @@ function searchIndex(items: Anime[]) {
 }
 
 export function searchCatalog(items: Anime[], query: string, requestedPage: number): CatalogSearchResult {
-  const key = normalizeSearchTitle(query);
-  if (!key) return { items: [], total: 0, page: 1 };
-  const words = query.normalize('NFKC').split(/\s+/u).map(normalizeSearchTitle).filter(Boolean);
+  const match = createCatalogMatcher(query);
   const matches: CatalogSearchItem[][] = [[], [], [], []];
   for (const entry of searchIndex(items)) {
-    let rank = matches.length;
-    for (const name of entry.names) {
-      if (name === key) { rank = 0; break; }
-      if (rank > 1 && name.startsWith(key)) rank = 1;
-      else if (rank > 2 && name.includes(key)) rank = 2;
-      else if (rank > 3 && words.length > 1 && words.every(word => name.includes(word))) rank = 3;
-    }
+    const rank = match(entry.names);
     matches[rank]?.push(entry.item);
   }
   const results = matches.flat();

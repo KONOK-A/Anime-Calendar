@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { buildSchedule, dateKey, formatClock, seasonLabel, weekWindow } from '../../shared/schedule';
+import { dateKey, formatClock, seasonLabel } from '../../shared/schedule';
+import type { AiringEvent } from '../../shared/types';
 import { featuredEvents, initialFeatured } from '../presentation';
 import { useAppState } from '../state';
 import { resolveRatingSummary } from '../rating-display';
@@ -11,14 +12,17 @@ import { posterSource } from '../poster-source';
 import Icon from './Icon.vue';
 import RatingBadge from './RatingBadge.vue';
 
+const props = defineProps<{ events: AiringEvent[] }>();
 const state = useAppState(), selected = ref(''), element = ref<HTMLElement>(), saveButton = ref<HTMLElement>(), posterImage = ref<HTMLElement>();
 const active = useMotionScope(element), pointer = usePointerLight(element, () => active.value, { tilt: posterImage });
 const direction = ref(1);
 const todayKey = computed(() => `${state.timezone.value}:${dateKey(state.now.value, state.timezone.value)}`);
-const candidates = computed(() => state.catalog.value ? featuredEvents(buildSchedule(state.catalog.value, weekWindow(state.now.value, state.timezone.value)), state.favorites.value, state.now.value, state.timezone.value) : []);
+const candidates = computed(() => featuredEvents(props.events, state.favorites.value, state.now.value, state.timezone.value));
 const candidateKeys = computed(() => candidates.value.map(x => `${x.animeId}:${x.at}`).join('|'));
 watch([todayKey, candidateKeys], (value, previous) => {
-  if (value[0] !== previous?.[0] || !candidates.value.some(x => x.animeId === selected.value)) selected.value = initialFeatured(candidates.value, state.now.value)?.animeId ?? '';
+  if (value[0] !== previous?.[0] || !candidates.value.some(x => x.animeId === selected.value)) {
+    selected.value = initialFeatured(candidates.value, state.now.value, state.favorites.value)?.animeId ?? '';
+  }
 }, { immediate: true });
 const event = computed(() => candidates.value.find(x => x.animeId === selected.value));
 const anime = computed(() => state.catalog.value?.items.find(x => x.id === selected.value));
@@ -60,11 +64,15 @@ const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : 
       <div class="frame-title-stage">
         <Transition name="frame-copy" appear :duration="titleDuration" @before-leave="leaveTitle" @before-enter="enterTitle">
           <div v-if="anime" :key="anime.id" class="hero-work hero-work-rated"><div class="hero-title-rating"><h2><a class="frame-title-link" :href="`#/anime/${anime.id}`" :title="anime.title">{{ anime.title }}</a></h2><div class="hero-rating-slot"><RatingBadge v-if="ratingSummary?.score != null" :summary="ratingSummary" variant="hero" /></div></div><p v-if="anime.originalTitle !== anime.title" class="frame-original">{{ anime.originalTitle }}</p><p class="frame-meta"><span>{{ anime.type.toUpperCase() }}</span><i aria-hidden="true" /><span>{{ seasonLabel(anime.season) }}</span></p></div>
-          <div v-else class="hero-work frame-empty"><h2>今天没有排期</h2></div>
+          <div v-else class="hero-work frame-empty"><h2>{{ state.browse.weekly.onlyFavorites ? '今天没有追番排期' : '今天没有排期' }}</h2></div>
         </Transition>
       </div>
       <div v-if="anime && event" class="frame-airing"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><span>{{ anime.networkAiring ? '网络配信' : '日本放送时间' }}</span><span v-if="event.basis !== 'estimated'" class="frame-basis">{{ event.basis === 'official' ? '官方公告' : '单次放送' }}</span></div>
-      <div class="frame-actions"><a class="button primary" :href="anime ? `#/anime/${anime.id}` : '#/season'" :aria-label="anime ? '打开今日作品详情' : '浏览季度新番'">{{ anime ? '查看作品' : '浏览季度新番' }}<Icon name="chevron" :size="15" /></a><button v-if="anime" ref="saveButton" class="hero-save" :class="{ saved }" :aria-label="saved ? `取消追番 ${anime.title}` : `追番 ${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /><span>{{ saved ? '已追番' : '加入追番' }}</span></button></div>
+      <div class="frame-actions">
+        <button v-if="!anime && state.browse.weekly.onlyFavorites" class="button primary" @click="state.browse.weekly.onlyFavorites = false">查看全部番剧<Icon name="chevron" :size="15" /></button>
+        <a v-else class="button primary" :href="anime ? `#/anime/${anime.id}` : '#/season'" :aria-label="anime ? '打开今日作品详情' : '浏览季度新番'">{{ anime ? '查看作品' : '浏览季度新番' }}<Icon name="chevron" :size="15" /></a>
+        <button v-if="anime" ref="saveButton" class="hero-save" :class="{ saved }" :aria-label="saved ? `取消追番 ${anime.title}` : `追番 ${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /><span>{{ saved ? '已追番' : '加入追番' }}</span></button>
+      </div>
     </div>
     <div class="frame-visual-stage">
       <SceneBackdrop animate />

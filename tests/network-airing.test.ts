@@ -14,6 +14,14 @@ function catalog(streams: object[]) {
 }
 
 describe('正式网络默认排期', () => {
+  it.each(['P14D', 'P0D'])('电视周播的早期 %s 候选不能遮蔽另一平台已确认的常规周播', period => {
+    const item = normalizeCatalog(catalog([
+      { site: 'early', id: '1', begin: '2026-10-17T12:00:00Z', broadcast: `R/2026-10-17T12:00:00Z/${period}` },
+      { site: 'second', id: '1', begin: '2026-10-18T12:00:00Z', broadcast: 'R/2026-10-18T12:00:00Z/P7D' },
+    ])).items[0]!;
+    expect(item.networkAiring?.platform).toBe('另一个平台');
+    expect(item.rule.frequency).toBe('weekly');
+  });
   it('为所有作品选择早于原开播的正规网络周期，并保留原放送及地区', () => {
     const data = catalog([
       { site: 'early', id: '1', begin: '2026-10-17T12:00:00Z', broadcast: 'R/2026-10-17T12:00:00Z/P7D' },

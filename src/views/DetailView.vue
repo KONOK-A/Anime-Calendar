@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useAppState } from '../state';
-import { dateKey, formatClock, seasonLabel } from '../../shared/schedule';
+import { buildSchedule, dateKey, formatClock, getAiringStatus, premiereDate, seasonLabel } from '../../shared/schedule';
 import { splitSynopsis } from '../../shared/synopsis';
 import type { AiringRule } from '../../shared/types';
+import DetailProgress from '../components/DetailProgress.vue';
 import Poster from '../components/Poster.vue';
 import { posterSource } from '../poster-source';
 import Icon from '../components/Icon.vue';
@@ -72,6 +73,25 @@ const ruleLabel = computed(() => {
   const regular = rules.filter(rule => rule?.anchor && (rule.frequency === 'weekly' || rule.frequency === 'daily'));
   return [...new Set((regular.length ? regular : rules).map(describeRule))].join('、');
 });
+const airingStatus = computed(() => anime.value && state.catalog.value ? getAiringStatus(anime.value, state.catalog.value, state.now.value) : 'unknown');
+const airingSummary = computed(() => {
+  const item = anime.value, snapshot = state.catalog.value;
+  if (!item || !snapshot) return '';
+  const now = state.now.value, zone = state.timezone.value;
+  if (airingStatus.value === 'ended') return '已完结';
+  if (airingStatus.value === 'paused') return item.resumeDate ? `暂停更新 · ${item.resumeDate} 复播` : '暂停更新';
+  if (airingStatus.value === 'upcoming') {
+    const day = premiereDate(item, zone);
+    return day ? `${day} 首播` : '首播待定';
+  }
+  const end = new Date(Date.parse(now) + 14 * 86_400_000).toISOString();
+  const next = buildSchedule({ ...snapshot, items: [item] }, { start: now, end }).find(event => event.status === 'scheduled');
+  if (!next) return '排期待定';
+  const day = dateKey(next.at, zone);
+  const label = day === dateKey(now, zone) ? '今天' : day === dateKey(new Date(Date.parse(now) + 86_400_000).toISOString(), zone) ? '明天'
+    : `${Number(day.slice(5, 7))}月${Number(day.slice(8))}日`;
+  return `下次更新 · ${label} ${formatClock(next.at, zone)}`;
+});
 const broadcastLabel = computed(() => describeRule(anime.value?.broadcastRule));
 async function retryDetail() {
   const id = props.id;
@@ -87,8 +107,9 @@ function expandCharacters(event: Event) {
   <section class="detail-page"><a :href="state.browse.detailFrom" class="back-link"><Icon name="back" :size="16" />{{ backLabel }}</a>
     <div v-if="anime && entryReady" class="detail-layout">
       <header class="detail-hero"><div class="detail-image-wash" aria-hidden="true"><img v-if="detail?.image" :key="`${id}:${detail.image}`" :src="posterSource(id, 'hero', detail.image, detail.detailFetchedAt) ?? undefined" alt="" @error="hideWash" /></div><SceneBackdrop variant="detail" :media-type="anime.type" :season="anime.season" /><div class="detail-cover"><Poster :id="id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /></div>
-        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="detail?.episodes">{{ detail.episodes }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p><div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div><p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ ruleLabel }}<span v-if="anime.networkAiring" class="network-badge">网络配信</span></p>
-          <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="saved" class="button website-button" @click="state.openWatchEditor(props.id, undefined, $event)">编辑追番记录</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
+        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="detail?.episodes">{{ detail.episodes }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p><div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div><p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
+          <DetailProgress v-if="saved" :id="id" :key="id" />
+          <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
           <div class="detail-tags"><span v-for="tag in (detail?.tags ?? [])" :key="tag">{{ tag }}</span></div>
         </div>
       </header>
@@ -96,7 +117,7 @@ function expandCharacters(event: Event) {
       <div class="detail-content">
         <section class="detail-section story-section"><h2>故事简介</h2><p v-if="synopsis.summary" class="synopsis">{{ synopsis.summary }}</p><details v-if="synopsis.original" :key="`original-${id}`" class="synopsis-original"><summary @click="markDisclosureInput">简介原文</summary><p class="synopsis" lang="ja">{{ synopsis.original }}</p></details><div v-if="!detail?.summary && state.detailLoading.has(id)" class="loading-copy">加载中…</div><p v-else-if="!detail?.summary && !detailError" class="muted">暂无简介</p><div v-if="detailError" class="inline-error"><p>{{ detailError }}</p><button class="text-button" aria-label="重试加载作品详情" :disabled="state.detailLoading.has(id)" @click="retryDetail">重试</button></div></section>
         <aside class="detail-reference" aria-label="放送与播放平台">
-        <section class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>网络配信</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ detail?.episodes ? `${detail.episodes} 集` : '未知' }}</dd></div></dl>
+        <section class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>{{ airingStatus === 'ended' ? '原配信时间' : '网络配信' }}</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ detail?.episodes ? `${detail.episodes} 集` : '未知' }}</dd></div></dl>
           <details class="schedule-basis">
             <summary @click="markDisclosureInput">排期依据</summary>
             <div class="detail-disclosure-copy">
@@ -139,7 +160,7 @@ function expandCharacters(event: Event) {
 .detail-cover :deep(.poster){border-radius:7px}
 .detail-heading{position:relative;z-index:1;max-width:850px}.detail-heading h1{font-size:34px;line-height:1.45;letter-spacing:.2px}
 .detail-kicker{font-size:12px;gap:12px}.detail-kicker .type-badge{padding:2px 7px;border-radius:5px;background:var(--surface);border:1px solid var(--line)}
-.detail-original{font-size:13px;overflow-wrap:anywhere}.detail-rating-row{margin-top:13px}.detail-rating strong{font-size:26px}.detail-airing-summary{margin-top:15px}
+.detail-original{font-size:13px;overflow-wrap:anywhere}.detail-rating-row{margin-top:13px}.detail-rating strong{font-size:26px}.detail-airing-summary{margin-top:15px}.detail-airing-summary small{color:var(--muted);font-size:12px}.detail-progress+.detail-actions{margin-top:12px}
 .detail-actions{gap:9px;margin-top:18px}.detail-actions .button{border-radius:10px;min-height:44px;background:var(--glass)}.detail-actions .primary{background:var(--accent);box-shadow:0 6px 16px -6px color-mix(in srgb,var(--accent) 40%,transparent),inset 0 1px 0 rgba(255,255,255,.22)}
 .detail-tags{min-height:24px;gap:6px;margin-top:14px}.detail-tags>span{max-width:100%;overflow-wrap:anywhere;font-size:11px;line-height:1.65;padding:2px 7px;border-radius:5px;background:var(--glass)}
 .detail-section h2{display:flex;align-items:center;gap:8px}.detail-section h2:before{content:'';width:3px;height:17px;flex-shrink:0;border-radius:2px;background:linear-gradient(180deg,var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose))}
@@ -163,7 +184,7 @@ function expandCharacters(event: Event) {
  .detail-entry-loading{grid-template-columns:92px minmax(0,1fr);gap:16px;min-height:230px;padding:20px 17px;border-radius:18px}.entry-cover{width:92px}
  .detail-hero :deep(.scene-backdrop){z-index:0;opacity:.55}.detail-hero :deep(.broadcast-edition){display:none}
  .detail-hero{display:grid;grid-template-columns:92px minmax(0,1fr);padding:20px 17px;gap:6px 16px;min-height:0;align-items:start;border-radius:18px}.detail-cover{grid-column:1;grid-row:1 / span 4;width:92px;padding:4px;margin-top:0;border-radius:10px}.detail-cover :deep(.poster){border-radius:5px}
- .detail-heading{display:contents}.detail-heading>*{position:relative;z-index:1}.detail-kicker{grid-column:2;grid-row:1}.detail-heading h1{grid-column:2;grid-row:2}.detail-original{grid-column:2;grid-row:3}.detail-rating-row{grid-column:2;grid-row:4}.detail-airing-summary{grid-column:1 / -1;grid-row:5}.detail-actions{grid-column:1 / -1;grid-row:6}.detail-tags{grid-column:1 / -1;grid-row:7}
+ .detail-heading{display:contents}.detail-heading>*{position:relative;z-index:1}.detail-kicker{grid-column:2;grid-row:1}.detail-heading h1{grid-column:2;grid-row:2}.detail-original{grid-column:2;grid-row:3}.detail-rating-row{grid-column:2;grid-row:4}.detail-airing-summary{grid-column:1 / -1;grid-row:5}.detail-progress,.detail-actions,.detail-tags{grid-column:1 / -1}
  .detail-heading h1{font-size:23px;line-height:1.5}.detail-kicker{font-size:10px;gap:6px;margin-bottom:8px}.detail-original{font-size:11px}.detail-rating-row{margin-top:8px}.detail-rating strong{font-size:23px}.detail-airing-summary{font-size:11px;margin-top:12px;gap:5px}
  .detail-actions{margin-top:14px;gap:7px}.detail-actions .button{min-height:44px;padding:7px 10px;font-size:11px;gap:5px}.detail-tags{gap:5px;min-height:24px;margin-top:12px}.detail-tags>span{font-size:10px;padding:1px 5px}
  .detail-kicker,.detail-original,.detail-rating-row{margin:0}.detail-airing-summary{margin-top:4px}.detail-airing-summary>svg{display:block}.detail-actions{margin-top:6px}.detail-tags{margin-top:2px}

@@ -35,6 +35,58 @@ test('窄桌面可切换番表密度，空收藏筛选可用键盘退出', async
   await expect(grid.locator('.day-column')).toHaveCount(7);
 });
 
+test('番表跨午夜跟随今天，手选日跨刷新、时区保留，追番日期独立提示', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-29T15:59:30Z') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1"]'));
+  await page.goto('/#/weekly');
+  const selected = page.locator('.day-column.mobile-selected');
+  await expect(selected).toHaveAttribute('data-day', '2026-10-29');
+  await page.clock.fastForward(90_000);
+  await expect(selected).toHaveAttribute('data-day', '2026-10-30');
+  await page.reload();
+  await expect(selected).toHaveAttribute('data-day', '2026-10-30');
+  const filter = page.getByRole('checkbox', { name: '只看追番' });
+  await filter.check();
+  await expect(page.getByRole('region', { name: '今日作品' })).toContainText('今天没有追番排期');
+  const monday = page.getByRole('button', { name: '星期一 10月26日', exact: true });
+  await expect(monday).toHaveClass(/tracked/);
+  await expect(monday).toHaveAccessibleDescription('1 条排期，追番 1 条');
+  await monday.click();
+  await expect(selected).toContainText('星旅');
+  await filter.uncheck();
+  await page.getByRole('combobox', { name: '显示时区' }).selectOption('Asia/Tokyo');
+  await expect(monday).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '星期二 10月27日', exact: true })).toHaveClass(/tracked/);
+  await page.reload();
+  await expect(monday).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('竖列七天日期栏在长列表中对齐吸顶，今日片单保留全天作品', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const catalog: CatalogSnapshot = await (await page.request.get('/api/catalog')).json();
+  for (const [i, item] of catalog.items.slice(0, 7).entries()) {
+    const at = `2026-10-29T05:0${i}:00Z`;
+    item.rule = { anchor: at, frequency: 'once', raw: `R/${at}/P0D`, end: null };
+    delete item.networkAiring;
+  }
+  await useCatalogFixture(page, catalog);
+  await page.goto('/#/weekly');
+  const grid = page.locator('.weekly-grid');
+  await expect(grid.locator('.today .anime-card')).toHaveCount(7);
+  await expect(page.locator('.today-posters .anime-card')).toHaveCount(7);
+  await grid.evaluate(element => scrollBy({ top: element.getBoundingClientRect().top + 260, behavior: 'instant' }));
+  const header = await page.locator('.site-header').boundingBox();
+  const tops = await grid.locator('.day-heading').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+  expect(tops).toHaveLength(7);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  expect(Math.min(...tops)).toBeGreaterThanOrEqual(header!.height);
+  expect(Math.max(...tops)).toBeLessThan(header!.height + 16);
+});
+
 test('短桌面首屏能完整看到首条排期，长标题保留时间和操作', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });

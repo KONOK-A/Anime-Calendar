@@ -20,6 +20,41 @@ test('季度筛选无结果时可用键盘清除并继续搜索', async ({ page 
   await expect(page.getByRole('link', { name: '查看星旅详情' })).toBeVisible();
 });
 
+test('季度更多筛选按播出、原作和收藏联合筛选，返回保留条件，支持关闭与重置', async ({ page }) => {
+  const results = page.locator('.catalog-page .anime-card');
+  await expect(results.filter({ hasText: '网络先行作品' })).toContainText('小说改');
+  const toggle = page.getByRole('button', { name: '更多筛选' });
+  await toggle.click();
+  await page.getByRole('button', { name: '连载中', exact: true }).click();
+  await page.getByRole('button', { name: '小说改', exact: true }).click();
+  await expect(results).toHaveCount(1);
+  await expect(results).toHaveAttribute('data-anime-id', 'bgm:5');
+  await page.getByRole('button', { name: '追番网络先行作品', exact: true }).click();
+  await page.getByRole('checkbox', { name: '隐藏已收藏' }).check();
+  await expect(results).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(toggle).toBeFocused();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '没有匹配的作品' })).toBeVisible();
+  await toggle.click();
+  await expect(page.getByRole('button', { name: '小说改', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: '重置', exact: true }).click();
+  await expect(results).toHaveCount(4);
+  await page.getByRole('searchbox', { name: '搜索作品' }).fill('网 络·先行');
+  await expect(results).toHaveCount(1);
+});
+
+test('320px 目录顶部可直接翻页，展开筛选无横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/#/season/2025/4');
+  const top = page.getByRole('navigation', { name: '顶部作品分页' });
+  await expect(top).toBeInViewport();
+  await top.getByRole('button', { name: '下一页' }).click();
+  await expect(page.locator('.catalog-page .anime-card')).toHaveCount(1);
+  await page.getByRole('button', { name: '更多筛选' }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 test('季度目录可从顶部翻页，末页保留可用的键盘焦点', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('/#/season/2025/4');

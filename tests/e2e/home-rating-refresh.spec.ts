@@ -64,7 +64,8 @@ test('首页队列暂满时按提示退避并补齐评分，成功后停止确�
     await expect.poll(() => requests).toBe(1);
     // Let both initial visible consumers join the same request before releasing it.
     await page.clock.runFor(300); release();
-    await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.0 / 10');
+    await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
+    await expect(hero.locator('.rating-badge')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
     await page.clock.runFor(1200);
     await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.3 / 10', { timeout: 2000 });
     await expect(hero.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
@@ -89,11 +90,42 @@ test('进入已有缓存详情取得新评分后，返回首页保留同一最�
   const metadata = page.waitForResponse(response => detailPath.test(new URL(response.url()).pathname));
   await page.route(ratingPath, route => route.fulfill({ json: ++requests === 1 ? { ...partial('unavailable'), retryAfterMs: 60_000 } : complete() }));
   await page.goto('/#/weekly'); await metadata;
-  await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.0 / 10');
+  await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
   await page.clock.runFor(300);
   await page.getByRole('region', { name: '今日作品', exact: true }).getByRole('link', { name: '打开今日作品详情', exact: true }).click();
   await expect(page.locator('.detail-rating-row .rating-badge')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
   await page.getByRole('link', { name: '返回番表', exact: true }).click();
   await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
   expect(requests).toBe(2);
+});
+
+test('详情只有临时单站分时注明来源，失败后结束加载，重试后显示完整综合分', async ({ page }) => {
+  await prepare(page);
+  const held = Promise.withResolvers<void>();
+  let requests = 0, recovered = false;
+  await page.route(ratingPath, async route => {
+    if (++requests === 1) {
+      const initial = partial('unavailable');
+      return route.fulfill({ json: { ...initial, revalidating: true, sources: initial.sources.map(source => ({ ...source, error: null })) } });
+    }
+    if (!recovered) {
+      await held.promise;
+      return route.fulfill({ status: 503, json: { error: '评分更新失败' } });
+    }
+    return route.fulfill({ json: complete() });
+  });
+  const badge = page.locator('.detail-rating-row .rating-badge');
+  const missing = page.locator('.rating-panel [data-provider="mal"] .rating-source-score');
+  try {
+    await page.goto('/#/anime/bgm:2');
+    await expect(badge).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
+    await expect(badge.locator('.rating-badge-label')).toHaveText('Bangumi 评分');
+    await expect(missing).toHaveText('加载中');
+  } finally { held.resolve(); }
+  await expect(missing).toHaveText('暂不可用');
+  await expect(page.locator('.rating-panel-status')).toHaveCount(0);
+  recovered = true;
+  await page.getByRole('button', { name: '重试加载评分' }).click();
+  await expect(badge).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
+  await expect(missing).toHaveText('8.2 / 10');
 });

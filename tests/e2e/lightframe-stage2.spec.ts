@@ -66,7 +66,7 @@ test('阶段二：多部追番使用宽屏双列和手机单列，保留无排�
   await expect(grid.locator('.anime-card')).toHaveCount(4);
   const columns = await grid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(info.project.name === 'mobile' ? 1 : 2);
-  await expect(grid.locator('[data-anime-id="bgm:4"]')).toContainText('14 天内没有排期');
+  await expect(grid.locator('[data-anime-id="bgm:4"] .next-airing')).toContainText('排期待定');
   await expect(grid.locator('[data-anime-id="bgm:2"] .next-airing')).toContainText('今天 20:00');
 });
 

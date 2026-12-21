@@ -2,7 +2,7 @@ import { ref, shallowRef } from 'vue';
 import type { Anime, SeasonRatingEntry, SeasonRatings } from '../shared/types';
 import { isSeasonRatings, validRating } from '../shared/ratings';
 import type { DataCache } from './data-cache';
-import type { RatingSummary } from '../shared/scores';
+import { retainUnavailableRatings, type RatingSummary } from '../shared/scores';
 
 type RatingItem = Pick<Anime, 'id' | 'externalIds'>;
 export const ratingItemIdentity = (item?: RatingItem) => `${item?.id ?? 'unknown'}:${item?.externalIds?.mal ?? ''}:${item?.externalIds?.aniList ?? ''}`;
@@ -52,7 +52,13 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
         progress.value = { processed: value.processed, total: value.total };
         if (complete(value) && (value.status !== 'loading' || !snapshot.value || !complete(snapshot.value)) && (!snapshot.value?.updatedAt || !value.updatedAt || Date.parse(value.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
           const old = new Map(snapshot.value?.entries.map(entry => [entry.id, entry]));
-          const entries = value.entries.map(entry => entry.error && !scored(entry) && scored(old.get(entry.id)) ? { ...old.get(entry.id)!, error: entry.error } : entry);
+          const entries = value.entries.map(entry => {
+            const previous = old.get(entry.id);
+            if (!previous) return entry;
+            if (!entry.summary) return entry.error && !scored(entry) && scored(previous) ? { ...previous, error: entry.error } : entry;
+            const summary = retainUnavailableRatings(entry.summary, previous.summary);
+            return summary === entry.summary ? entry : { ...entry, summary, fetchedAt: summary.fetchedAt };
+          });
           snapshot.value = { ...value, entries };
           snapshotSignature = wanted;
           void cache.write('views', key, snapshot.value, null); settle();

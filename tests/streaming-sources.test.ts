@@ -85,6 +85,9 @@ describe('官方网络常规排期', () => {
     expect(record.premiereDate).toBe('2026-12-31');
     expect(record.rule.anchor).toBe('2027-01-07T15:30:00.000Z');
     expect(record.premiereAt).toBeNull();
+    const catalog = base('冬の作品', '2026-12-31T15:30:00Z');
+    expect(applyStreamingSchedules(catalog, [record]).items[0]!.rule.anchor).toBe(record.rule.anchor);
+    expect(applyStreamingSchedules(base('異名'), [{ ...record, animeId: 'bgm:1' }]).items[0]!.rule.anchor).toBe(record.rule.anchor);
   });
 });
 

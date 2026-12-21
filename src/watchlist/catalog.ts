@@ -1,6 +1,5 @@
 import { computed, ref, shallowReactive, shallowRef } from 'vue';
-import { isMemberAdvance } from '../../shared/airing-policy';
-import { buildSchedule, dateKey, effectiveActiveIds, weekWindow } from '../../shared/schedule';
+import { buildSchedule, dateKey, getAiringStatus, weekWindow } from '../../shared/schedule';
 import type { AiringEvent, Anime, CatalogSnapshot, CatalogView, Timezone } from '../../shared/types';
 import { catalogRequests, type CatalogRequest } from '../catalog-requests';
 import { watchTitle, type WatchTitle } from './model';
@@ -34,8 +33,9 @@ export function watchWeekRequests(now: string, timezone: Timezone, days: 7 | 14 
 
 /** Each week's projection is authoritative only inside its own display week. */
 export function watchReferenceEvents(views: CatalogView[], now: string, timezone: Timezone, days: 7 | 14 = 7): Map<string, AiringEvent> {
-  const start = Date.parse(now);
   const end = watchWindowEnd(now, timezone, days);
+  // The agenda includes all of today. The card's next broadcast must still be in the future.
+  const start = days === 7 ? end - days * day : Date.parse(now);
   const events: AiringEvent[] = [];
   for (const { scope, catalog } of views) {
     if (scope.type !== 'weekly' || scope.timezone !== timezone || !catalog) continue;
@@ -58,7 +58,6 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
   const missing = shallowReactive(new Set<string>());
   const failed = shallowReactive(new Set<string>());
   const schedule = shallowRef<CatalogSnapshot>();
-  const activeIds = computed(() => schedule.value && effectiveActiveIds(schedule.value));
   let scheduleRevision: string | undefined;
   const active = ref(false), waiting = ref(0), running = ref(0);
   const pending = computed(() => active.value && running.value > 0);
@@ -142,10 +141,7 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
       return;
     }
     if (signal.aborted || disposed || !active.value) return;
-    if (view.revision !== scheduleRevision) {
-      scheduleRevision = view.revision;
-      schedule.value = view.catalog;
-    }
+    seedSchedule(view);
     const current = new Map(view.catalog.items.map(item => [item.id, item]));
     const absent = new Set(view.missingIds ?? []);
     const changed: WatchTitle[] = [];
@@ -166,15 +162,19 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
     options.onStatus?.(view);
   }
 
-  function airingEnded(id: string, now: string): boolean {
-    const item = items.get(id), snapshot = schedule.value;
-    if (!item || !snapshot || activeIds.value?.has(id)) return false;
-    const at = Date.parse(now);
-    const rules = item.networkAiring?.rules?.length ? item.networkAiring.rules : [item.rule];
-    const ends = [item.broadcastRule?.end, ...rules.map(rule => rule.end)].map(end => Date.parse(end ?? '')).filter(Number.isFinite);
-    if (!ends.length || ends.some(end => end >= at) || rules.some(rule => Date.parse(rule.anchor ?? '') >= at)) return false;
-    return !snapshot.overrides.events.some(event => event.animeId === id && event.status === 'scheduled' && !isMemberAdvance(event) && Date.parse(event.at) >= at);
+  function seedSchedule(view: CatalogView) {
+    if (view.catalog && view.revision !== scheduleRevision) {
+      scheduleRevision = view.revision;
+      schedule.value = view.catalog;
+    }
   }
+
+  function airingStatus(id: string, now: string) {
+    const item = items.get(id), snapshot = schedule.value;
+    return item && snapshot ? getAiringStatus(item, snapshot, now) : 'unknown';
+  }
+
+  function airingEnded(id: string, now: string) { return airingStatus(id, now) === 'ended'; }
 
   function rememberItem(item: Anime): WatchTitle | undefined | null {
     const previous = titles.get(item.id);
@@ -250,5 +250,5 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
     deactivate();
   }
 
-  return { titles, items, missing, failed, pending, indexing, airingEnded, activate, prioritize, seed, seedItems, refresh, deactivate, dispose };
+  return { titles, items, missing, failed, pending, indexing, seedSchedule, airingStatus, airingEnded, activate, prioritize, seed, seedItems, refresh, deactivate, dispose };
 }

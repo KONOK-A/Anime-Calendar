@@ -46,6 +46,17 @@ async function start(setup: { directory: string; overridesPath: string }, time: 
 }
 
 describe('官方网络排期跨季与快照边界', () => {
+  it('跨年前为未入在播名单的下季新作预读官网，并且只展示已知的资料', async () => {
+    const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    const reads: string[] = [];
+    const service = await start(fixture, time, async url => { reads.push(url); return new Response(winterHtml); });
+    await service.refresh('stale');
+    expect(reads).toEqual([officialUrl('winter')]);
+    expect(service.item('bgm:3')?.networkAiring?.platform).toBe('U-NEXT');
+    expect(buildSchedule(service.catalog()!, { start: '2027-01-11T00:00:00Z', end: '2027-01-12T00:00:00Z' })).toEqual([]);
+    expect(service.needsRefresh()).toBe(false);
+  });
   it('旧季度24小时内的新鲜缓存不会阻挡北京时间新季度的后台更新', async () => {
     const time = { value: '2026-12-31T15:00:00Z' }, fixture = await setup(time.value);
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);

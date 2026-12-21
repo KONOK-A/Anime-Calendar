@@ -1,6 +1,7 @@
 import type { AiringRule, CatalogBase, ReleaseKind, RuleOverride } from '../shared/types.js';
 import { instant, isRecord, parseNetworkRule, parseRule, safeUrl } from './normalize.js';
 import { isEligibleNetwork } from '../shared/airing-policy.js';
+import { dateKey, seasonFrom } from '../shared/schedule.js';
 
 export const STREAMING_SOURCE_URL = 'https://www.video.unext.jp/season_anime/autumn';
 export interface StreamingScheduleRecord {
@@ -98,10 +99,26 @@ export function normalizeStreamingSchedulePage(input: unknown, sourceUrl = STREA
 export function applyStreamingSchedules(base: CatalogBase, records: StreamingScheduleRecord[], overrides: readonly RuleOverride[] = []): CatalogBase {
   const warnings = [...base.warnings];
   const matches = new Map<string, StreamingScheduleRecord[]>();
+  const bySeason = new Map<string, typeof base.items>();
+  const byId = new Map(base.items.map(anime => [anime.id, anime]));
+  for (const anime of base.items) {
+    const items = bySeason.get(anime.season) ?? [];
+    items.push(anime);
+    bySeason.set(anime.season, items);
+  }
   for (const record of records) {
     if (!safeUrl(record.sourceUrl) || !record.rule.anchor || !Number.isFinite(Date.parse(record.rule.anchor))) continue;
     const key = titleKey(record.title);
-    const candidates = base.items.filter(anime => anime.season === record.season && (record.animeId ? anime.id === record.animeId : [anime.originalTitle, anime.title, ...anime.aliases].some(title => titleKey(title) === key)));
+    // Publisher winter pages can include a December launch. An exact ID wins;
+    // otherwise require a unique name and a matching season or premiere day.
+    const direct = record.animeId && byId.get(record.animeId);
+    if (record.animeId && !direct) continue;
+    const premiereSeason = record.premiereDate && seasonFrom(record.premiereDate);
+    const crossSeason = premiereSeason && premiereSeason !== record.season ? bySeason.get(premiereSeason) ?? [] : [];
+    const candidates = direct ? [direct] : [...bySeason.get(record.season) ?? [], ...crossSeason].filter(anime => {
+      if (![anime.originalTitle, anime.title, ...anime.aliases].some(title => titleKey(title) === key)) return false;
+      return anime.season === record.season || (instant(anime.begin) ? dateKey(anime.begin, 'Asia/Shanghai') : anime.begin) === record.premiereDate;
+    });
     if (candidates.length !== 1) continue;
     const id = candidates[0]!.id;
     const original = record.rules ?? [record.rule];

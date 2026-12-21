@@ -28,6 +28,19 @@ export function summarizeRatings(sources: ProviderRating[], fetchedAt?: string |
   const dates = sources.flatMap(source => source.fetchedAt && Number.isFinite(Date.parse(source.fetchedAt)) ? [source.fetchedAt] : []).sort((a, b) => Date.parse(a) - Date.parse(b));
   return { score: scores.length ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length + Number.EPSILON) * 10) / 10 : null, count: scores.length, sources, fetchedAt: fetchedAt === undefined ? dates[0] ?? null : fetchedAt, ...(revalidating ? { revalidating: true } : {}) };
 }
+/** Only a transient failure of the same provider entry can reuse its prior score. */
+export function retainUnavailableRatings<T extends RatingSummary>(next: T, previous?: RatingSummary): T {
+  if (!previous?.count || !next.sources.some(source => source.status === 'unavailable')) return next;
+  let retained = false;
+  const sources = next.sources.map(source => {
+    if (source.status !== 'unavailable' || !source.url) return source;
+    const old = previous.sources.find(row => row.provider === source.provider && row.url === source.url);
+    if (old?.status !== 'ready' || old.score === null) return source;
+    retained = true;
+    return { ...old, error: source.error || '暂时保留上一次的评分。' };
+  });
+  return retained ? { ...next, ...summarizeRatings(sources) } : next;
+}
 export function validRatingSummary(value: unknown): value is RatingSummary {
   if (!record(value) || !Array.isArray(value.sources) || !value.sources.every(validProviderRating) || new Set(value.sources.map(source => source.provider)).size !== value.sources.length || !instant(value.fetchedAt) || value.revalidating !== undefined && typeof value.revalidating !== 'boolean' || value.retryAfterMs !== undefined && (typeof value.retryAfterMs !== 'number' || !Number.isSafeInteger(value.retryAfterMs) || value.retryAfterMs <= 0)) return false;
   const expected = summarizeRatings(value.sources);

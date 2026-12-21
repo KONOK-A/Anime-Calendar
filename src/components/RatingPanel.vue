@@ -8,20 +8,20 @@ import '../ratings.css';
 
 const props = defineProps<{ summary?: RatingSummary | null; loading?: boolean; error?: string | null }>();
 defineEmits<{ retry: [] }>();
-const rows = computed(() => ratingSourceRows(props.summary));
-const failed = computed(() => !!props.error || !!props.summary?.sources.some(source => source.status === 'unavailable'));
+const rows = computed(() => ratingSourceRows(props.summary, !!props.loading));
+const failed = computed(() => !!props.error || !!props.summary?.sources.some(source => source.status === 'unavailable' || source.status === 'ready' && source.error));
 const notes = computed(() => rows.value.filter(row => row.note));
 </script>
 <template>
   <section class="rating-panel" aria-label="作品评分" :aria-busy="!!loading">
-    <div class="rating-panel-heading"><h2>评分来源</h2><span v-if="loading" class="rating-panel-status" role="status">{{ summary ? '更新中' : '加载中' }}</span><span v-else-if="summary?.revalidating" class="rating-panel-status">更新中</span><button class="text-button rating-refresh" :aria-label="failed ? '重试加载评分' : '刷新评分'" :disabled="loading" @click="$emit('retry')"><Icon name="refresh" :size="12" />{{ failed ? '重试' : '刷新评分' }}</button></div>
+    <div class="rating-panel-heading"><h2>评分来源</h2><span v-if="loading" class="rating-panel-status" role="status">{{ summary ? '更新中' : '加载中' }}</span><button class="text-button rating-refresh" :aria-label="failed ? '重试加载评分' : '刷新评分'" :disabled="loading" @click="$emit('retry')"><Icon name="refresh" :size="12" />{{ failed ? '重试' : '刷新评分' }}</button></div>
     <div class="rating-sources">
       <div v-for="row in rows" :key="row.provider" class="rating-source" :data-provider="row.provider" :class="{ 'is-missing': row.score === null }">
         <a v-if="row.url" class="rating-provider" :href="row.url" target="_blank" rel="noopener noreferrer" :title="row.note || `${row.name} 原始评分`">{{ row.name }}<Icon name="external" :size="11" /></a><span v-else class="rating-provider" :title="row.note">{{ row.name }}</span>
         <strong class="rating-source-score"><template v-if="row.scoreLabel.includes(' / ')">{{ row.scoreLabel.split(' / ')[0] }}<span class="rating-source-scale"> / {{ row.scoreLabel.split(' / ')[1] }}</span></template><template v-else>{{ row.scoreLabel }}</template></strong><span class="rating-source-votes">{{ row.votesLabel }}</span>
       </div>
     </div>
-    <p v-if="error" class="rating-load-error" role="status" :title="error">{{ summary?.count ? '评分更新失败，先显示之前的结果。' : '评分加载失败，请重试。' }}</p>
+    <p v-if="error" class="rating-load-error" role="status" :title="error">{{ summary?.count === 1 ? '综合评分暂不可用，先显示单站评分。' : summary?.count ? '评分更新失败，先显示之前的结果。' : '评分加载失败，请重试。' }}</p>
     <details class="rating-explanation">
       <summary @click="markDisclosureInput">评分说明</summary>
       <div class="detail-disclosure-copy">

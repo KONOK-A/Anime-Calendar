@@ -1,7 +1,7 @@
 import { computed, inject, onUnmounted, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue';
 import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, CharacterNames, Timezone } from '../shared/types';
-import type { CatalogSearchResult } from '../shared/catalog-search';
-import { seasonFrom } from '../shared/schedule';
+import type { CatalogSearchItem, CatalogSearchResult } from '../shared/catalog-search';
+import { getAiringStatus, seasonFrom } from '../shared/schedule';
 import { exportBackup, FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
 import { useTheme } from './theme';
 import { useBrowseState } from './browse';
@@ -10,11 +10,12 @@ import { DataCache, type CachedData } from './data-cache';
 import { isAnimeDetail, isCatalogView, isCurrentCatalogView } from './data-validation';
 import { catalogRequests, type CatalogRequest } from './catalog-requests';
 import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from './season-ratings';
-import { summarizeRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
+import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
 import { createWatchCatalog, watchReferenceEvents, watchWeekRequests } from './watchlist/catalog';
 import { useWatchLibrary } from './watchlist/library';
 import { watchTitle } from './watchlist/model';
 
+type NoticeAction = { label: string; run: () => void };
 type AnimeRatings = RatingSummary & { id: string };
 function isAnimeRatings(value: unknown): value is AnimeRatings {
   return validRatingSummary(value) && 'id' in value && typeof value.id === 'string' && /^(bgm:\d+|bd:[\w-]+)$/.test(value.id);
@@ -32,7 +33,7 @@ export function createAppState() {
   const catalog = ref<CatalogSnapshot | null>(null), status = ref<AppStatus | null>(null), loading = ref(true);
   const seasons = ref<CatalogView['seasons']>([]), missingIds = ref<string[]>([]), unresolvedIds = ref<string[]>([]), viewError = ref<string | null>(null);
   const lastCatalogSearch = shallowRef<{ query: string; requestedPage: number; result: CatalogSearchResult }>();
-  const notice = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const notice = ref<{ text: string; kind: 'info' | 'error'; action?: NoticeAction } | null>(null);
   const appearance = useTheme(text => notify(text));
   const browse = useBrowseState(text => notify(text));
   const favorites = ref<string[]>([]), timezone = ref<Timezone>('Asia/Shanghai');
@@ -58,7 +59,10 @@ export function createAppState() {
   let currentRoute = window.location.hash || '#/weekly', signature = '', viewVersion = 0, disposed = false, initialized = false;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let polling = false;
-  const clock = setInterval(() => { now.value = new Date().toISOString(); }, 60_000);
+  function syncClock() { if (!globalThis.document?.hidden) now.value = new Date().toISOString(); }
+  const clock = setInterval(syncClock, 60_000);
+  globalThis.document?.addEventListener?.('visibilitychange', syncClock);
+  onUnmounted(() => globalThis.document?.removeEventListener?.('visibilitychange', syncClock));
   onUnmounted(() => { disposed = true; viewVersion++; for (const controller of controllers) controller.abort(); clearInterval(clock); clearTimeout(pollTimer); });
   const read = readFavorites(storage); favorites.value = read.ids;
   if (read.error) notice.value = { text: read.error, kind: 'error' };
@@ -84,10 +88,20 @@ export function createAppState() {
     try { storage.setItem('anime-calendar:catalog-columns', String(value)); } catch { notify('列数已切换，但保存失败'); }
   }
 
-  function notify(text: string, kind: 'info' | 'error' = 'info') { notice.value = { text, kind }; }
+  function notify(text: string, kind: 'info' | 'error' = 'info', action?: NoticeAction) { notice.value = { text, kind, action }; }
   const library = useWatchLibrary({ favorites, storage, lock: favoritesLock, notify });
   const referenceViews = shallowRef<CatalogView[]>([]), watchReferenceLoading = ref(false), watchReferenceError = ref<string | null>(null);
   const watchReference = computed(() => watchReferenceEvents(referenceViews.value, now.value, timezone.value));
+  const pendingWatchIds = computed(() => {
+    const ids = new Set<string>();
+    for (const view of referenceViews.value) {
+      if (!view.catalog || view.scope.type !== 'weekly') continue;
+      for (const item of view.catalog.items) {
+        if (getAiringStatus(item, view.catalog, now.value) === 'unknown') ids.add(item.id);
+      }
+    }
+    return ids;
+  });
   const watchNextEvents = computed(() => watchReferenceEvents(referenceViews.value, now.value, timezone.value, 14));
   let referenceController: AbortController | undefined;
   let referenceSignature = '';
@@ -95,6 +109,7 @@ export function createAppState() {
 
   function updateWatchStatus(view: CatalogView, cached = false) {
     if (!onWatchlist()) return;
+    if (!cached) watchCatalog.seedSchedule(view);
     if (!cached || !status.value) status.value = { ...view.status, refreshing: cached ? false : view.status.refreshing || status.value?.refreshing === true };
     seasons.value = view.seasons;
     if (status.value?.refreshing && !pollTimer) pollTimer = setTimeout(poll, 1500);
@@ -125,7 +140,7 @@ export function createAppState() {
   }
 
   async function loadWatchReference(force = false) {
-    const requests = favorites.value.length ? watchWeekRequests(now.value, timezone.value, 14) : [];
+    const requests = watchIds.value.length ? watchWeekRequests(now.value, timezone.value, 14) : [];
     const key = requests.map(request => request.scope.key).join('|');
     if (!force && key === referenceSignature && (referenceController || referenceViews.value.length || !requests.length)) return;
     referenceSignature = key;
@@ -156,7 +171,7 @@ export function createAppState() {
           referenceViews.value = [...valid.values()];
           void cache.write('views', result.data.scope.key, result.data, result.etag);
           updateWatchStatus(result.data);
-          const ids = new Set(favorites.value);
+          const ids = new Set(watchIds.value);
           const items = (result.data.catalog?.items ?? []).filter(item => ids.has(item.id));
           watchCatalog.seedItems(items);
           for (const item of items) knownItems.set(item.id, item);
@@ -325,7 +340,7 @@ export function createAppState() {
     if (path === '/weekly' || path === '/' || path === '/season' && next[1] !== previous[1]) void loadPage(currentRoute);
   });
   watch([timezone, () => watchWeekRequests(now.value, timezone.value, 14).map(request => request.scope.key).join('|')], () => { if (initialized && onWatchlist()) void loadWatchReference(); });
-  watch(favorites, (ids, previous) => {
+  watch(watchIds, (ids, previous) => {
     if (!initialized || !onWatchlist()) return;
     if (!ids.length || !previous.length) void loadWatchReference();
   });
@@ -342,7 +357,7 @@ export function createAppState() {
     if (pending?.identity === identity && !pending.controller.signal.aborted) return pending.task;
     pending?.controller.abort('rating-identity-changed');
     const known = ratingSummaries.get(id);
-    if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable')) return Promise.resolve();
+    if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable' || source.error)) return Promise.resolve();
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
     ratingsLoading.add(id); ratingErrors.delete(id);
     const controller = new AbortController(), deadline = Date.now() + 180_000; controllers.add(controller);
@@ -350,15 +365,8 @@ export function createAppState() {
     const apply = (value: unknown) => {
       if (!isAnimeRatings(value) || value.id !== id) throw new Error('数据异常，请刷新重试');
       if (!current()) return value;
-      const previous = new Map(ratingSummaries.get(id)?.sources.map(source => [source.provider, source]));
-      let retained = false;
-      const sources = value.sources.map(source => {
-        const old = previous.get(source.provider);
-        if (source.status !== 'unavailable' || !source.url || old?.url !== source.url || old.status !== 'ready' || old.score === null) return source;
-        retained = true; return { ...old, error: source.error ?? '站点暂不可用，先显示上次的评分' };
-      });
-      const data: AnimeRatings = retained ? { id, ...summarizeRatings(sources, undefined, value.revalidating === true), ...(value.retryAfterMs ? { retryAfterMs: value.retryAfterMs } : {}) } : value;
-      if (retained) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
+      const data = retainUnavailableRatings(value, ratingSummaries.get(id));
+      if (data !== value) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
       const saved = { ...data, revalidating: false }; delete saved.retryAfterMs;
       void cache.write('ratings', id, saved, null);
@@ -367,7 +375,7 @@ export function createAppState() {
     const task = (async () => {
       const cached = await cache.read('ratings', id, (value): value is AnimeRatings => isAnimeRatings(value) && ratingMatchesItem(value, item));
       if (!current()) return;
-      if (cached) { const restored = { ...cached.data, revalidating: false }; delete restored.retryAfterMs; ratingSummaries.set(id, restored); ratingIdentities.set(id, identity); }
+      if (cached && !ratingSummaries.has(id)) { const restored = { ...cached.data, revalidating: false }; delete restored.retryAfterMs; ratingSummaries.set(id, restored); ratingIdentities.set(id, identity); }
       let latest = apply(await json(`/api/anime/${encodeURIComponent(id)}/ratings`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]) }));
       let nextConfirmation = Date.now();
       while (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) {
@@ -489,16 +497,47 @@ export function createAppState() {
       if (adding) rememberFavoriteItem(id);
     });
   }
+  async function relinkFavorite(id: string, target: CatalogSearchItem): Promise<boolean> {
+    let done = false;
+    try {
+      await favoritesLock(async () => {
+        const latest = readFavorites(storage);
+        if (latest.error) throw new Error(latest.error);
+        if (!watchCatalog.missing.has(id) || latest.ids.includes(id) !== favorites.value.includes(id)) throw new Error('追番列表已改变，请重试');
+        const next = [...new Set(latest.ids.map(key => key === id ? target.id : key))];
+        const saved = latest.ids.includes(id);
+        if (saved) {
+          const result = saveFavorites(storage, next);
+          if (!result.saved) throw new Error(result.error);
+        }
+        done = await library.mutateWatchlist(snapshot => {
+          if (snapshot.records.some(row => row.id === target.id)) throw new Error('目标作品已有观看记录，未覆盖');
+          const assigned = new Set(snapshot.memberships.filter(row => row.animeId === target.id).map(row => row.listId));
+          const memberships = snapshot.memberships.filter(row => row.animeId !== id || !assigned.has(row.listId))
+            .map(row => row.animeId === id ? { ...row, animeId: target.id } : row);
+          const titles = snapshot.titles.filter(row => row.id !== id);
+          if (!titles.some(row => row.id === target.id)) titles.push(watchTitle({ ...target, aliases: [] }));
+          return { ...snapshot, titles, memberships, records: snapshot.records.map(row => row.id === id ? { ...row, id: target.id } : row) };
+        });
+        if (!done) {
+          if (saved && !saveFavorites(storage, latest.ids).saved) throw new Error('追番列表恢复失败，原记录仍在归档中');
+          return;
+        }
+        favorites.value = next;
+        notify('已重新关联作品');
+      });
+    } catch (error) { notify(error instanceof Error ? error.message : '重新关联失败', 'error'); }
+    return done;
+  }
   function setTimezone(zone: Timezone) {
     timezone.value = zone;
-    browse.weekly.selectedDay = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now.value));
     try { storage.setItem('anime-calendar:timezone', zone); } catch { notify('时区已切换，但保存失败'); }
   }
   function downloadFavorites() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
     const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');

@@ -7,10 +7,11 @@ import { useAppState } from '../state';
 import { WATCHLIST_PAGE_SIZE } from '../browse';
 import { markDisclosureInput, useListMotion } from '../motion';
 import { dateKey, seasonLabel } from '../../shared/schedule';
+import { createCatalogMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
 import WatchEntry from '../watchlist/WatchEntry.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
 import { watchDisplayDays } from '../watchlist/catalog';
-import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchList, type WatchStatus } from '../watchlist/model';
+import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchStatus } from '../watchlist/model';
 import '../watchlist/workspace.css';
 
 const state = useAppState();
@@ -67,7 +68,13 @@ const dateFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekda
 function weekday(day: string) { return dateFormatter.format(new Date(`${day}T12:00:00Z`)); }
 function dateLabel(day: string) { return `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`; }
 const watchingCount = computed(() => active.value.filter(id => records.value.get(id)?.status === 'watching').length);
-const reference = computed(() => [...state.watchReference.value.entries()].filter(([id]) => savedIds.value.has(id)));
+function followsUpdates(id: string) {
+  const entry = records.value.get(id);
+  return savedIds.value.has(id) && (!entry || !entry.archived && (entry.status === 'wanted' || entry.status === 'watching'));
+}
+const reference = computed(() => [...state.watchReference.value.entries()].filter(([id]) =>
+  followsUpdates(id) && !state.watchCatalog.airingEnded(id, state.now.value)));
+const pendingSchedule = computed(() => [...state.pendingWatchIds.value].some(followsUpdates));
 const referenceGroups = computed(() => {
   const byDay = new Map<string, string[]>();
   for (const [id, event] of reference.value) {
@@ -87,10 +94,9 @@ const scope = computed(() => {
   return active.value;
 });
 const collator = new Intl.Collator('zh-CN', { numeric: true });
-const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
 function searchText(id: string) {
   const item = title(id);
-  return normalized([item?.title, item?.originalTitle, ...(item?.aliases ?? []), id].filter(Boolean).join('\n'));
+  return (item ? [item.title, item.originalTitle, ...item.aliases, id] : [id]).map(normalizeSearchTitle);
 }
 const searchIndex = computed(() => new Map(scope.value.map(id => [id, searchText(id)])));
 const quarterOptions = computed(() => [...new Set(scope.value.map(id => title(id)?.season).filter((value): value is string => !!value))].sort().reverse());
@@ -105,18 +111,42 @@ function changeSort(value: string) {
   if (choice) browse.sort = choice.value;
 }
 const addedRank = computed(() => new Map(state.favorites.value.map((id, rank) => [id, rank])));
-const recordTimes = computed(() => new Map(snapshot.value.records.map(record => [record.id, Date.parse(record.updatedAt)])));
+// Keep the same quick action under the pointer during consecutive increments,
+// including when the first episode changes the active status filter.
+const held = shallowRef(new Map<string, WatchRecord>());
+let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+function releasePositions() {
+  clearTimeout(releaseTimer);
+  if (held.value.size) held.value = new Map();
+}
+function holdPosition(id: string) {
+  if (!held.value.has(id)) held.value = new Map(held.value).set(id, record(id));
+  clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(releasePositions, 3500);
+}
+watch(() => [browse.section, browse.listId, browse.sort, browse.page, browse.status, browse.query, browse.season], releasePositions);
+onUnmounted(() => clearTimeout(releaseTimer));
+const orderingRecords = computed(() => held.value.size ? new Map([...records.value, ...held.value]) : records.value);
+const recordTimes = computed(() => {
+  const times = new Map<string, number>();
+  for (const [id, entry] of orderingRecords.value) if (entry.updatedAt) times.set(id, Date.parse(entry.updatedAt));
+  return times;
+});
+function planDate(id: string) {
+  const entry = orderingRecords.value.get(id);
+  return entry && entry.status !== 'completed' && entry.status !== 'dropped' ? entry.plannedDate : null;
+}
 const match = computed(() => {
-  const query = normalized(browse.query);
+  const matches = normalizeSearchTitle(browse.query) ? createCatalogMatcher(browse.query) : null;
   return scope.value.filter(id => {
-    return (!query || searchIndex.value.get(id)?.includes(query))
-      && (!browse.status || record(id).status === browse.status)
+    return (!matches || matches(searchIndex.value.get(id)!) >= 0)
+      && (!browse.status || (orderingRecords.value.get(id)?.status ?? 'wanted') === browse.status)
       && (!browse.season || title(id)?.season === browse.season);
   }).sort((a, b) => {
     if (browse.section === 'archive' && savedIds.value.has(a) !== savedIds.value.has(b)) return savedIds.value.has(a) ? -1 : 1;
     const recentAdded = (addedRank.value.get(b) ?? -1) - (addedRank.value.get(a) ?? -1);
     if (browse.sort === 'title') return Number(!title(a)) - Number(!title(b)) || collator.compare(name(a), name(b)) || a.localeCompare(b);
-    if (browse.sort === 'date') return (records.value.get(a)?.plannedDate ?? 'z').localeCompare(records.value.get(b)?.plannedDate ?? 'z') || recentAdded || a.localeCompare(b);
+    if (browse.sort === 'date') return (planDate(a) ?? 'z').localeCompare(planDate(b) ?? 'z') || recentAdded || a.localeCompare(b);
     if (browse.sort === 'added') return recentAdded || a.localeCompare(b);
     const timeA = recordTimes.value.get(a) ?? -Infinity;
     const timeB = recordTimes.value.get(b) ?? -Infinity;
@@ -127,7 +157,7 @@ const sortHint = computed(() => {
   const ids = match.value;
   if (!ids.length) return '';
   if (browse.sort === 'recent' && !ids.some(id => recordTimes.value.has(id))) return '还没有记录，按加入时间排列';
-  if (browse.sort === 'date' && !ids.some(id => records.value.get(id)?.plannedDate)) return '还没有计划日期，按加入时间排列';
+  if (browse.sort === 'date' && !ids.some(planDate)) return '还没有计划日期，按加入时间排列';
   return '';
 });
 const pages = computed(() => Math.max(1, Math.ceil(match.value.length / WATCHLIST_PAGE_SIZE)));
@@ -256,6 +286,7 @@ type Panel = { kind: 'list'; list?: WatchList; ids?: string[] }
   | { kind: 'assign' | 'status' | 'archive'; ids: string[] }
   | { kind: 'import'; preview: BackupPreview };
 const action = shallowRef<Panel>();
+const conflictPolicy = ref<WatchConflictPolicy>('local');
 const listName = ref(''), listDescription = ref(''), listPinned = ref(false);
 const destination = ref(''), batchStatus = ref<WatchStatus>('wanted');
 const busy = ref(false), panelError = ref(''), panelPointerOpened = ref(false);
@@ -299,6 +330,7 @@ function open(value: Panel, source?: HTMLElement | Event) {
   opener = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
   panelError.value = '';
   action.value = value;
+  conflictPolicy.value = 'local';
   if (value.kind === 'list') {
     listName.value = value.list?.name ?? '';
     listDescription.value = value.list?.description ?? '';
@@ -342,13 +374,14 @@ async function applyPanel() {
       case 'assign': ok = await state.addWatchListMembers(destination.value, value.ids); break;
       case 'status': ok = await state.updateWatchRecords(value.ids, { status: batchStatus.value }); break;
       case 'archive': ok = await state.updateWatchRecords(value.ids, { archived: true }); break;
-      case 'import': ok = await state.applyWatchBackup(value.preview); break;
+      case 'import': ok = await state.applyWatchBackup(value.preview, conflictPolicy.value); break;
     }
     if (!ok) {
       panelError.value = state.notice.value?.kind === 'error' ? state.notice.value.text : '保存失败，请重试。';
       return;
     }
     if ('ids' in value) selected.value = new Set();
+    releasePositions();
     panel.value?.close();
   } finally { busy.value = false; }
 }
@@ -412,6 +445,7 @@ function clearQuery() {
             <div v-else-if="!reference.length" class="watch-blank">
               <span class="watch-blank-icon"><Icon name="calendar" :size="23" /></span>
               <h3>{{ savedIds.size ? '未来 7 天没有追番排期' : '还没有追番' }}</h3>
+              <p v-if="pendingSchedule">部分作品的更新时间尚未确定</p>
               <p v-if="!savedIds.size"><a href="#/season" class="text-button">去季度目录看看</a></p>
             </div>
             <section v-for="[day, ids] in referenceGroups" :key="day" class="watch-plan-day">
@@ -494,7 +528,7 @@ function clearQuery() {
                 <div class="collection-grid watch-record-grid" :data-size="group.ids.length > 3 ? 'regular' : 'featured'">
                   <WatchEntry v-for="id in group.ids" :key="id" :id="id" :title="title(id)" :record="record(id)" :next="next(id)"
                     :saved="savedIds.has(id)" :selectable="batchAllowed" :selected="selected.has(id)" :in-list="browse.section === 'lists' && !!activeList"
-                    :availability="availability(id)" @select="toggleSelection" @assign="openAssign([$event])" @clear="open({ kind: 'clear', id: $event })"
+                    :availability="availability(id)" @increment="holdPosition" @select="toggleSelection" @assign="openAssign([$event])" @clear="open({ kind: 'clear', id: $event })"
                     @remove-from-list="activeList && state.removeWatchListMembers(activeList.id, [$event])" />
                 </div>
               </section>
@@ -547,7 +581,7 @@ function clearQuery() {
               <label class="checkbox-label watch-list-pin-choice"><input v-model="listPinned" type="checkbox" /><span>置顶清单</span></label>
             </template>
             <p v-else-if="action.kind === 'delete-list'">删除「{{ action.list.name }}」后，作品及其观看记录仍会保留。</p>
-            <p v-else-if="action.kind === 'clear'">将清除「{{ name(action.id) }}」的观看状态、进度、计划日期、评分、备注并移出清单，但仍会保留在追番列表里。</p>
+            <p v-else-if="action.kind === 'clear'">将永久清除「{{ name(action.id) }}」的观看状态、进度、计划日期、评分、备注和清单归属。{{ savedIds.has(action.id) ? '作品仍保留在追番列表里。' : '作品已取消追番，清除后也会从归档中移除。' }}</p>
             <template v-else-if="action.kind === 'assign'">
               <p class="watch-panel-description">为 {{ action.ids.length }} 部作品选择清单。</p>
               <fieldset class="watch-choice-group watch-list-choices" :disabled="busy" aria-label="选择清单">
@@ -571,8 +605,25 @@ function clearQuery() {
             </template>
             <p v-else-if="action.kind === 'archive'">将 {{ action.ids.length }} 部作品移到归档，可以随时恢复。</p>
             <template v-else-if="action.kind === 'import'">
-              <p>{{ action.preview.version === 1 ? '旧版备份（仅追番列表）' : '完整备份' }}可以导入，冲突项保留本机记录。</p>
-              <dl class="watch-import-counts"><div><dt>新增追番</dt><dd>{{ action.preview.addedFavorites }}</dd></div><div><dt>新增记录</dt><dd>{{ action.preview.addedRecords }}</dd></div><div><dt>新增清单</dt><dd>{{ action.preview.addedLists }}</dd></div><div><dt>冲突（保留本机）</dt><dd>{{ action.preview.conflicts }}</dd></div></dl>
+              <p>{{ action.preview.version === 1 ? '旧版备份（仅追番列表）' : '完整备份' }}可以导入</p>
+              <dl class="watch-import-counts">
+                <div><dt>新增追番</dt><dd>{{ action.preview.addedFavorites }}</dd></div>
+                <div><dt>新增记录</dt><dd>{{ action.preview.addedRecords }}</dd></div>
+                <div><dt>新增清单</dt><dd>{{ action.preview.addedLists }}</dd></div>
+                <div><dt>新增清单归属</dt><dd>{{ action.preview.addedMemberships }}</dd></div>
+              </dl>
+              <p v-if="action.preview.listConflicts" class="watch-panel-description">{{ action.preview.listConflicts }} 份清单信息不同，保留本机的名称、简介和置顶设置。</p>
+              <template v-if="action.preview.conflicts">
+                <p>{{ action.preview.conflicts }} 部作品的记录有差异</p>
+                <fieldset class="watch-choice-group watch-import-policy" :disabled="busy" aria-label="冲突记录处理">
+                  <label v-for="choice in (['local','backup'] as const)" :key="choice" class="watch-choice watch-status-choice">
+                    <input v-model="conflictPolicy" type="radio" name="conflict" :value="choice" />
+                    <span>{{ choice === 'local' ? '保留本机' : '采用备份' }}</span>
+                    <span class="watch-choice-indicator" aria-hidden="true"><Icon name="check" :size="12" /></span>
+                  </label>
+                </fieldset>
+                <p v-if="conflictPolicy === 'backup'" class="watch-panel-description">将用备份覆盖这些作品的进度、状态、计划、评分和备注，清单归属仍合并保留。</p>
+              </template>
             </template>
             <p v-if="panelError" class="watch-panel-error" role="alert">{{ panelError }}</p>
           </div>

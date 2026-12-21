@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSchedule, dateKey, effectiveActiveIds, formatClock, weekWindow } from '../shared/schedule.js';
+import { buildSchedule, dateKey, effectiveActiveIds, formatClock, getAiringStatus, isPendingSchedule, premiereDate, weekWindow } from '../shared/schedule.js';
 import { normalizeCatalog } from '../server/normalize.js';
 import { rawCatalog } from './fixtures.js';
 
@@ -9,6 +9,37 @@ function snapshot() {
 const window = { start: '2026-10-25T16:00:00Z', end: '2026-11-01T16:00:00Z' };
 
 describe('排期与时区', () => {
+  it('首播日期优先正式网播、仅日期不跨日，缺失则回退原首播', () => {
+    const item = snapshot().items[0]!;
+    item.networkAiring!.begin = '2026-10-17T15:30:00Z';
+    expect(premiereDate(item, 'Asia/Shanghai')).toBe('2026-10-17');
+    expect(premiereDate(item, 'Asia/Tokyo')).toBe('2026-10-18');
+    item.networkAiring!.begin = '2026-10-17';
+    expect(premiereDate(item, 'Asia/Tokyo')).toBe('2026-10-17');
+    item.networkAiring!.begin = '';
+    expect(premiereDate(item, 'Asia/Tokyo')).toBe('2026-10-20');
+  });
+  it('单次首播时间已过、缺少在播依据都不等于已完结', () => {
+    const data = snapshot(), now = '2026-11-01T00:00:00Z';
+    expect(getAiringStatus(data.items[1]!, data, now)).toBe('unknown');
+    const item = data.items[0]!;
+    expect(getAiringStatus(item, data, now)).toBe('airing');
+    data.activeIds = [];
+    expect(getAiringStatus(item, data, now)).toBe('unknown');
+    expect(isPendingSchedule(item, data, now, '2026-4')).toBe(true);
+    item.rule.end = '2026-10-26T15:30:00Z';
+    expect(getAiringStatus(item, data, now)).toBe('ended');
+    expect(isPendingSchedule(item, data, now, '2026-4')).toBe(false);
+  });
+  it('休播只影响对应更新间隔，改到已有时段时不重复放送', () => {
+    const data = snapshot(), item = data.items[0]!;
+    const event = { animeId: item.id, at: '2026-10-26T15:30:00Z', sourceUrl: 'https://example.com/notice' };
+    data.overrides.events = [{ ...event, status: 'cancelled' }];
+    expect(getAiringStatus(item, data, '2026-10-25T00:00:00Z')).toBe('paused');
+    expect(getAiringStatus(item, data, '2026-11-03T00:00:00Z')).toBe('airing');
+    data.overrides.events = [{ ...event, status: 'scheduled', originalAt: '2026-10-19T15:30:00Z' }];
+    expect(buildSchedule(data, window).filter(entry => entry.animeId === item.id)).toEqual([expect.objectContaining({ basis: 'official' })]);
+  });
   it('人工在播修正同时供排期和待定区使用', () => {
     const data = snapshot(); data.overrides.active = [{ animeId: 'bgm:1', active: false, sourceUrl: 'https://example.com/news' }, { animeId: 'bgm:2', active: true, sourceUrl: 'https://example.com/news' }];
     expect([...effectiveActiveIds(data)]).toEqual(['bgm:2']);

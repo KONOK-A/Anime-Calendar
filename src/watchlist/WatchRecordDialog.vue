@@ -3,29 +3,33 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import Poster from '../components/Poster.vue';
 import { useAppState } from '../state';
-import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchRecord, type WatchRecordPatch, type WatchStatus } from './model';
+import { defaultWatchRecord, statusForProgress, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchRecord, type WatchRecordPatch, type WatchStatus } from './model';
 
 const props = defineProps<{ id: string; focus?: 'date'; pointerOpened?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const state = useAppState();
 const dialog = ref<HTMLDialogElement>(), heading = ref<HTMLElement>(), dateField = ref<HTMLInputElement>();
 const busy = ref(false), initialized = ref(false), failure = ref(false);
-const status = ref<WatchStatus>('wanted'), watched = ref<number | string>(''), plannedDate = ref(''), score = ref<number | string>(''), note = ref('');
+const protectedDraft = ref(false);
+const chosenStatus = ref<WatchStatus>(), watched = ref<number | string>(''), plannedDate = ref(''), score = ref<number | string>(''), note = ref('');
 const membership = ref<string[]>([]);
 const title = computed(() => state.details.get(props.id) ?? state.watchCatalog.titles.get(props.id) ?? state.catalog.value?.items.find(item => item.id === props.id));
-const episodes = computed(() => state.details.get(props.id)?.episodes ?? state.watchCatalog.titles.get(props.id)?.episodes ?? null);
+const episodes = computed(() => state.details.get(props.id)?.episodes ?? null);
 const watchedCount = computed(() => watched.value === '' ? null : Number(watched.value));
 const countIsValid = computed(() => watchedCount.value === null || Number.isSafeInteger(watchedCount.value) && watchedCount.value >= 0 && watchedCount.value <= WATCH_LIMITS.watched);
 const canDecrease = computed(() => countIsValid.value && (watchedCount.value ?? 0) > 0);
 const canIncrease = computed(() => countIsValid.value && (watchedCount.value ?? 0) < WATCH_LIMITS.watched);
 const completion = computed(() => episodes.value && watchedCount.value !== null && countIsValid.value ? Math.min(100, watchedCount.value / episodes.value * 100) : null);
 let returnFocus: HTMLElement | null = null, original: WatchRecord, originalMembership: string[] = [];
+const status = computed({
+  get: () => chosenStatus.value ?? statusForProgress(original, watchedCount.value, episodes.value),
+  set: (value: WatchStatus) => { chosenStatus.value = value; },
+});
 
 watch(() => state.watchReady.value && !state.watchStorageError.value, async ready => {
   if (!ready || initialized.value) return;
   original = state.watchlist.value.records.find(record => record.id === props.id) ?? defaultWatchRecord(props.id);
   originalMembership = state.watchlist.value.memberships.filter(row => row.animeId === props.id).map(row => row.listId);
-  status.value = original.status;
   watched.value = original.watched ?? '';
   plannedDate.value = original.plannedDate ?? '';
   score.value = original.personalScore ?? '';
@@ -54,19 +58,30 @@ function clearPlanDate() {
   plannedDate.value = '';
 }
 
-async function submit() {
-  if (!initialized.value || busy.value) return;
+function edits() {
   const patch: WatchRecordPatch = {};
   const count = watchedCount.value;
   const personalScore = score.value === '' ? null : Number(score.value);
-  if (status.value !== original.status) patch.status = status.value;
+  if (chosenStatus.value && (chosenStatus.value !== original.status || count !== original.watched)) patch.status = chosenStatus.value;
   if (count !== original.watched) patch.watched = count;
   if ((plannedDate.value || null) !== original.plannedDate) patch.plannedDate = plannedDate.value || null;
   if (personalScore !== original.personalScore) patch.personalScore = personalScore;
   if (note.value !== original.note) patch.note = note.value;
+  return patch;
+}
+
+// Outside taps and Escape are safe even after a failed write.
+function dismiss() {
+  if (!initialized.value || (!Object.keys(edits()).length && originalMembership.length === membership.value.length &&
+    originalMembership.every(id => membership.value.includes(id)))) close();
+  else protectedDraft.value = true;
+}
+
+async function submit() {
+  if (!initialized.value || busy.value) return;
   busy.value = true;
   failure.value = false;
-  const saved = await state.saveWatchRecord(props.id, patch, membership.value, originalMembership);
+  const saved = await state.saveWatchRecord(props.id, edits(), membership.value, originalMembership, episodes.value);
   busy.value = false;
   if (saved) { state.notify('已保存'); close(); }
   else failure.value = true;
@@ -86,8 +101,8 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" class="watch-record-dialog" :data-pointer-open="pointerOpened || undefined" aria-labelledby="watch-record-heading" @cancel.prevent="close" @click.self="close">
-      <form class="watch-record-form" @submit.prevent="submit">
+    <dialog ref="dialog" class="watch-record-dialog" :data-pointer-open="pointerOpened || undefined" aria-labelledby="watch-record-heading" @cancel.prevent="dismiss" @click.self="dismiss">
+      <form class="watch-record-form" @submit.prevent="submit" @input="protectedDraft = false">
         <header class="watch-record-head">
           <div class="watch-record-cover" aria-hidden="true">
             <Poster v-if="title" :id="props.id" :title="title.title" :theme="state.appearance.theme.value" size="thumb" />
@@ -143,7 +158,7 @@ onUnmounted(() => {
         </div>
         <footer class="watch-record-actions">
           <p v-if="failure" class="watch-record-error" role="alert">保存失败，已填写的内容还在，请重试。</p>
-          <button type="button" class="button" :disabled="busy" @click="close">取消</button>
+          <button type="button" class="button" :disabled="busy" @click="close">{{ protectedDraft ? '放弃更改' : '取消' }}</button>
           <button type="submit" class="button primary" :disabled="!initialized || busy">{{ busy ? '保存中…' : '保存记录' }}</button>
         </footer>
       </form>

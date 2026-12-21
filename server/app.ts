@@ -70,7 +70,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   });
   app.get('/api/health/live', (_req, res) => res.json({ appId: 'anime-calendar', live: true }));
   app.get('/api/health/ready', (_req, res) => { const status = service.status(); res.status(status.hasCatalog ? 200 : 503).json({ appId: status.appId, ready: status.hasCatalog, degraded: Object.values(status.sources).some(source => !!source.error || !source.fetchedAt || Date.now() - Date.parse(source.fetchedAt) > 24 * 3_600_000) || status.warnings.some(warning => warning.includes('缓存')) }); });
-  for (const type of ['weekly', 'season', 'items'] as const) app.get(`/api/catalog/${type}`, (req, res) => {
+  for (const type of ['weekly', 'season', 'items'] as const) app.get(`/api/catalog/${type}`, async (req, res) => {
     const now = new Date().toISOString();
     let scope;
     try { scope = catalogScope(type, req.query, now); }
@@ -79,11 +79,14 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     if (!snapshot) { res.status(503).json({ ...projectCatalog(null, service.status(null), scope, now), error: '番剧数据还在准备中，请稍后刷新。' }); return; }
     const epoch = `${service.epoch()}:${catalogTimeEpoch(snapshot, now)}`;
     if (epoch !== previousEpoch) { responses.clear(); previousEpoch = epoch; }
-    let cached = responses.get(scope.key); res.setHeader('X-Cache', cached ? 'hit' : 'miss');
+    const key = scope.type === 'season' ? `${scope.key}:${service.adaptationVersion(scope.season)}` : scope.key;
+    let cached = responses.get(key); res.setHeader('X-Cache', cached ? 'hit' : 'miss');
     if (!cached) {
-      const body = JSON.stringify(projectCatalog(snapshot, service.status(snapshot), scope, now));
+      const view = projectCatalog(snapshot, service.status(snapshot), scope, now);
+      if (scope.type === 'season' && view.catalog) view.catalog.items = await service.withAdaptations(scope.season, view.catalog.items);
+      const body = JSON.stringify(view);
       cached = { body, etag: `W/"${createHash('sha256').update(body).digest('hex')}"` };
-      responses.set(scope.key, cached); if (responses.size > 32) responses.delete(responses.keys().next().value!);
+      if (epoch === previousEpoch) responses.set(key, cached); if (responses.size > 32) responses.delete(responses.keys().next().value!);
     }
     const { body, etag } = cached;
     res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate'); res.setHeader('ETag', etag);

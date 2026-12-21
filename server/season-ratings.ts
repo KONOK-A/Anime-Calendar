@@ -1,6 +1,6 @@
 import type { Anime, AnimeDetail, SeasonRatingEntry, SeasonRatings } from '../shared/types.js';
 import { validRating } from '../shared/ratings.js';
-import { validRatingSummary, type RatingSummary } from '../shared/scores.js';
+import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
 type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'>;
 export interface SeasonRatingOptions { budgetMs?: number; summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>; revision?: () => number }
 interface Job {
@@ -57,9 +57,10 @@ export class SeasonRatingService {
     const readSummary = async (entry: SeasonRatingEntry): Promise<SeasonRatingEntry> => {
       if (!this.options.summary) return entry;
       try {
-        const summary = await this.options.summary(entry.id, job.details.get(entry.id)?.value);
-        if (!validRatingSummary(summary)) throw new Error('评分摘要暂不可用');
-        const failed = summary.sources.some(source => source.status !== 'disabled' && source.status !== 'unlinked' && !!source.error);
+        const response = await this.options.summary(entry.id, job.details.get(entry.id)?.value);
+        if (!validRatingSummary(response)) throw new Error('评分摘要暂不可用');
+        const summary = retainUnavailableRatings(response, entry.summary);
+        const failed = summary.sources.some(source => source.status !== 'disabled' && source.status !== 'unlinked' && (!!source.error || source.status === 'unavailable' && !summary.revalidating));
         return { ...entry, summary, fetchedAt: summary.fetchedAt ?? entry.fetchedAt, error: failed ? '部分评分来源暂不可用。' : null };
       } catch { return { ...entry, ...(entry.summary ? { summary: { ...entry.summary, revalidating: false } } : {}), error: '综合评分暂不可用。' }; }
     };

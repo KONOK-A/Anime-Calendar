@@ -33,11 +33,23 @@ export function normalizeRatingLinks(input: unknown): Map<string, RatingLink> {
   return links;
 }
 
+/** A conflicting catalog ID makes the whole reviewed mapping ambiguous, including Filmarks. */
+export function reviewedRatingLink(item: Pick<Anime, 'id' | 'externalIds'> & { title?: string }, links: ReadonlyMap<string, RatingLink>, warnings?: string[]): RatingLink | undefined {
+  const link = links.get(item.id);
+  if (!link) return;
+  for (const provider of ['mal', 'aniList'] as const) {
+    const current = item.externalIds?.[provider], reviewed = link[provider]?.id;
+    if (current && reviewed && current !== reviewed) {
+      warnings?.push(`评分关联冲突：${item.title ?? item.id}（${provider}），已保留基础目录的条目，暂不补齐其他评分关联。`);
+      return;
+    }
+  }
+  return link;
+}
+
 export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, RatingLink>, warnings: string[]): Anime[] {
   return items.map(item => {
-    const link = links.get(item.id); if (!link) return item;
-    const conflict = (['mal', 'aniList'] as const).find(provider => item.externalIds?.[provider] && link[provider] && item.externalIds[provider] !== link[provider]!.id);
-    if (conflict) { warnings.push(`评分关联冲突：${item.title}（${conflict}），已保留基础目录的条目，暂不补齐其他评分关联。`); return item; }
+    const link = reviewedRatingLink(item, links, warnings); if (!link) return item;
     let added = false;
     const externalIds = { ...item.externalIds };
     for (const provider of ['mal', 'aniList'] as const) {

@@ -76,6 +76,30 @@ test('从季度目录按原名查找历史作品，返回后保留搜索', async
   await expect(match).toBeVisible();
 });
 
+test('首页快捷搜索、结果收藏和底部翻页不丢失入口，按需加载缩略图', async ({ page }) => {
+  await page.goto('/#/weekly');
+  await expect(page.getByRole('link', { name: '搜索全站作品' })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const input = page.getByRole('searchbox', { name: '搜索全站作品' });
+  await expect(input).toBeVisible();
+  await input.fill('历史分页样本');
+  const rows = page.locator('.catalog-search-results li');
+  await expect(rows).toHaveCount(12);
+  await expect(rows.first().locator('img')).toBeVisible();
+  const bookmark = rows.first().getByRole('button');
+  await bookmark.click();
+  await expect(bookmark).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/#\/search$/);
+  await page.getByRole('navigation', { name: '底部搜索分页' }).getByRole('button', { name: '下一页' }).click();
+  const top = page.getByRole('navigation', { name: '搜索结果分页' });
+  await expect(top).toContainText('2 / 3');
+  await expect(top).toBeInViewport();
+  await page.keyboard.press('Control+k');
+  await expect(input).toBeFocused();
+  await page.getByRole('link', { name: '返回本周番表' }).click();
+  await expect(page).toHaveURL(/#\/weekly$/);
+});
+
 test('全站搜索合并连续输入，只展示最新查询，结果可以翻页', async ({ page }) => {
   const queries: string[] = [];
   let release!: () => void;

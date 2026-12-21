@@ -131,7 +131,7 @@ describe('追番七天参考放送', () => {
     ]);
   });
 
-  it('排除过去、窗外和休播，保留每部下一次有效配信', () => {
+  it('七天视图保留今天全天，十四天下次放送排除过去时刻，两者均跳过休播与窗外', () => {
     const now = '2026-11-01T15:30:00.000Z', zone = 'Asia/Shanghai';
     const requests = watchWeekRequests(now, zone);
     const overrides: Overrides['events'] = [
@@ -142,7 +142,7 @@ describe('追番七天参考放送', () => {
     const second = view(requests[1]!, [anime('bgm:1', '2026-11-02T14:00:00.000Z'), anime('bgm:3', '2026-11-07T16:00:00.000Z'), anime('bgm:4', '2026-11-07T15:59:00.000Z')], [], overrides);
     const events = watchReferenceEvents([second, first], now, zone);
     expect([...events].map(([id, event]) => [id, event.at])).toEqual([
-      ['bgm:1', '2026-11-02T11:00:00.000Z'], ['bgm:4', '2026-11-07T15:59:00.000Z'],
+      ['bgm:2', '2026-11-01T15:29:00.000Z'], ['bgm:1', '2026-11-02T11:00:00.000Z'], ['bgm:4', '2026-11-07T15:59:00.000Z'],
     ]);
     const third = view(watchWeekRequests(now, zone, 14)[2]!, [anime('bgm:5', '2026-11-09T14:00:00.000Z')]);
     expect([...watchReferenceEvents([first, second, third], now, zone, 14).keys()]).toEqual(['bgm:1', 'bgm:4', 'bgm:3', 'bgm:5']);

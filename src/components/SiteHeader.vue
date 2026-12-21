@@ -10,8 +10,30 @@ const state = useAppState(), navigation = ref<HTMLElement>(), sentinel = ref<HTM
 const links = computed(() => [{ id: 'weekly', name: '本周番表', icon: 'calendar', href: '#/weekly' }, { id: 'season', name: '季度目录', icon: 'grid', href: state.browse.lastSeason }, { id: 'favorites', name: '我的追番', icon: 'bookmark', href: '#/favorites' }]);
 const activePage = computed(() => {
   const page = props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page;
-  return page === 'search' ? 'season' : page;
+  return page === 'search' ? (state.browse.searchFrom?.split('/')[1] || 'season') : page;
 });
+const shortcut = navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K';
+function prepareSearch(event?: MouseEvent) {
+  if (event && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) return;
+  if (props.page === 'search') {
+    event?.preventDefault();
+    const field = document.getElementById('catalog-search') as HTMLInputElement | null;
+    field?.focus();
+    field?.select();
+    field?.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (props.page === 'detail' && state.browse.detailFrom !== '#/search') state.browse.searchFrom = state.browse.detailFrom;
+  state.browse.scroll['#/search'] = 0;
+}
+function searchShortcut(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || event.defaultPrevented
+    || event.altKey || event.shiftKey || event.isComposing || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  prepareSearch();
+  if (props.page !== 'search') window.location.hash = '#/search';
+}
 let resize: ResizeObserver | undefined, observer: IntersectionObserver | undefined, frame = 0, disposed = false;
 function updateIndicator() {
   if (disposed) return;
@@ -32,12 +54,13 @@ function updateIndicator() {
 }
 watch([activePage, () => state.favorites.value.length], () => { void nextTick(updateIndicator); }, { flush: 'post' });
 onMounted(() => {
+  window.addEventListener('keydown', searchShortcut);
   resize = new ResizeObserver(updateIndicator); if (navigation.value) resize.observe(navigation.value);
   observer = new IntersectionObserver(entries => { scrolled.value = !entries.some(entry => entry.isIntersecting); });
   if (sentinel.value) observer.observe(sentinel.value);
   void document.fonts.ready.then(() => { if (!disposed) updateIndicator(); }); updateIndicator();
 });
-onUnmounted(() => { disposed = true; resize?.disconnect(); observer?.disconnect(); cancelAnimationFrame(frame); });
+onUnmounted(() => { disposed = true; resize?.disconnect(); observer?.disconnect(); cancelAnimationFrame(frame); window.removeEventListener('keydown', searchShortcut); });
 function timezoneChanged(event: Event) { state.setTimezone((event.target as HTMLSelectElement).value as Timezone); }
 function themeChanged(event: Event) { state.appearance.setTheme((event.target as HTMLSelectElement).value as ThemePreference); }
 </script>
@@ -47,7 +70,12 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
   <header class="site-header lightframe-header" :class="{ 'is-scrolled': scrolled }"><div class="header-inner">
     <a class="brand" href="#/weekly" aria-label="番时记首页"><span class="brand-mark"><Icon name="calendar" :size="23" /><i /></span><span>番时记<small>日本新番日历</small></span></a>
     <nav ref="navigation" class="main-nav" aria-label="主导航"><span class="nav-indicator" aria-hidden="true" /><a v-for="link in links" :key="link.id" :href="link.href" :aria-label="link.name" :class="{ active: activePage === link.id }" :aria-current="activePage === link.id ? 'page' : undefined"><Icon :name="link.icon" :size="19" /><span>{{ link.name }}</span><span v-if="link.id === 'favorites' && state.favorites.value.length" class="nav-count">{{ state.favorites.value.length }}</span></a></nav>
-    <div class="toolbar-controls"><label class="timezone-control"><Icon name="clock" :size="16" /><select aria-label="显示时区" :value="state.timezone.value" @change="timezoneChanged"><option value="Asia/Shanghai">北京 UTC+8</option><option value="Asia/Tokyo">日本 UTC+9</option></select></label><label class="theme-control"><Icon :name="state.appearance.theme.value === 'dark' ? 'moon' : 'sun'" :size="17" /><select aria-label="页面主题" :value="state.appearance.preference.value" @change="themeChanged"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><button class="button refresh-button" aria-label="刷新数据" :disabled="state.status.value?.refreshing" @click="state.refresh"><Icon name="refresh" :size="17" :class="{ spinning: state.status.value?.refreshing }" /><span>{{ state.status.value?.refreshing ? '更新中' : '刷新数据' }}</span></button></div>
+    <div class="toolbar-controls">
+      <a href="#/search" class="global-search" aria-label="搜索全站作品" :title="`全站搜索（${shortcut}）`"
+        aria-keyshortcuts="Control+k Meta+k" :aria-current="page === 'search' ? 'page' : undefined" @click="prepareSearch">
+        <Icon name="search" :size="18" /><span>搜索</span><kbd>{{ shortcut }}</kbd>
+      </a>
+      <label class="timezone-control"><Icon name="clock" :size="16" /><select aria-label="显示时区" :value="state.timezone.value" @change="timezoneChanged"><option value="Asia/Shanghai">北京 UTC+8</option><option value="Asia/Tokyo">日本 UTC+9</option></select></label><label class="theme-control"><Icon :name="state.appearance.theme.value === 'dark' ? 'moon' : 'sun'" :size="17" /><select aria-label="页面主题" :value="state.appearance.preference.value" @change="themeChanged"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><button class="button refresh-button" aria-label="刷新数据" :disabled="state.status.value?.refreshing" @click="state.refresh"><Icon name="refresh" :size="17" :class="{ spinning: state.status.value?.refreshing }" /><span>{{ state.status.value?.refreshing ? '更新中' : '刷新数据' }}</span></button></div>
   </div></header>
 </template>
 
