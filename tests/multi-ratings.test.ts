@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { retainUnavailableRatings, summarizeRatings, validProviderRating, validRatingSummary, type ProviderRating } from '../shared/scores.js';
+import { expireFilmarks, retainUnavailableRatings, summarizeRatings, validProviderRating, validRatingSummary, type ProviderRating } from '../shared/scores.js';
 
 const source = (provider: ProviderRating['provider'], score: number | null, maxScore: ProviderRating['maxScore'], votes: number | null = null): ProviderRating => ({ provider, score, maxScore, votes, url: null, fetchedAt: '2026-10-31T00:00:00Z', status: score === null ? 'unrated' : 'ready' });
 describe('跨站评分摘要', () => {
+  it('Filmarks 七天截止后不回填旧分，已过期标记也阻止浏览器用更旧的缓存复活分数', () => {
+    const now = Date.parse('2026-11-07T00:00:00Z');
+    const film = { ...source('filmarks', 4, 5, 45), url: 'https://filmarks.com/animes/1/2' };
+    const previous = summarizeRatings([film]);
+    const missing = summarizeRatings([{ ...film, status: 'unavailable', votes: null, score: null, fetchedAt: null }]);
+    expect(retainUnavailableRatings(missing, previous, now - 1)).toMatchObject({ count: 1, score: 8 });
+    const expired = retainUnavailableRatings(missing, previous, now);
+    expect(expired).toMatchObject({ score: null, count: 0, sources: [{ expired: true, score: null, votes: null }] });
+    expect(validRatingSummary(expired)).toBe(true);
+    expect(retainUnavailableRatings(expired, previous, now - 1)).toBe(expired);
+    expect(expireFilmarks(summarizeRatings([{ ...film, fetchedAt: null }]), now).count).toBe(0);
+    expect(validProviderRating({ ...film, expired: true })).toBe(false);
+  });
   it('保留同源旧分与最新重试标记，不能将失联、换绑或确认无分的数据还原', () => {
     const item = { ...source('mal', 8.6, 10, 40), url: 'https://myanimelist.net/anime/1' };
     const previous = summarizeRatings([item]);

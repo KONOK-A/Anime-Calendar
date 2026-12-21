@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { AnimeRating } from '../shared/types.js';
-import { summarizeRatings, validProviderRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { expireFilmarks, summarizeRatings, validProviderRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { CacheStore } from './cache.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type FilmarksLink, type ParsedRating } from './rating-providers.js';
@@ -18,7 +18,7 @@ interface Spec extends ExternalRatingKey { url: string; headers?: Record<string,
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean }
 interface Queued { spec: Spec; key: string; cached: ProviderRating | null; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
 interface SourceResult { source: ProviderRating; revalidating: boolean; retryAfterMs?: number }
-const DAY = 24 * 3_600_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR;
 const validId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
 const intervals = { mal: 1100, filmarks: 1500, anilist: 2100 };
 const providers = ['mal', 'filmarks', 'anilist'] as const;
@@ -36,14 +36,20 @@ export class MultiRatingService {
   private readonly queue: Queued[] = [];
   private readonly starts = new Map<Spec['provider'], number>();
   private readonly providerFailures = new Map<Spec['provider'], number>();
-  private readonly strikes = new Map<Spec['provider'], { since: number; keys: Set<string> }>();
+  private readonly strikes = new Map<Spec['provider'], { since: number; keys: Set<string>; denied: boolean }>();
+  private filmarksBlockedUntil = 0;
   private active = false;
   private closed = false;
   private version = 0;
   private wake?: ReturnType<typeof setTimeout>;
   private readonly sqlite?: ProviderRatings;
   constructor(private readonly options: MultiRatingOptions) {
-    if (options.db) this.sqlite = new ProviderRatings(options.db);
+    if (options.db) {
+      this.sqlite = new ProviderRatings(options.db);
+      try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
+      catch { console.warn('Filmarks 冷却记录读取失败。'); }
+      if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
+    }
   }
 
   get revision(): number { return this.version; }
@@ -66,11 +72,16 @@ export class MultiRatingService {
     }
     return delay;
   }
-  get(item: RatingItem, bangumi: BangumiRatingState, wait = false, budgetMs = 15_000, background = false): Promise<RatingSummary> {
+  async get(item: RatingItem, bangumi: BangumiRatingState, wait = false, budgetMs = 15_000, background = false): Promise<RatingSummary> {
     const deadline = Date.now() + (Number.isFinite(budgetMs) ? Math.max(0, Math.min(15_000, budgetMs)) : 15_000);
-    return this.summary(item, bangumi, wait, background ? SEASON_PENDING : MAX_PENDING, deadline);
+    const summary = await this.summary(item, bangumi, wait, background ? SEASON_PENDING : MAX_PENDING, deadline);
+    return expireFilmarks(summary, this.options.now().getTime());
   }
-  peek(item: RatingItem, bangumi: BangumiRatingState): Promise<RatingSummary> { return this.summary(item, bangumi, false, 0, 0); }
+  // Offline migration checks must compare even the observations that have aged out of the UI.
+  peekStored(item: RatingItem, bangumi: BangumiRatingState) { return this.summary(item, bangumi, false, 0, 0); }
+  async peek(item: RatingItem, bangumi: BangumiRatingState) {
+    return expireFilmarks(await this.peekStored(item, bangumi), this.options.now().getTime());
+  }
   peekKnown(item: RatingItem, bangumi: BangumiRatingState): RatingSummary {
     const sources = providers.map(provider => {
       const spec = this.describe(item, provider);
@@ -80,7 +91,7 @@ export class MultiRatingService {
       const revalidating = this.pending.has(key);
       return { source, revalidating, retryAfterMs: this.retryAfter(key, spec, source, revalidating) };
     });
-    return this.combine(item, bangumi, sources);
+    return expireFilmarks(this.combine(item, bangumi, sources), this.options.now().getTime());
   }
   private async summary(item: RatingItem, bangumi: BangumiRatingState, wait: boolean, limit: number, deadline: number): Promise<RatingSummary> {
     const sources = await Promise.all(providers.map(provider => this.source(item, provider, wait, limit, deadline)));
@@ -121,6 +132,11 @@ export class MultiRatingService {
     while (this.states.size > 256) { this.states.delete(this.states.keys().next().value!); this.version++; }
   }
   private cooling(provider: Spec['provider']): boolean { return (this.providerFailures.get(provider) ?? 0) > this.options.now().getTime(); }
+  private setFilmarksCooldown(until: number) {
+    this.filmarksBlockedUntil = until;
+    try { this.sqlite?.saveFilmarksCooldown(this.options.now().getTime(), until); }
+    catch { console.warn('Filmarks 冷却记录未保存，当前进程仍使用内存中的状态。'); }
+  }
   private recordFailure(spec: Spec, key: string, error: unknown, received: boolean, retryMs: number) {
     const { provider } = spec, now = this.options.now().getTime();
     const failure = received ? 'parse' : error instanceof UpstreamError ? error.failure : 'network';
@@ -128,15 +144,21 @@ export class MultiRatingService {
     if (failure === 'parse') this.options.upstream.ratingIssue(spec.url, 'rating_parse_error');
     // A single bad mapping or response must not block unrelated titles. Only
     // repeated failures across distinct resources indicate a provider problem.
-    if (failure === 'parse' || failure === 'oversize' || typeof failure === 'number' && failure < 500 && failure !== 429) {
+    const denied = provider === 'filmarks' && failure === 403;
+    if (denied && this.filmarksBlockedUntil) {
+      // The first normal request after a block was rejected again. Release the rest of the queue.
+      retryMs = Math.max(retryMs, DAY);
+    } else if (failure === 'parse' || failure === 'oversize' || typeof failure === 'number' && failure < 500 && failure !== 429) {
       let streak = this.strikes.get(provider);
-      if (!streak || now - streak.since >= 60_000) {
-        streak = { since: now, keys: new Set() };
+      if (!streak || streak.denied !== denied || now - streak.since >= 60_000) {
+        streak = { since: now, keys: new Set(), denied };
         this.strikes.set(provider, streak);
       }
       streak.keys.add(key);
       if (streak.keys.size < 3) return;
+      if (denied) retryMs = Math.max(retryMs, 6 * HOUR);
     }
+    if (denied) this.setFilmarksCooldown(now + retryMs);
     this.strikes.delete(provider);
     this.providerFailures.set(provider, now + retryMs);
     // Release waiters immediately, even when another provider is next in line.
@@ -245,12 +267,14 @@ export class MultiRatingService {
         if (this.sqlite) source = this.sqlite.write(spec, source);
         else await this.options.store.write(key, spec.provider === 'filmarks' ? { ...source, filmarksCountsVersion: 1 } : source, fetchedAt);
       } catch { source.error = '评分已更新，但缓存未保存。'; }
+      if (spec.provider === 'filmarks' && this.filmarksBlockedUntil) this.setFilmarksCooldown(0);
       this.providerFailures.delete(spec.provider); this.strikes.delete(spec.provider);
       this.remember(key, { source, retryUntil: 0 }); return source;
     } catch (error) {
       // Never surface upstream HTML/JSON (or credentials) in error messages.
       const source = this.unavailable(spec, cached);
-      const retry = error instanceof UpstreamError && error.retryAt ? Math.max(60_000, error.retryAt - Date.now()) : 60_000;
+      const floor = spec.provider === 'filmarks' && error instanceof UpstreamError && error.failure === 403 ? HOUR : 60_000;
+      const retry = error instanceof UpstreamError && error.retryAt ? Math.max(floor, error.retryAt - Date.now()) : floor;
       this.recordFailure(spec, key, error, received, retry);
       this.remember(key, { source, retryUntil: this.options.now().getTime() + retry, needsRefresh }); return source;
     }

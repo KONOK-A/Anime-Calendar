@@ -11,6 +11,12 @@ defineEmits<{ retry: [] }>();
 const rows = computed(() => ratingSourceRows(props.summary, !!props.loading));
 const failed = computed(() => !!props.error || !!props.summary?.sources.some(source => source.status === 'unavailable' || source.status === 'ready' && source.error));
 const notes = computed(() => rows.value.filter(row => row.note));
+const errorMessage = computed(() => {
+  if (!props.summary?.count) return '评分加载失败，请重试。';
+  if (rows.value.some(row => row.expired)) return '已按当前可用的评分计算。';
+  if (props.summary.count === 1) return '综合评分暂不可用，先显示单站评分。';
+  return '评分更新失败，先显示之前的结果。';
+});
 </script>
 <template>
   <section class="rating-panel" aria-label="作品评分" :aria-busy="!!loading">
@@ -21,7 +27,7 @@ const notes = computed(() => rows.value.filter(row => row.note));
         <strong class="rating-source-score"><template v-if="row.scoreLabel.includes(' / ')">{{ row.scoreLabel.split(' / ')[0] }}<span class="rating-source-scale"> / {{ row.scoreLabel.split(' / ')[1] }}</span></template><template v-else>{{ row.scoreLabel }}</template></strong><span class="rating-source-votes">{{ row.votesLabel }}</span>
       </div>
     </div>
-    <p v-if="error" class="rating-load-error" role="status" :title="error">{{ summary?.count === 1 ? '综合评分暂不可用，先显示单站评分。' : summary?.count ? '评分更新失败，先显示之前的结果。' : '评分加载失败，请重试。' }}</p>
+    <p v-if="error" class="rating-load-error" role="status" :title="error">{{ errorMessage }}</p>
     <details class="rating-explanation">
       <summary @click="markDisclosureInput">评分说明</summary>
       <div class="detail-disclosure-copy">

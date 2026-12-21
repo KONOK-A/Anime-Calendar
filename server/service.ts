@@ -14,7 +14,7 @@ import { ArchiveIndex } from './archive.js';
 import { ratingTime, selectBangumiRating, type BangumiRatingSources } from './rating-policy.js';
 import { readAdditions, supplementCatalog, type Addition } from './catalog-supplement.js';
 import { instant, isRecord, normalizeCalendar, normalizeCatalog, parseNetworkRule, parseRule, safeUrl, type DuplicateEntries } from './normalize.js';
-import { dateKey, seasonFrom } from '../shared/schedule.js';
+import { dateKey, seasonFrom, seasonLabel } from '../shared/schedule.js';
 import { mergeStaff, normalizeCast, normalizeCharacterName, normalizeStaff } from './credits.js';
 import { UpstreamClient } from './upstream.js';
 import { ResourceCache, type ResourceValue } from './resources.js';
@@ -22,7 +22,7 @@ import { PosterError, PosterStore } from './posters.js';
 import { SeasonRatingService } from './season-ratings.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { MultiRatingService, type BangumiRatingState } from './multi-ratings.js';
-import { summarizeRatings, type RatingSummary } from '../shared/scores.js';
+import { expireFilmarks, summarizeRatings, type RatingSummary } from '../shared/scores.js';
 import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
 import { normalizeRatingLinks, reviewedRatingLink, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
@@ -610,31 +610,42 @@ export class AnimeService {
     return this.hasStreamingSource(season) && (this.streamingRetryAt.get(season) ?? 0) <= this.now().getTime() && (!fetchedAt || this.now().getTime() - Date.parse(fetchedAt) >= 24 * HOUR);
   }
   private async refreshStreaming(season: string, force: boolean) {
-    const quarter = Number(season.split('-')[1]);
+    const [year, quarter] = season.split('-').map(Number);
     const issue = 'streaming-' + season;
     if (force ? !this.hasStreamingSource(season) : !this.streamingDue(season)) return;
     const url = `https://www.video.unext.jp/season_anime/${['winter', 'spring', 'summer', 'autumn'][quarter - 1]}`;
+    const reportFailure = (reason: string) => {
+      this.streamingRetryAt.set(season, this.now().getTime() + HOUR);
+      this.issues.set(issue, `U-NEXT ${seasonLabel(season)}排期${reason}，保留已有参考。`);
+    };
+    let problem = '暂时无法获取';
     try {
       const response = await this.upstream.request(url, { background: true, headers: { accept: 'text/html' } });
-      const page = normalizeStreamingSchedulePage(response.bytes.toString('utf8'), url);
-      if (page.season !== season) {
-        if (season === seasonFrom(this.now().toISOString())) throw new Error('官方页面暂未切换到当前季度');
-        this.streamingRetryAt.set(season, this.now().getTime() + 24 * HOUR);
-        return;
+      problem = '解析失败';
+      const page = normalizeStreamingSchedulePage(response.bytes.toString('utf8'), url, season);
+      if (page.records === null) {
+        const now = this.now(), current = seasonFrom(now.toISOString());
+        const waiting = season > current && page.season === `${year - 1}-${quarter}` && !this.streamingFetchedAt.has(season);
+        if (season < current || waiting) {
+          // A prerelease check must not postpone the first check of the new quarter in Beijing.
+          const start = Date.UTC(year, (quarter - 1) * 3, 1) - 8 * HOUR;
+          const tomorrow = now.getTime() + 24 * HOUR;
+          this.streamingRetryAt.set(season, waiting ? Math.min(tomorrow, start) : tomorrow);
+          this.issues.delete(issue);
+          return;
+        }
+        return reportFailure(`未更新，官网显示的是 ${seasonLabel(page.season)}`);
       }
-      if (streamingPageShrank(this.streamingRecords, page.records)) {
-        this.streamingRetryAt.set(season, this.now().getTime() + HOUR);
-        this.issues.set(issue, '官方网络排期条目异常减少，当前保留已有参考。');
-        return;
-      }
+      if (streamingPageShrank(this.streamingRecords, page.records)) return reportFailure('条目异常减少');
       const at = this.now().toISOString();
       const records = mergeStreamingRecords(this.streamingPages.get(season) ?? [], page.records);
+      problem = '未能保存';
       await this.store.write(issue, { season, records }, at);
       this.streamingPages.set(season, records);
       this.streamingFetchedAt.set(season, at); this.streamingRetryAt.delete(season);
       this.issues.delete(issue);
       this.snapshot = null; this.statusVersion++;
-    } catch { this.streamingRetryAt.set(season, this.now().getTime() + HOUR); this.issues.set(issue, '官方网络排期暂未更新，当前保留已有参考。'); }
+    } catch { reportFailure(problem); }
   }
   private sourceIsDue(source: 'catalog' | 'calendar') { const value = this.sources[source]; return (!value.fetchedAt || this.now().getTime() - Date.parse(value.fetchedAt) >= 6 * HOUR) && (this.retries.get(source)?.at ?? 0) <= this.now().getTime(); }
   needsRefresh(): boolean {
@@ -667,8 +678,9 @@ export class AnimeService {
       const retryAfterMs = sources.some(source => source.status === 'unavailable' || source.error) && hints.length ? Math.min(...hints) : undefined;
       const revalidating = known.revalidating === true || pending || querying;
       const delay = revalidating ? this.ratingSources.confirmationDelay(item) : 0;
-      return { ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
-        ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) };
+      // A saved answer may cross the expiry boundary while another site is still responding.
+      return expireFilmarks({ ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
+        ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) }, this.now().getTime());
     };
     const scores = this.ratingSources.get(item, ratingState(this.knownRating(id), this.ratingMetadataPending.has(id)), confirm, Math.max(0, deadline - Date.now())).then(value => { returned = value; return value; }).finally(() => { querying = false; });
     const ready = confirm ? Promise.all([metadata, scores]).then(snapshot) : scores.then(snapshot);

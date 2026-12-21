@@ -26,13 +26,64 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
   expect(store.read).not.toHaveBeenCalled(); expect(store.write).not.toHaveBeenCalled();
 });
-function start(fetch: (url: string) => Promise<Response>) {
+function start(fetch: (url: string) => Promise<Response>, clock = () => now) {
   const upstream = new UpstreamClient(fetch); clients.push(upstream);
-  const service = new MultiRatingService({ db, store, upstream, now: () => now });
+  const service = new MultiRatingService({ db, store, upstream, now: clock });
   services.push(service);
   return service;
 }
 const film = () => new Response(`<link rel="canonical" href="${item.filmarksUrl}"><script type="application/ld+json">{"@type":"TVSeason","aggregateRating":{"ratingValue":3.6,"bestRating":5,"reviewCount":22}}</script>`);
+
+it('Filmarks 的 403 退避跨重启保留，到期只试一次，再被拒绝就延长至一天，成功后解除', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(now);
+    const hour = 3_600_000;
+    const work = (id: number) => ({ id: 'bgm:' + id, bangumiId: id, filmarksUrl: 'https://filmarks.com/animes/28/' + id });
+    const denied = vi.fn(async () => new Response(null, { status: 403 }));
+    const first = start(denied, () => new Date());
+    for (let id = 1; id <= 6; id++) await first.get(work(id), bangumi);
+    await vi.advanceTimersByTimeAsync(3000);
+    await first.drain();
+    expect(denied).toHaveBeenCalledTimes(3);
+    expect(first.peekKnown(work(6), bangumi).retryAfterMs).toBe(6 * hour);
+    first.close(); db.close();
+    db = openDatabase(join(dir, 'test.sqlite'));
+    const second = start(denied, () => new Date());
+    await vi.advanceTimersByTimeAsync(6 * hour - 1);
+    expect((await second.get(work(7), bangumi, true)).retryAfterMs).toBe(1);
+    expect(denied).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    for (let id = 8; id <= 12; id++) await second.get(work(id), bangumi);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(denied).toHaveBeenCalledTimes(4);
+    expect(second.peekKnown(work(13), bangumi).retryAfterMs).toBe(24 * hour - 5000);
+    await second.drain(); second.close();
+    await vi.advanceTimersByTimeAsync(24 * hour - 5000);
+    const recovered = start(async () => film(), () => new Date());
+    expect((await recovered.get(work(31), bangumi, true)).sources[2]).toMatchObject({ score: 3.6, votes: 22 });
+    expect(recovered.peekKnown(work(13), bangumi).retryAfterMs).toBeUndefined();
+    expect(db.prepare("SELECT count(*) n FROM sync_state WHERE source='filmarks'").get()?.n).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it('第七天到期立即排除旧分和人数，冷却和后台任务不让旧分复活，原始资料仍在', async () => {
+  const link = { ...item, externalIds: {} };
+  const old = new Date(+now - 7 * 86_400_000 + 1).toISOString();
+  db.prepare("INSERT INTO ratings VALUES('filmarks','28/31',4,20,'ready',?,'filmarks')").run(old);
+  const bg = { rating: { score: 6, total: 9, rank: null }, fetchedAt: now.toISOString() };
+  let clock = +now;
+  const denied = vi.fn(async () => new Response(null, { status: 403 }));
+  const service = start(denied, () => new Date(clock));
+  expect(await service.get(link, bg, true)).toMatchObject({ count: 2, score: 7, fetchedAt: old });
+  clock++;
+  for (const summary of [service.peekKnown(link, bg), await service.peek(link, bg), await service.get(link, bg, true)]) {
+    expect(summary).toMatchObject({ count: 1, score: 6, fetchedAt: bg.fetchedAt });
+    expect(summary.sources[2]).toMatchObject({ status: 'unavailable', score: null, votes: null, url: item.filmarksUrl, expired: true });
+  }
+  expect(denied).toHaveBeenCalledTimes(1);
+  expect(db.prepare("SELECT score,votes,fetched_at FROM ratings WHERE provider='filmarks'").get()).toEqual({ score: 4, votes: 20, fetched_at: old });
+});
 
 it('三站以关联 ID 持久化，重启后同关联复用、不同季隔离，不读取旧文件', async () => {
   const fetch = vi.fn(async (url: string) => {

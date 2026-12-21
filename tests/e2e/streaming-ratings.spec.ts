@@ -5,7 +5,7 @@ import type { RatingSummary } from '../../shared/scores';
 const sample: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-29T04:00:00Z', sources: [
   { provider: 'bangumi', score: 8, maxScore: 10, votes: 1234, url: 'https://bgm.tv/subject/1', fetchedAt: null, status: 'ready' },
   { provider: 'mal', score: 8.2, maxScore: 10, votes: 2345, url: 'https://myanimelist.net/anime/1', fetchedAt: null, status: 'ready' },
-  { provider: 'filmarks', score: 4.2, maxScore: 5, votes: 48, url: 'https://filmarks.com/animes/1/1', fetchedAt: null, status: 'ready' },
+  { provider: 'filmarks', score: 4.2, maxScore: 5, votes: 48, url: 'https://filmarks.com/animes/1/1', fetchedAt: '2026-10-29T04:00:00Z', status: 'ready' },
   { provider: 'anilist', score: 86, maxScore: 100, votes: 3456, url: 'https://anilist.co/anime/1', fetchedAt: null, status: 'ready' },
 ] };
 

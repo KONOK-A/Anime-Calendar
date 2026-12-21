@@ -23,9 +23,24 @@ export class ProviderRatings {
   private readonly lookup;
   private readonly save;
 
-  constructor(db: DatabaseSync) {
+  constructor(private readonly db: DatabaseSync) {
     this.lookup = db.prepare('SELECT score,votes,status,fetched_at,feed FROM ratings WHERE provider=? AND external_key=?');
     this.save = ratingWriter(db);
+  }
+
+  filmarksCooldown() {
+    const row = this.db.prepare("SELECT context_json FROM sync_state WHERE source='filmarks' AND scope='cooldown'").get();
+    const until = Number(row?.context_json);
+    return Number.isSafeInteger(until) && until > 0 ? until : 0;
+  }
+
+  saveFilmarksCooldown(now: number, until: number) {
+    if (!until) {
+      this.db.prepare("DELETE FROM sync_state WHERE source='filmarks' AND scope='cooldown'").run();
+      return;
+    }
+    this.db.prepare(`INSERT OR REPLACE INTO sync_state(source,scope,checked_at,accepted_count,last_error,context_json)
+      VALUES('filmarks','cooldown',?,0,'HTTP 403',?)`).run(new Date(now).toISOString(), String(until));
   }
 
   read({ provider, externalKey, link, maxScore }: ExternalRatingKey) {

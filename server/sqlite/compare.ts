@@ -42,7 +42,7 @@ async function jsonRatings(directory: string, local: LocalCatalog, at: Date) {
         archive: archiveRow ? { at: ratingTime(local.archive.publishedAt), rating: archiveRow.rating,
           historical: isHistorical(item, archiveRow.date, local.archive.publishedAt, local.snapshot.activeIds, local.snapshot.overrides) } : undefined,
       });
-      const { sources } = await service.peek(item, {
+      const { sources } = await service.peekStored(item, {
         rating: selected?.rating ?? null, fetchedAt: selected ? new Date(selected.at).toISOString() : null,
         fetchFailed: !selected,
       });

@@ -35,8 +35,14 @@ export function ratingSourceRows(summary: RatingSummary | null | undefined, load
   return ratingProviders.map(provider => {
     const info = providers[provider], actual = summary?.sources.find(source => source.provider === provider);
     const source: ProviderRating = actual ?? { provider, score: null, maxScore: info.maxScore, votes: null, url: null, fetchedAt: null, status: 'unavailable' };
+    if (source.expired) return { ...source, name: info.name, scoreLabel: '已过期', votesLabel: '未计入综合分',
+      note: '超过 7 天未更新，获取新评分后会重新计入综合分。' };
     const pending = loading && source.status === 'unavailable' && !source.error;
-    const note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 评分已关闭，不计入综合分。' : source.error || (!actual && !pending ? '暂时没有拿到这个站的评分。' : '');
+    let note = source.status === 'disabled' && provider === 'anilist' ? 'AniList 评分已关闭，不计入综合分。' : source.error || (!actual && !pending ? '暂时没有拿到这个站的评分。' : '');
+    if (provider === 'filmarks' && source.status === 'ready' && source.error && source.fetchedAt) {
+      const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' }).format(new Date(source.fetchedAt));
+      note = `更新失败，暂用 ${date} 的评分，最多保留 7 天。`;
+    }
     const score = source.score !== null && Number.isInteger(source.score) && source.maxScore !== 100 ? source.score.toFixed(1) : String(source.score);
     const scoreLabel = source.status === 'ready' && source.score !== null ? `${score} / ${source.maxScore}` : pending ? '加载中' : statuses[source.status];
     return { ...source, name: info.name, scoreLabel, votesLabel: source.votes === null ? '人数未知' : `${source.votes.toLocaleString('zh-CN')} 人评分`, note };

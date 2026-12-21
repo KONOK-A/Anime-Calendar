@@ -10,6 +10,23 @@ const flush = async () => { for (let index = 0; index < 30; index++) await Promi
 afterEach(() => vi.useRealTimers());
 
 describe('季度评分快照窗口继续复用进度', () => {
+  it('季度服务的已完成快照在冷却中跨过截止点也立即去掉 Filmarks 旧分', async () => {
+    vi.useFakeTimers();
+    const observed = new Date(Date.now() - 7 * 86_400_000 + 1).toISOString();
+    const value = summarizeRatings([
+      { provider: 'bangumi', score: 7, maxScore: 10, votes: 10, url: null, status: 'ready', fetchedAt: new Date().toISOString() },
+      { provider: 'filmarks', score: 4.5, maxScore: 5, votes: 20, url: 'https://filmarks.com/animes/1/2', status: 'ready', fetchedAt: observed, error: '更新失败' },
+    ]);
+    const read = vi.fn(async () => value);
+    const service = new SeasonRatingService(async id => detail(id), () => new Date(), { summary: read });
+    const list = items.slice(0, 1);
+    service.get('season', list); await service.drain();
+    expect(service.get('season', list).entries[0]?.summary?.score).toBe(8);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.get('season', list).entries[0]?.summary).toMatchObject({ count: 1, score: 7 });
+    expect(read).toHaveBeenCalledTimes(1);
+    service.close();
+  });
   it('首次摘要尚未返回的metadata不提前算入完整可发布快照', async () => {
     vi.useFakeTimers(); let release!: () => void;
     const service = new SeasonRatingService(async id => detail(id), () => new Date(), { summary: async id => {

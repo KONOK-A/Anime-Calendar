@@ -187,6 +187,82 @@ describe('官方网络排期跨季与快照边界', () => {
     expect(service.status().warnings.join()).not.toContain('未保存');
   });
 
+  it('下季预读遇到去年同季页面时不解析旧正文、不报警、不写入，并在一天后重新检查', async () => {
+    const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    let checks = 0;
+    const service = await start(fixture, time, async url => {
+      if (url.includes('bangumi-data')) return Response.json(fixture.source);
+      if (url.includes('bgm.tv')) return Response.json(fixture.active);
+      if (url === officialUrl('autumn')) return new Response(autumnHtml);
+      if (url !== officialUrl('winter')) throw Error('Unexpected URL');
+      return new Response(++checks === 1 ? '<title>2026年冬アニメ</title>' : winterHtml.replace('23:00更新', '23:00 更新'));
+    }, true);
+    const before = service.status().warnings;
+    await service.refresh('stale');
+    expect(service.status().warnings).toEqual(before);
+    expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    expect(service.item('bgm:3')?.networkAiring).toBeUndefined();
+    const db = new DatabaseSync(join(fixture.directory, databaseName), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT 1 FROM sync_state WHERE source='streaming' AND scope='2027-1'").get()).toBeUndefined();
+    } finally { db.close(); }
+    await expect(readFile(join(fixture.directory, 'streaming-2027-1.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    time.value = '2026-12-21T23:59:59Z';
+    await service.refresh('stale');
+    expect(checks).toBe(1);
+    time.value = '2026-12-22T00:00:00Z';
+    await service.refresh('stale');
+    expect(checks).toBe(2);
+    expect(service.item('bgm:3')?.rule.anchor).toBe('2027-01-04T14:00:00.000Z');
+  });
+
+  it('预读等待不跨过北京时间换季点，当季官网年份仍旧时保留告警', async () => {
+    const time = { value: '2026-12-31T15:55:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    const oldWinter = winterHtml.replace('2027年', '2026年').replace('1/4', '1/5');
+    let checks = 0;
+    const service = await start(fixture, time, async () => { checks++; return new Response(oldWinter); }, true);
+    await service.refresh('stale');
+    expect(service.needsRefresh()).toBe(false);
+    expect(service.status().warnings.join()).not.toContain('保留已有参考');
+    time.value = '2026-12-31T16:00:00Z';
+    expect(service.needsRefresh()).toBe(true);
+    await service.refresh('stale');
+    expect(checks).toBe(2);
+    expect(service.status().warnings.join()).toContain('U-NEXT 2027 年冬季排期未更新，官网显示的是 2026 年冬季，保留已有参考');
+    expect(service.item('bgm:3')?.networkAiring).toBeUndefined();
+  });
+
+  it('已发布过的下季排期退回去年时仍报警，原排期继续可用', async () => {
+    const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    const page = normalizeStreamingSchedulePage(winterHtml, officialUrl('winter'));
+    await fixture.store.write('streaming-2027-1', page, '2026-12-20T00:00:00Z');
+    const service = await start(fixture, time, async () => new Response('<title>2026年冬アニメ</title>'), true);
+    await service.refresh('stale');
+    expect(service.status().warnings.join()).toContain('U-NEXT 2027 年冬季排期未更新');
+    expect(service.item('bgm:3')?.rule.anchor).toBe('2027-01-04T14:00:00.000Z');
+  });
+
+  it('预读目标季度的空页面和网络故障仍报警，确认官网尚未换年后解除旧告警', async () => {
+    const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
+    await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
+    const pages = [new Response(null, { status: 400 }), new Response('<title>2027年冬アニメ</title>'),
+      new Response('<title>未知页面</title>'), new Response(autumnHtml), new Response('<title>2026年冬アニメ</title>')];
+    const service = await start(fixture, time, async () => pages.shift()!, true);
+    const reasons = ['暂时无法获取', '解析失败', '解析失败', '未更新', ''];
+    for (const [hour, reason] of reasons.entries()) {
+      time.value = '2026-12-21T0' + hour + ':00:00Z';
+      await service.refresh('stale');
+      const warnings = service.status().warnings.filter(w => w.includes('保留已有参考'));
+      if (reason) expect(warnings).toEqual([expect.stringContaining('U-NEXT 2027 年冬季排期' + reason)]);
+      else expect(warnings).toHaveLength(0);
+    }
+    expect(pages).toHaveLength(0);
+    expect(service.needsRefresh()).toBe(false);
+  });
+
   it('跨年前为未入在播名单的下季新作预读官网，并且只展示已知的资料', async () => {
     const time = { value: '2026-12-21T00:00:00Z' }, fixture = await setup(time.value, { ids: [1] });
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);

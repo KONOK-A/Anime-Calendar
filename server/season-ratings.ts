@@ -1,5 +1,5 @@
 import type { Anime, AnimeDetail, SeasonRatingEntry, SeasonRatings } from '../shared/types.js';
-import { validRating } from '../shared/ratings.js';
+import { expireSeasonRatings, validRating } from '../shared/ratings.js';
 import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
 type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'> & { archiveUntil?: number };
 export interface SeasonRatingOptions { budgetMs?: number; summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>; revision?: () => number }
@@ -47,7 +47,7 @@ export class SeasonRatingService {
       if (finalOnly && previous.task && previous.view.status === 'loading') return null;
       const progressed = previous.view.status === 'partial' && (previous.progress !== previous.publishedProgress || this.options.revision && previous.revision !== this.options.revision());
       // A poll consumes the completed window. Only a new load should start another one.
-      if (previous.task || previous.until > this.now().getTime() && (finalOnly || !progressed)) return structuredClone(previous.view);
+      if (previous.task || previous.until > this.now().getTime() && (finalOnly || !progressed)) return structuredClone(expireSeasonRatings(previous.view, now));
     }
     const reusable = previous?.signature === signature ? previous : undefined;
     if (ids.length && (!reusable || !this.active.has(reusable)) && this.active.size >= 8) throw Object.assign(new Error('评分任务较多，请稍后重试。'), { statusCode: 503 });
@@ -63,7 +63,7 @@ export class SeasonRatingService {
       job.task = task; this.pending.add(task);
     }
     while (this.jobs.size > 8) { const oldest = [...this.jobs].find(([key, value]) => key !== season && !value.task && !value.work); if (!oldest) break; this.jobs.delete(oldest[0]); }
-    return structuredClone(view);
+    return structuredClone(expireSeasonRatings(view, now));
   }
   private async fill(job: Job, items: Anime[]) {
     const entries = job.entries, view = job.view, previousWork = job.work; let sealed = false;
@@ -82,7 +82,7 @@ export class SeasonRatingService {
       try {
         const response = await this.options.summary(entry.id, job.details.get(entry.id)?.value);
         if (!validRatingSummary(response)) throw new Error('评分摘要暂不可用');
-        const summary = retainUnavailableRatings(response, entry.summary);
+        const summary = retainUnavailableRatings(response, entry.summary, this.now().getTime());
         const failed = summary.sources.some(source => source.status !== 'disabled' && source.status !== 'unlinked' && (!!source.error || source.status === 'unavailable' && !summary.revalidating));
         return { ...entry, summary, fetchedAt: summary.fetchedAt ?? entry.fetchedAt, error: failed ? '部分评分来源暂不可用。' : null };
       } catch { return { ...entry, ...(entry.summary ? { summary: { ...entry.summary, revalidating: false } } : {}), error: '综合评分暂不可用。' }; }

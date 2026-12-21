@@ -19,6 +19,22 @@ async function setup(fetcher: (url: string, init?: RequestInit) => Promise<Respo
   return { service, store, upstream, dir, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('跨站评分缓存服务', () => {
+  it('单部 Filmarks 403 仅限制该条目一小时，穿插解析错误不能触发长冷却', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async (url: string) => url.endsWith('/2') ? new Response('bad') : new Response(null, { status: 403 }));
+    const { service } = await setup(fetcher, { now: () => new Date(), filmarksLink: row => ({ seriesId: 9, seasonId: row.bangumiId! }) });
+    const work = (id: number) => ({ id: 'bgm:' + id, bangumiId: id });
+    expect((await service.get(work(1), bgm, true)).retryAfterMs).toBe(3_600_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await service.get(work(1), bgm, true)).retryAfterMs).toBe(3_540_000);
+    await service.get(work(2), bgm, true);
+    for (const id of [3, 4, 5]) {
+      await vi.advanceTimersByTimeAsync(1500);
+      await service.get(work(id), bgm, true);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(service.peekKnown(work(6), bgm).retryAfterMs).toBe(6 * 3_600_000);
+  });
   it('站点进入冷却后立即释放该站的排队任务，不等待其他站的慢响应', async () => {
     vi.useFakeTimers();
     let rejectFilm!: () => void, releaseMal!: () => void;
@@ -60,14 +76,15 @@ describe('跨站评分缓存服务', () => {
     const stale = await service.get({ ...anime(8), externalIds: { mal: 123 } }, bgm, true);
     expect(stale.sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.5, error: expect.any(String) });
     expect(stale.sources.find(source => source.provider === 'mal')).toMatchObject({ score: 8 });
-    expect(stale.retryAfterMs).toBe(58_000);
+    const cooldown = failure === '403' ? 6 * 3_600_000 : 60_000;
+    expect(stale.retryAfterMs).toBe(cooldown - 2000);
     expect((await service.get(anime(9), bgm)).revalidating).not.toBe(true);
     expect(requests).toBe(3);
-    expect(events.filter(event => event.event === 'rating_cooldown')).toEqual([{ event: 'rating_cooldown', source: 'filmarks.com', retryMs: 60_000 }]);
+    expect(events.filter(event => event.event === 'rating_cooldown')).toEqual([{ event: 'rating_cooldown', source: 'filmarks.com', retryMs: cooldown }]);
     if (failure === 'parse') expect(events.filter(event => event.event === 'rating_parse_error')).toHaveLength(3);
     expect(JSON.stringify(events)).not.toContain('invalid fixture');
     recovering = true;
-    await vi.advanceTimersByTimeAsync(58_000);
+    await vi.advanceTimersByTimeAsync(cooldown - 2000);
     expect((await service.get(anime(9), bgm, true)).sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 4, status: 'ready' });
     expect(requests).toBe(4);
   });

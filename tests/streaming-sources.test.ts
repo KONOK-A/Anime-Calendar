@@ -19,6 +19,16 @@ function base(title: string, begin = '2026-10-04T07:30:00Z') {
 }
 
 describe('官方网络常规排期', () => {
+  it.each([' ', '　', '&nbsp;', '\n'])('更新时间与「更新」之间允许空白 %j，不放宽首播日和星期校验', space => {
+    const winter = '<title>2027年冬アニメ</title><div id="winter_monday"></div>'
+      + '<p class="x__lead">1/4配信開始 以降24:30' + space + '更新★</p><h4>冬の作品</h4>'
+      + '<p class="x__lead">1/4配信開始 以降毎週火曜23:00 更新</p><h4>曜日違い</h4>'
+      + '<p class="x__lead">1/4配信開始 以降23:00 予定</p><h4>未確定</h4>';
+    const page = normalizeStreamingSchedulePage(winter, 'https://www.video.unext.jp/season_anime/winter');
+    expect(page.records).toHaveLength(1);
+    expect(page.records[0]).toMatchObject({ title: '冬の作品', premiereAt: null, rule: { anchor: '2027-01-11T15:30:00.000Z' } });
+  });
+
   it('从年份和星期段解析JST，采用普通网络后发时刻并保留原放送', () => {
     const page = normalizeStreamingSchedulePage(html);
     expect(page.season).toBe('2026-4');

@@ -10,7 +10,7 @@ import { DataCache, type CachedData } from './data-cache';
 import { isAnimeDetail, isCatalogView, isCurrentCatalogView } from './data-validation';
 import { catalogRequests, type CatalogRequest } from './catalog-requests';
 import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from './season-ratings';
-import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
+import { expireFilmarks, retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
 import { createWatchCatalog, watchReferenceEvents, watchWeekRequests } from './watchlist/catalog';
 import { useWatchLibrary } from './watchlist/library';
 import { watchTitle } from './watchlist/model';
@@ -61,7 +61,16 @@ export function createAppState() {
   let currentRoute = window.location.hash || '#/weekly', signature = '', viewVersion = 0, disposed = false, initialized = false;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let polling = false;
-  function syncClock() { if (!globalThis.document?.hidden) now.value = new Date().toISOString(); }
+  function syncClock() {
+    if (globalThis.document?.hidden) return;
+    const time = Date.now();
+    now.value = new Date(time).toISOString();
+    for (const [id, summary] of ratingSummaries) {
+      const current = expireFilmarks(summary, time);
+      if (current !== summary) ratingSummaries.set(id, current);
+    }
+    seasonRatings.expire(time);
+  }
   const clock = setInterval(syncClock, 60_000);
   globalThis.document?.addEventListener?.('visibilitychange', syncClock);
   onUnmounted(() => globalThis.document?.removeEventListener?.('visibilitychange', syncClock));
@@ -391,7 +400,9 @@ export function createAppState() {
     const item = ratingItem(id), identity = ratingItemIdentity(item), pending = pendingRatings.get(id);
     if (pending?.identity === identity && !pending.controller.signal.aborted) return pending.task;
     pending?.controller.abort('rating-identity-changed');
-    const known = ratingSummaries.get(id);
+    const stored = ratingSummaries.get(id);
+    const known = stored && expireFilmarks(stored, Date.now());
+    if (known && known !== stored) ratingSummaries.set(id, known);
     if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable' || source.error)) return Promise.resolve();
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
     ratingsLoading.add(id); ratingErrors.delete(id);
@@ -400,8 +411,9 @@ export function createAppState() {
     const apply = (value: unknown) => {
       if (!isAnimeRatings(value) || value.id !== id) throw new Error('数据异常，请刷新重试');
       if (!current()) return value;
-      const data = retainUnavailableRatings(value, ratingSummaries.get(id));
-      if (data !== value) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
+      const incoming = expireFilmarks(value, Date.now());
+      const data = retainUnavailableRatings(incoming, ratingSummaries.get(id));
+      if (data !== incoming) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
       const saved = { ...data, revalidating: false }; delete saved.retryAfterMs; delete saved.confirmAfterMs;
       void cache.write('ratings', id, saved, null);
@@ -410,7 +422,12 @@ export function createAppState() {
     const task = (async () => {
       const cached = await cache.read('ratings', id, (value): value is AnimeRatings => isAnimeRatings(value) && ratingMatchesItem(value, item));
       if (!current()) return;
-      if (cached && !ratingSummaries.has(id)) { const restored = { ...cached.data, revalidating: false }; delete restored.retryAfterMs; ratingSummaries.set(id, restored); ratingIdentities.set(id, identity); }
+      if (cached && !ratingSummaries.has(id)) {
+        const restored = { ...cached.data, revalidating: false };
+        delete restored.retryAfterMs;
+        ratingSummaries.set(id, expireFilmarks(restored, Date.now()));
+        ratingIdentities.set(id, identity);
+      }
       let latest = apply(await json(`/api/anime/${encodeURIComponent(id)}/ratings`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]) }));
       let nextConfirmation = Date.now(), interval = 1000;
       while (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) {

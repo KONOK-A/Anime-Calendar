@@ -75,7 +75,7 @@ describe('按需季度评分摘要', () => {
   });
   it('先发布整季可用综合分，来源更新以完整快照一起替换', async () => {
     vi.useFakeTimers(); const calls = new Map<string, number>(), releases = new Map<string, () => void>();
-    const service = new SeasonRatingService(async id => detail(id), () => new Date(), { summary: async id => {
+    const service = new SeasonRatingService(async id => detail(id), () => new Date('2026-10-30T00:00:00Z'), { summary: async id => {
       const count = (calls.get(id) ?? 0) + 1; calls.set(id, count);
       if (count === 1) return summary(id === 'bgm:1' ? 6 : 7, true);
       await new Promise<void>(resolve => releases.set(id, resolve)); return summary(id === 'bgm:1' ? 9 : 8);
@@ -90,12 +90,12 @@ describe('按需季度评分摘要', () => {
   });
   it('禁用或未关联的缺源不阻塞完成，未知人数的有效分仍保留', async () => {
     const value = summary(8.6); value.sources.push({ provider: 'anilist', score: null, maxScore: 100, votes: null, url: null, fetchedAt: null, status: 'disabled' });
-    const service = new SeasonRatingService(async id => detail(id), () => new Date(), { summary: async () => value });
+    const service = new SeasonRatingService(async id => detail(id), () => new Date('2026-10-30T00:00:00Z'), { summary: async () => value });
     service.get('2026-4', items.slice(0, 1)); await service.drain();
     expect(service.get('2026-4', items.slice(0, 1))).toMatchObject({ status: 'ready', entries: [expect.objectContaining({ summary: expect.objectContaining({ score: 8.6, count: 1 }), error: null })] });
   });
   it('预算结束保留完整综合分快照，后台未完成允许稍后重试', async () => {
-    const service = new SeasonRatingService(async id => detail(id), () => new Date(), { budgetMs: 20, summary: async () => summary(8.6, true) });
+    const service = new SeasonRatingService(async id => detail(id), () => new Date('2026-10-30T00:00:00Z'), { budgetMs: 20, summary: async () => summary(8.6, true) });
     service.get('2026-4', items.slice(0, 1)); await new Promise(resolve => setTimeout(resolve, 30));
     expect(service.get('2026-4', items.slice(0, 1))).toMatchObject({ status: 'partial', processed: 1, entries: [expect.objectContaining({ summary: expect.objectContaining({ score: 8.6 }), error: expect.any(String) })] });
     service.close(); await service.drain();

@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import type { Anime, SeasonRatingEntry, SeasonRatings } from '../shared/types';
-import { isSeasonRatings, validRating } from '../shared/ratings';
+import { expireSeasonRatings, isSeasonRatings, validRating } from '../shared/ratings';
 import type { DataCache } from './data-cache';
 import { retainUnavailableRatings, type RatingSummary } from '../shared/scores';
 
@@ -25,11 +25,15 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
   const matches = (data: SeasonRatings, season: string, ids: string[]) => data.scope.season === season && data.ids.length === ids.length && [...data.ids].sort().join(',') === ids.join(',');
   const complete = (data: SeasonRatings) => data.entries.length === data.total && (data.status !== 'loading' || data.processed === data.total) && data.updatedAt !== null;
   const scored = (entry: SeasonRatingEntry | undefined) => entry?.summary !== undefined ? entry.summary.score !== null : validRating(entry?.rating);
+  function expire(now: number) {
+    if (snapshot.value) snapshot.value = expireSeasonRatings(snapshot.value, now);
+  }
   function cancel(owner?: object) {
     if (owner) { owners.delete(owner); if (owners.size) return; } else owners.clear();
     version++; controller?.abort('cancelled'); controller = undefined; signature = ''; loading.value = false;
   }
   function load(season: string, requestedIds: string[], owner: object = defaultOwner, items: readonly RatingItem[] = []): Promise<void> {
+    expire(Date.now());
     const ids = [...requestedIds].sort(), key = `ratings:${season}`, byId = new Map(items.map(item => [item.id, item]));
     const wanted = `${key}|${ids.map(id => ratingItemIdentity(byId.get(id) ?? { id })).join(',')}`;
     if (signature === wanted && loading.value) { owners.add(owner); return readyPromise; }
@@ -43,7 +47,10 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
     void (async () => {
       const stored = await cache.read('views', key, (value): value is SeasonRatings => isSeasonRatings(value) && value.entries.every(entry => ratingMatchesItem(entry.summary, byId.get(entry.id))));
       if (!current()) return;
-      if (stored && complete(stored.data) && matches(stored.data, season, ids) && (!snapshot.value?.updatedAt || !stored.data.updatedAt || Date.parse(stored.data.updatedAt) >= Date.parse(snapshot.value.updatedAt))) { snapshot.value = stored.data; snapshotSignature = wanted; settle(); }
+      if (stored && complete(stored.data) && matches(stored.data, season, ids) && (!snapshot.value?.updatedAt || !stored.data.updatedAt || Date.parse(stored.data.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
+        snapshot.value = expireSeasonRatings(stored.data, Date.now());
+        snapshotSignature = wanted; settle();
+      }
       // After the first usable ranking only the final update can change the UI.
       let finalOnly = false, delay = 0;
       while (current()) {
@@ -77,7 +84,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
             const summary = retainUnavailableRatings(entry.summary, previous.summary);
             return summary === entry.summary ? entry : { ...entry, summary, fetchedAt: summary.fetchedAt };
           });
-          snapshot.value = { ...value, entries };
+          snapshot.value = expireSeasonRatings({ ...value, entries }, Date.now());
           snapshotSignature = wanted;
           void cache.write('views', key, snapshot.value, null); settle();
         }
@@ -90,5 +97,5 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
     }).finally(() => { clearTimeout(limit); if (round === version) loading.value = false; settle(); });
     return readyPromise;
   }
-  return { snapshot, loading, error, progress, load, cancel };
+  return { snapshot, loading, error, progress, load, cancel, expire };
 }

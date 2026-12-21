@@ -10,6 +10,15 @@ const summary: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-30T00
 ] };
 
 describe('跨页面评分展示', () => {
+  it('Filmarks 短时回退说明上次更新时间，到期后不再展示日期、分数或人数', () => {
+    const film = { ...summary.sources[2]!, fetchedAt: '2026-10-30T18:00:00Z', error: '暂时不可用' };
+    const cached = ratingSourceRows({ ...summary, sources: [film] })[2]!;
+    expect(cached.note).toMatch(/10月31日.*7 天/);
+    const expired = ratingSourceRows({ ...summary, sources: [
+      { ...film, fetchedAt: null, expired: true, score: null, votes: null, status: 'unavailable' },
+    ] })[2]!;
+    expect(expired).toMatchObject({ scoreLabel: '已过期', votesLabel: '未计入综合分', url: film.url });
+  });
   it('等待外站队列期间可显示先到的详情分，保留其他站点状态，不覆盖已确认无分', () => {
     const url = 'https://bgm.tv/subject/1', rating = { score: 7.8, total: 20, rank: null };
     const pending: RatingSummary = { score: null, count: 0, fetchedAt: null, revalidating: true, confirmAfterMs: 20_000,

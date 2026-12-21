@@ -79,12 +79,16 @@ export function mergeStreamingRecords(...collections: readonly StreamingSchedule
 }
 
 /** Parse only the publisher's explicit recurring release text, never a listing date alone. */
-export function normalizeStreamingSchedulePage(input: unknown, sourceUrl = STREAMING_SOURCE_URL): StreamingSchedulePage {
+export function normalizeStreamingSchedulePage(input: unknown, sourceUrl?: string): StreamingSchedulePage;
+export function normalizeStreamingSchedulePage(input: unknown, sourceUrl: string, expectedSeason: string): StreamingSchedulePage | { season: string; records: null };
+export function normalizeStreamingSchedulePage(input: unknown, sourceUrl = STREAMING_SOURCE_URL, expectedSeason?: string) {
   if (typeof input !== 'string' || !/^https:\/\/(?:www\.)?video\.unext\.jp\/season_anime\/(?:autumn|winter|spring|summer)$/.test(sourceUrl)) throw new Error('官方网络排期来源无效');
   const heading = content(input.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '');
   const seasonMatch = heading.match(/(20\d{2})年([冬春夏秋])アニメ/);
   if (!seasonMatch) throw new Error('官方网络排期缺少明确季度，旧数据已保留');
   const year = Number(seasonMatch[1]), season = `${year}-${'冬春夏秋'.indexOf(seasonMatch[2]!) + 1}`;
+  // The same URL is reused every year. Never interpret another season's body as this one's.
+  if (expectedSeason !== undefined && season !== expectedSeason) return { season, records: null };
   const records: StreamingScheduleRecord[] = [];
   // Ignore Next.js hydration copies: the visible headings carry the weekday context.
   const visible = input.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
@@ -94,7 +98,7 @@ export function normalizeStreamingSchedulePage(input: unknown, sourceUrl = STREA
     const sectionHtml = visible.slice(section.index! + section[0].length, sections[index + 1]?.index ?? visible.length);
     for (const match of sectionHtml.matchAll(/<p\b[^>]*class="[^"]*lead[^"]*"[^>]*>([\s\S]*?)<\/p>\s*<h4\b[^>]*>([\s\S]*?)<\/h4>/g)) {
       const note = content(match[1]!), title = content(match[2]!);
-      const timing = note.match(/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?配信開始\s*以降(?:毎週([日月火水木金土])曜)?(\d{1,2}):(\d{2})更新/);
+      const timing = note.match(/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?配信開始\s*以降(?:毎週([日月火水木金土])曜)?(\d{1,2}):(\d{2})\s*更新/);
       if (!timing || !title) continue;
       const month = Number(timing[1]), day = Number(timing[2]), hour = Number(timing[6]), minute = Number(timing[7]);
       const initialHour = timing[3] === undefined ? hour : Number(timing[3]), initialMinute = timing[4] === undefined ? minute : Number(timing[4]);
