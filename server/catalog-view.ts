@@ -25,6 +25,13 @@ export function catalogTimeEpoch(snapshot: CatalogSnapshot, now: string): number
   return low;
 }
 
+export function catalogIds(raw: unknown, limit: number) {
+  if (typeof raw !== 'string') throw new Error('查询参数无效');
+  const ids = raw ? raw.split(',') : [];
+  if (ids.length > limit || ids.some(id => id.length >= 120 || !/^(bgm:\d+|bd:[\w-]+)$/.test(id))) throw new Error(`每批最多查询${limit}个有效作品ID`);
+  return [...new Set(ids)];
+}
+
 export function catalogScope(type: CatalogScope['type'], query: Record<string, unknown>, now: string): CatalogScope {
   const read = (name: string) => { const value = query[name]; if (value !== undefined && typeof value !== 'string') throw new Error('查询参数无效'); return value as string | undefined; };
   if (type === 'weekly') {
@@ -40,9 +47,7 @@ export function catalogScope(type: CatalogScope['type'], query: Record<string, u
     if (!/^\d{4}-[1-4]$/.test(season)) throw new Error('季度参数无效');
     return { type, season, key: `season:${season}` };
   }
-  const raw = read('ids') ?? '', ids = raw ? raw.split(',') : [];
-  if (ids.length > 50 || ids.some(id => id.length >= 120 || !/^(bgm:\d+|bd:[\w-]+)$/.test(id))) throw new Error('每批最多查询50个有效作品ID');
-  const unique = [...new Set(ids)].sort();
+  const unique = catalogIds(read('ids') ?? '', 50).sort();
   return { type, ids: unique, key: `items:${unique.join(',')}` };
 }
 

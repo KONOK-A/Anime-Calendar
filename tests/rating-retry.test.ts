@@ -35,10 +35,34 @@ describe('评分暂态重试提示', () => {
     expect((await service.get(row(2), bgm, false, undefined, true)).revalidating).toBe(true);
     expect((await service.get(row(25), bgm)).revalidating).toBe(true);
     expect(service.confirmationDelay(row(1))).toBe(0);
-    expect(service.confirmationDelay(row(25))).toBe(24 * 1100);
+    expect(service.confirmationDelay(row(25))).toBe(1100);
+    expect(service.confirmationDelay(row(24))).toBe(24 * 1100);
     expect(service.confirmationDelay(row(26))).toBe(0);
     await vi.advanceTimersByTimeAsync(300);
-    expect(service.confirmationDelay(row(25))).toBe(24 * 1100 - 300);
+    expect(service.confirmationDelay(row(25))).toBe(1100 - 300);
+    expect(service.confirmationDelay(row(24))).toBe(24 * 1100 - 300);
+  });
+  it('提优已排队的作品，保留同级先后顺序，重复查看或只读查询不插队', async () => {
+    vi.useFakeTimers();
+    const ids: number[] = [];
+    const { service } = await setup(async url => {
+      const id = Number(url.split('/').at(-1)); ids.push(id);
+      return page(id);
+    });
+    const row = (id: number) => ({ ...item, id: `bgm:${id}`, externalIds: { mal: id } });
+    for (const id of [1, 2, 3, 4]) await service.get(row(id), bgm, false, undefined, true);
+    await service.get(row(5), bgm);
+    await service.get(row(4), bgm);
+    await service.get(row(5), bgm);
+    await service.peek(row(3), bgm);
+    expect(service.confirmationDelay(row(4))).toBe(2 * 1100);
+    for (const id of [1, 5, 4, 2, 3]) {
+      await service.get(row(id), bgm, true, undefined, true);
+      expect(ids.at(-1)).toBe(id);
+      await vi.advanceTimersByTimeAsync(1100);
+    }
+    await service.drain();
+    expect(ids).toEqual([1, 5, 4, 2, 3]);
   });
   it('多站任务取最长的预计排队时间，尚未启动的站点从当前计时', async () => {
     vi.useFakeTimers();

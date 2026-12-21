@@ -3,7 +3,7 @@ import type { AnimeService } from './service.js';
 import { basename } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { catalogRevision, catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
+import { catalogIds, catalogRevision, catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
 import { searchCatalog } from './catalog-search.js';
 import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search.js';
 import { PosterError } from './posters.js';
@@ -46,6 +46,15 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     if (!catalog) { res.status(503).json({ error: '番剧数据还在准备中，请稍后再试。' }); return; }
     res.json(searchCatalog(catalog.items, q, Number(page)));
   });
+  app.get('/api/ratings', async (req, res) => {
+    let ids: string[];
+    try {
+      ids = catalogIds(req.query.ids, 24);
+      if (!ids.length) throw new Error();
+    } catch { res.status(400).json({ error: '每批请提供 1 至 24 个有效作品 ID。' }); return; }
+    if (!service.catalog()) { res.status(503).json({ error: '番剧数据还在准备中，请稍后再试。' }); return; }
+    res.json(await service.cardRatings(ids));
+  });
   app.get('/api/catalog/ratings', (req, res) => {
     let season: string;
     try { const scope = catalogScope('season', req.query, new Date().toISOString()); if (scope.type !== 'season') throw new Error(); season = scope.season; }
@@ -61,7 +70,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   });
   app.get('/media/posters/:id/:size', async (req, res) => {
     try {
-      const data = await service.posters.get(req.params.id, req.params.size);
+      const data = await service.posters.get(req.params.id, req.params.size, req.query.upgrade === '1');
       res.setHeader('Cache-Control', data.cache === 'memory' ? 'no-store' : data.cache === 'stale' ? 'public, max-age=30' : 'public, max-age=86400');
       res.setHeader('ETag', data.etag); res.setHeader('X-Cache', data.cache); res.setHeader('X-Content-Type-Options', 'nosniff');
       if (req.headers['if-none-match']?.split(',').some(value => value.trim().replace(/^W\//, '') === data.etag || value.trim() === '*')) { res.status(304).end(); return; }

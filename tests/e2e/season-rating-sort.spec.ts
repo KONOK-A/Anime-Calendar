@@ -1,6 +1,31 @@
 import { expect, test } from '@playwright/test';
 import type { SeasonRatings } from '../../shared/types';
 test.beforeEach(async ({ page }) => { await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') }); });
+test('季度首屏合并可见卡片请求，先显示缓存分，站点冷却期间不逐部轮询', async ({ page }) => {
+  const batches: string[][] = [], singles: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/anime/') && path.endsWith('/ratings')) singles.push(path);
+  });
+  await page.route('**/api/ratings?ids=*', route => {
+    const ids = new URL(route.request().url()).searchParams.get('ids')!.split(',');
+    batches.push(ids);
+    return route.fulfill({ json: ids.map(id => ({
+      id, score: 8.4, count: 1, fetchedAt: '2026-10-29T04:00:00Z', retryAfterMs: 60_000,
+      sources: [{ provider: 'bangumi', score: 8.4, maxScore: 10, votes: 100, url: 'https://bgm.tv/subject/' + id.slice(4), fetchedAt: '2026-10-29T04:00:00Z', status: 'ready' }],
+    })) });
+  });
+  await page.goto('/#/season/2025/4');
+  const card = page.locator('.catalog-page .anime-card').first();
+  await expect(card.locator('.rating-badge-score')).toHaveText('8.4', { timeout: 2000 });
+  await page.clock.fastForward(61_000);
+  expect(singles).toEqual([]);
+  expect(batches.length).toBeLessThanOrEqual(2);
+  expect(batches.flat().length).toBeGreaterThan(1);
+  expect(batches.flat().length).toBeLessThan(24);
+  expect(new Set(batches.flat()).size).toBe(batches.flat().length);
+});
+
 test('季度评分：默认首播不额外取整季评分，切换后最高分从第二页进入第一页', async ({ page }) => {
   const requests: string[] = []; page.on('request', request => requests.push(new URL(request.url()).pathname));
   await page.goto('/#/season/2025/4');
@@ -116,9 +141,11 @@ test('季度评分：浅深主题及手机下拉与卡片不横向溢出，旧�
 test('筛掉的卡片停止后台确认，重新显示时补齐评分', async ({ page }) => {
   const id = 'bgm:1000';
   let calls = 0, restored = false;
-  await page.route(/\/api\/anime\/bgm(?:%3A|:)1000\/ratings(?:\?.*)?$/, route => {
-    calls++;
-    return route.fulfill({ json: { id, score: null, count: 0, sources: [], fetchedAt: null, revalidating: !restored, ...(!restored ? { confirmAfterMs: 5000 } : {}) } });
+  await page.route('**/api/ratings?ids=*', route => {
+    const ids = new URL(route.request().url()).searchParams.get('ids')!.split(',');
+    if (ids.includes(id)) calls++;
+    return route.fulfill({ json: ids.map(key => ({ id: key, score: null, count: 0, sources: [], fetchedAt: null,
+      revalidating: key === id && !restored, ...(key === id && !restored ? { confirmAfterMs: 5000 } : {}) })) });
   });
   await page.goto('/#/season/2025/4');
   const card = page.locator('.catalog-page [data-anime-id="bgm:1000"]');

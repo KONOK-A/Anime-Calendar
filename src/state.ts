@@ -10,12 +10,14 @@ import { DataCache, type CachedData } from './data-cache';
 import { isAnimeDetail, isCatalogView, isCurrentCatalogView } from './data-validation';
 import { catalogRequests, type CatalogRequest } from './catalog-requests';
 import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from './season-ratings';
+import { createCardRatings } from './card-ratings';
 import { expireFilmarks, retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
 import { createWatchCatalog, watchReferenceEvents, watchWeekRequests } from './watchlist/catalog';
 import { useWatchLibrary } from './watchlist/library';
 import { watchTitle } from './watchlist/model';
 
 type NoticeAction = { label: string; run: () => void };
+const QUEUE_RETRY_LIMIT_MS = 5000;
 type AnimeRatings = RatingSummary & { id: string };
 function isAnimeRatings(value: unknown): value is AnimeRatings {
   return validRatingSummary(value) && 'id' in value && typeof value.id === 'string' && /^(bgm:\d+|bd:[\w-]+)$/.test(value.id);
@@ -52,6 +54,8 @@ export function createAppState() {
   const currentSeason = computed(() => seasonFrom(now.value));
   const cache = new DataCache(text => { if (notice.value?.kind !== 'error') notify(text); });
   const seasonRatings = createSeasonRatings(cache);
+  const cardRatings = createCardRatings(json);
+  const retryAt = new Map<string, number>();
   onUnmounted(() => seasonRatings.cancel());
   const knownItems = shallowReactive(new Map<string, Anime>()), viewRequests = new Map<string, Promise<{ data: CatalogView; etag: string | null }>>();
   const controllers = new Set<AbortController>();
@@ -236,7 +240,7 @@ export function createAppState() {
     missingIds.value = [...new Set(views.flatMap(view => view.missingIds ?? []))];
     for (const id of missingIds.value) knownItems.delete(id);
     for (const id of changedRatings) {
-      ratingSummaries.delete(id); ratingIdentities.delete(id);
+      ratingSummaries.delete(id); ratingIdentities.delete(id); retryAt.delete(id);
       if (cardOwners.get(id) !== 0 || detailId === id) void loadRatings(id, true);
     }
   }
@@ -398,14 +402,17 @@ export function createAppState() {
   }
   function loadRatings(id: string, force = false): Promise<void> {
     const item = ratingItem(id), identity = ratingItemIdentity(item), pending = pendingRatings.get(id);
-    if (pending?.identity === identity && !pending.controller.signal.aborted) return pending.task;
+    if (pending?.identity === identity && !pending.controller.signal.aborted && (!force || ratingsLoading.has(id))) return pending.task;
     pending?.controller.abort('rating-identity-changed');
     const stored = ratingSummaries.get(id);
     const known = stored && expireFilmarks(stored, Date.now());
     if (known && known !== stored) ratingSummaries.set(id, known);
+    const batch = !!cardOwners.get(id) && detailId !== id && /^#?\/season(?:\/|$)/.test(currentRoute);
+    if (!force && batch && known && ratingIdentities.get(id) === identity && (retryAt.get(id) ?? 0) > Date.now()) return Promise.resolve();
     if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable' || source.error)) return Promise.resolve();
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
-    ratingsLoading.add(id); ratingErrors.delete(id);
+    if (force || !ratingSummaries.get(id)?.count) ratingsLoading.add(id);
+    ratingErrors.delete(id);
     const controller = new AbortController(), deadline = Date.now() + 180_000; controllers.add(controller);
     const current = () => !disposed && !controller.signal.aborted && ratingItemIdentity(ratingItem(id)) === identity && pendingRatings.get(id)?.controller === controller;
     const apply = (value: unknown) => {
@@ -415,6 +422,10 @@ export function createAppState() {
       const data = retainUnavailableRatings(incoming, ratingSummaries.get(id));
       if (data !== incoming) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
+      if (!data.revalidating && data.retryAfterMs && data.retryAfterMs > QUEUE_RETRY_LIMIT_MS) retryAt.set(id, Date.now() + data.retryAfterMs);
+      else retryAt.delete(id);
+      // After the first response, individual sources show their own state.
+      ratingsLoading.delete(id);
       const saved = { ...data, revalidating: false }; delete saved.retryAfterMs; delete saved.confirmAfterMs;
       void cache.write('ratings', id, saved, null);
       return data;
@@ -427,12 +438,22 @@ export function createAppState() {
         delete restored.retryAfterMs;
         ratingSummaries.set(id, expireFilmarks(restored, Date.now()));
         ratingIdentities.set(id, identity);
+        if (!force && ratingSummaries.get(id)?.count) ratingsLoading.delete(id);
       }
-      let latest = apply(await json(`/api/anime/${encodeURIComponent(id)}/ratings`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]) }));
+      const request = (confirm = false) => {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(18_000, deadline - Date.now())))]);
+        return batch ? cardRatings(id, signal) : json(`/api/anime/${encodeURIComponent(id)}/ratings${confirm ? '?wait=1' : ''}`, { signal });
+      };
+      let latest = apply(await request());
       let nextConfirmation = Date.now(), interval = 1000;
-      while (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) {
+      // A short queue overflow can clear quickly. Provider cooldowns have no
+      // running work to confirm and must not keep the page busy or polling.
+      while (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs && latest.retryAfterMs <= QUEUE_RETRY_LIMIT_MS)) {
         const hint = latest.revalidating ? latest.confirmAfterMs : latest.retryAfterMs;
-        const delay = Math.max(hint ?? 0, nextConfirmation - Date.now());
+        // Batch confirmations are non-blocking. Round estimates up so nearby
+        // cards rejoin one request instead of polling on separate timers.
+        const due = batch ? Math.max(1000, Math.ceil((hint ?? 0) / 2500) * 2500) : hint ?? 0;
+        const delay = Math.max(due, nextConfirmation - Date.now());
         if (delay >= deadline - Date.now()) break;
         confirmations.add(controller);
         if (delay) await new Promise<void>((resolve, reject) => {
@@ -445,7 +466,7 @@ export function createAppState() {
         if (!current() || !relevant(id) || Date.now() >= deadline) break;
         nextConfirmation = Date.now() + interval;
         interval = Math.min(interval * 2, 8000);
-        latest = apply(await json(`/api/anime/${encodeURIComponent(id)}/ratings?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(18_000, deadline - Date.now())))]) }));
+        latest = apply(await request(true));
       }
       if (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) ratingErrors.set(id, '部分站点暂时没拿到评分，请稍后再试');
     })().catch(() => {

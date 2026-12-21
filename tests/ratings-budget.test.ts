@@ -24,6 +24,20 @@ async function setup(withMal = false) {
   return { service, detail, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('评分服务完整等待预算', () => {
+  it('尚无分数时，独立读取中的 Bangumi 不必等外站长队才能确认', async () => {
+    const { service, detail } = await setup();
+    const hold = Promise.withResolvers<AnimeDetail>();
+    vi.spyOn(service, 'detail').mockReturnValue(hold.promise);
+    const sources = (service as unknown as { ratingSources: MultiRatingService }).ratingSources;
+    vi.spyOn(sources, 'confirmationDelay').mockReturnValue(25_000);
+    try {
+      const first = await service.cardRatings(['bgm:1']);
+      expect(first).toMatchObject([{ count: 0, revalidating: true }]);
+      expect(first[0]?.confirmAfterMs).toBeUndefined();
+    } finally { hold.resolve(detail); }
+    await service.drain();
+    expect(await service.cardRatings(['bgm:1'])).toMatchObject([{ count: 1, score: 8 }]);
+  });
   it('队列尚远时立即返回已有评分和确认时间，轮到后复用已有工作', async () => {
     const { service } = await setup(true); await service.detail('bgm:1');
     const sources = (service as unknown as { ratingSources: MultiRatingService }).ratingSources;

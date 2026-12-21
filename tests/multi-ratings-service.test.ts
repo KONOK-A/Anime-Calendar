@@ -247,6 +247,35 @@ describe('跨站评分缓存服务', () => {
     await vi.advanceTimersByTimeAsync(1200);
     await Promise.all([first, second]); expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(1100);
   });
+  it('排队和自动重试后按真实发出时间限速，同一站永远只有一部在请求', async () => {
+    vi.useFakeTimers();
+    const started = Date.now(), calls: number[][] = [];
+    let open!: () => void;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    const { service, upstream } = await setup(async url => {
+      if (url.includes('example.com')) { await gate; return new Response('busy'); }
+      const id = Number(url.split('/').at(-1));
+      calls.push([id, Date.now() - started]);
+      if (calls.length === 1) return new Response('', { status: 502 });
+      return malPage(id, 8, 20);
+    });
+    const busy = Array.from({ length: 4 }, (_, i) => upstream.request(`https://example.com/${i}`));
+    const second = { ...item, externalIds: { mal: 124 } };
+    await service.get(item, bgm);
+    await service.get(second, bgm);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(upstream.stats().queued).toBe(1);
+    open();
+    await Promise.all(busy);
+    await vi.advanceTimersByTimeAsync(1099);
+    expect(calls).toEqual([[123, 2000]]);
+    await vi.advanceTimersByTimeAsync(1);
+    await service.get(item, bgm, true);
+    expect(service.confirmationDelay(second)).toBe(1100);
+    await vi.advanceTimersByTimeAsync(1100);
+    await service.drain();
+    expect(calls).toEqual([[123, 2000], [123, 3100], [124, 4200]]);
+  });
   it('关联ID改变不会串用旧来源评分，缓存身份不匹配时重新读取', async () => {
     const ids: number[] = [];
     const { service, store } = await setup(async url => { const id = Number(new URL(url).pathname.split('/').at(-1)); ids.push(id); return malPage(id, id === 123 ? 8 : 6, 10); });
@@ -257,24 +286,65 @@ describe('跨站评分缓存服务', () => {
     expect(changed.sources.find(source => source.provider === 'mal')).toMatchObject({ score: 6, url: 'https://myanimelist.net/anime/124' });
     expect(ids).toEqual([123, 124]);
   });
-  it('wait请求只等待有界时间，尚未完成的队列仍可后台继续', async () => {
-    vi.useFakeTimers(); const releases: (() => void)[] = []; let calls = 0;
-    const { service } = await setup(async url => {
-      calls++;
-      if (!url.startsWith('https://myanimelist.net/')) await new Promise<void>(resolve => { releases.push(resolve); });
-      if (url.startsWith('https://filmarks.com/')) return new Response('');
-      if (url.startsWith('https://graphql.anilist.co/')) return Response.json({ data: { Media: { id: 200, type: 'ANIME', averageScore: 79 } } });
-      const id = Number(new URL(url).pathname.split('/').at(-1));
+  it('同站排队时间计入默认 15 秒等待预算，返回后仍能复用未完成的任务', async () => {
+    vi.useFakeTimers();
+    const releases = new Map<number, () => void>(), calls: number[] = [];
+    const { service, upstream } = await setup(async url => {
+      const id = Number(url.split('/').at(-1));
+      calls.push(id);
+      await new Promise<void>(resolve => releases.set(id, resolve));
       return malPage(id, 8, 10);
-    }, { aniListEnabled: true, filmarksLink: anime => anime.id === 'bgm:1' ? { seriesId: 4998, seasonId: 6805 } : null });
-    await service.get({ ...item, externalIds: {} }, bgm);
-    await vi.waitFor(() => expect(calls).toBe(1));
-    await service.get({ ...item, id: 'bgm:2', externalIds: { aniList: 200 } }, bgm);
-    const waiting = service.get({ ...item, id: 'bgm:3', externalIds: { mal: 125 } }, bgm, true);
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThanOrEqual(2));
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(await waiting).toMatchObject({ score: 7.7, count: 1, revalidating: true });
-    for (const release of releases) release(); await vi.waitFor(() => expect(calls).toBe(3)); await service.drain();
+    });
+    const other = { ...item, externalIds: { mal: 124 } };
+    try {
+      await service.get(item, bgm);
+      await service.get(other, bgm);
+      let returned = false;
+      const waiting = service.get(other, bgm, true).then(value => { returned = true; return value; });
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(calls).toEqual([123]);
+      releases.get(123)!();
+      await service.get(item, bgm, true);
+      await vi.advanceTimersByTimeAsync(6999);
+      expect(calls).toEqual([123, 124]);
+      expect(returned).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await waiting).toMatchObject({ score: 7.7, count: 1, revalidating: true });
+      releases.get(124)!();
+      expect(await service.get(other, bgm, true)).toMatchObject({ score: 7.9, count: 2 });
+      expect(calls).toEqual([123, 124]);
+    } finally {
+      releases.forEach(release => release()); upstream.close(); await service.drain();
+    }
+  });
+  it('三个站独立请求，留一个名额给前台，wait到期后后台任务继续', async () => {
+    vi.useFakeTimers();
+    const releases = new Map<string, () => void>();
+    const { service, upstream } = await setup(async url => {
+      const name = new URL(url).hostname;
+      if (name === 'example.com') return new Response('ok');
+      await new Promise<void>(resolve => releases.set(name, resolve));
+      if (name === 'filmarks.com') return new Response('', { status: 404 });
+      if (name === 'graphql.anilist.co') return Response.json({ data: { Media: { id: 200, type: 'ANIME', averageScore: 79 } } });
+      return malPage(123, 8, 10);
+    }, { aniListEnabled: true, filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) });
+    await service.get(item, bgm);
+    try {
+      expect([...releases.keys()].sort()).toEqual(['filmarks.com', 'graphql.anilist.co', 'myanimelist.net']);
+      const waiting = service.get(item, bgm, true, 500);
+      const maintenance = upstream.request('https://example.com/maintenance', { background: true });
+      expect(upstream.stats()).toMatchObject({ active: 3, queued: 1 });
+      const detail = upstream.request('https://example.com/detail');
+      expect(upstream.stats()).toMatchObject({ active: 4, queued: 1 });
+      await detail;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await waiting).toMatchObject({ score: 7.7, count: 1, revalidating: true });
+      releases.get('myanimelist.net')!();
+      await maintenance;
+      await vi.waitFor(() => expect(service.peekKnown(item, bgm)).toMatchObject({ count: 2, revalidating: true }));
+    } finally {
+      releases.forEach(release => release()); upstream.close(); await service.drain();
+    }
   });
   it.each(['transport', '503'])('MAL %s故障快速冷却已排队和新作品，Filmarks继续且冷却后可恢复', async failure => {
     vi.useFakeTimers(); let offline = true, release!: () => void, filmarksCalls = 0;

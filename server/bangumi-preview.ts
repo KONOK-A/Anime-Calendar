@@ -23,17 +23,23 @@ export function trustedCover(value: unknown): string | undefined {
   } catch { return; }
 }
 
+export function coverVariants(src: Record<string, unknown>): BangumiPreview['images'] {
+  const large = trustedCover(src.large ?? src.hero), common = trustedCover(src.common ?? src.card);
+  const medium = trustedCover(src.medium), small = trustedCover(src.small ?? src.thumb);
+  const image = large ?? common ?? medium ?? small ?? null;
+  // The legacy calendar's /c/ and /m/ are only 150px and 100px. Use the same
+  // rendition keys as v0, including on reads of previously normalized previews.
+  const cover = image?.match(/^https:\/\/lain\.bgm\.tv\/(?:r\/(?:200|400|800)\/)?pic\/cover\/[lcms]\/([a-f0-9]{2}\/[a-f0-9]{2}\/\d+(?:_\w+)?\.jpg)$/);
+  const resized = (width: number) => cover ? `https://lain.bgm.tv/r/${width}/pic/cover/l/${cover[1]}` : null;
+  return { thumb: small ?? common ?? image, card: resized(400) ?? common ?? image, hero: resized(800) ?? image };
+}
+
 // The calendar and monthly subject lists already include the card data.
 // Never write this partial response into the full detail cache.
 export function bangumiPreview(value: unknown): BangumiPreview | undefined {
   if (!isRecord(value)) return;
-  const src = isRecord(value.images) ? value.images : {};
-  const large = trustedCover(src.large ?? src.hero), common = trustedCover(src.common ?? src.card);
-  const medium = trustedCover(src.medium), small = trustedCover(src.small ?? src.thumb);
-  const image = large ?? common ?? medium ?? small;
+  const images = coverVariants(isRecord(value.images) ? value.images : {});
   const rating = bangumiRating(value.rating);
-  if (!image && !rating) return;
-  return { rating, images: image ? {
-    thumb: small ?? common ?? image, card: common ?? medium ?? image, hero: medium ?? image,
-  } : { thumb: null, card: null, hero: null } };
+  if (!images.card && !rating) return;
+  return { rating, images };
 }

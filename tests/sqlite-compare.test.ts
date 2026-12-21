@@ -138,6 +138,24 @@ it('日历撤下作品后完整重导不再沿用旧预览分，改用现有详�
   expect((await compare()).works).toBe(2);
 });
 
+it('旧库中同一张预览的小图可读，其他海报混入仍报告差异', async () => {
+  const file = '00/11/1_A.jpg', base = 'https://lain.bgm.tv/pic/cover/';
+  const images = { large: base + 'l/' + file, common: base + 'c/' + file, medium: base + 'm/' + file, small: base + 's/' + file };
+  await new CacheStore(directory).write('calendar', [{ items: [{ id: 1, type: 2, images, rating: { score: 8, total: 88 } }] }], at);
+  await run();
+  function change(card: string) {
+    const db = openDatabase(path);
+    try {
+      const result = db.prepare("UPDATE resources SET payload_json=json_set(payload_json,'$.images.card',?,'$.images.hero',?) WHERE kind='preview' AND source_key='1'").run(card, images.medium);
+      expect(result.changes).toBe(1);
+    } finally { db.close(); }
+  }
+  change(images.common);
+  expect((await compare()).works).toBe(2);
+  change(base + 'c/00/11/2_B.jpg');
+  await expect(compare()).rejects.toThrow('资料内容');
+});
+
 it('数据库中的详情被单独改写也不能通过核对', async () => {
   await run();
   const db = openDatabase(path);

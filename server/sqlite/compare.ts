@@ -7,6 +7,7 @@ import { buildSchedule, effectiveActiveIds, weekWindow } from '../../shared/sche
 import { summarizeRatings, validProviderRating, type RatingSummary } from '../../shared/scores.js';
 import type { CatalogSnapshot } from '../../shared/types.js';
 import { CacheStore } from '../cache.js';
+import { coverVariants } from '../bangumi-preview.js';
 import { searchCatalog } from '../catalog-search.js';
 import { MultiRatingService, malApiUrl, ratingCacheKey } from '../multi-ratings.js';
 import { reviewedRatingLink } from '../rating-links.js';
@@ -93,8 +94,16 @@ async function compareResources(directory: string, local: LocalCatalog, at: Date
   for (const row of db.prepare('SELECT * FROM resources').iterate()) {
     const key = row.kind + ':' + row.source_key;
     const expected = entries.get(key);
-    if (!expected || expected[2] !== row.fetched_at ||
-        !isDeepStrictEqual(JSON.parse(expected[3]), JSON.parse(String(row.payload_json)))) {
+    const stored = JSON.parse(String(row.payload_json));
+    // Only the old, matching /c/ + /m/ pair represents the same preview.
+    // Keep comparing the thumbnail, filename, timestamps and all other fields.
+    const images = row.kind === 'preview' && stored?.images;
+    if (typeof images?.hero === 'string' && images.hero.startsWith('https://lain.bgm.tv/pic/cover/m/')
+        && images.card === images.hero.replace('/cover/m/', '/cover/c/')) {
+      const { card, hero } = coverVariants(images);
+      Object.assign(images, { card, hero });
+    }
+    if (!expected || expected[2] !== row.fetched_at || !isDeepStrictEqual(JSON.parse(expected[3]), stored)) {
       throw new Error('SQLite 资料内容或更新时间与当前缓存不一致。');
     }
     entries.delete(key);

@@ -40,7 +40,7 @@ const seasonItems = computed(() => (state.catalog.value?.items ?? []).filter(ite
 const seasonIds = computed(() => seasonItems.value.map(item => item.id).sort().join(','));
 const seasonRatingIdentity = computed(() => seasonItems.value.map(ratingItemIdentity).sort().join(','));
 const ratingOwner = {}, ratings = state.seasonRatings;
-const usableRatings = computed(() => ratings.snapshot.value?.scope.season === season.value && ratings.snapshot.value.ids.slice().sort().join(',') === seasonIds.value && ratings.snapshot.value.entries.length === ratings.snapshot.value.total && (ratings.snapshot.value.status !== 'loading' || ratings.snapshot.value.processed === ratings.snapshot.value.total));
+const usableRatings = computed(() => ratings.snapshot.value?.scope.season === season.value && ratings.snapshot.value.ids.slice().sort().join(',') === seasonIds.value);
 const displayedSort = computed<SeasonSort>(() => sort.value === 'rating' && usableRatings.value ? 'rating' : 'premiere');
 const summaries = computed(() => {
   const items = new Map(seasonItems.value.map(item => [item.id, item]));
@@ -83,8 +83,9 @@ const matching = computed(() => {
 const ratingStatus = computed(() => {
   if (sort.value !== 'rating' || !matching.value.length) return '';
   if (!ratings.loading.value) return ratings.error.value ?? '';
+  if (usableRatings.value) return '';
   const { processed, total } = ratings.progress.value;
-  return `${usableRatings.value ? '正在更新评分' : '正在加载评分'} ${processed}/${total}`;
+  return `正在加载评分 ${processed}/${total}`;
 });
 const pages = computed(() => Math.max(1, Math.ceil(matching.value.length / 24))), visible = computed(() => matching.value.slice((page.value - 1) * 24, page.value * 24));
 watch([query, type, season, sort, () => view.value.airing, () => view.value.adaptation, () => view.value.hideSaved], (value, previous) => {
@@ -198,7 +199,7 @@ async function changePage(value: number) {
           <button type="button" @click="collapseFilters">收起</button>
         </div>
       </div>
-    <div v-if="visible.length" class="poster-grid" :data-density="state.catalogColumns.value" :style="{ '--catalog-columns': state.catalogColumns.value }"><AnimeCard v-for="anime in visible" :key="anime.id" :anime="anime" :summary-override="displayedSort === 'rating' ? summaries.get(anime.id) ?? null : undefined" /></div>
+    <div v-if="visible.length" class="poster-grid" :data-density="state.catalogColumns.value" :style="{ '--catalog-columns': state.catalogColumns.value }"><AnimeCard v-for="anime in visible" :key="anime.id" :anime="anime" :summary-override="displayedSort === 'rating' ? summaries.get(anime.id) : undefined" /></div>
     <div v-else-if="state.loading.value" class="empty-state" role="status"><Icon name="refresh" :size="28" class="spinning" /><h2>加载中…</h2></div>
     <div v-else-if="state.viewError.value && !state.catalog.value" class="empty-state"><h2>作品加载失败</h2><button class="button" @click="state.retryView">重试</button></div>
     <div v-else-if="hasFilters && seasonItems.length" class="empty-state catalog-no-matches"><Icon name="search" :size="20" /><h2>没有匹配的作品</h2><button class="button" @click="clearFilters">清除筛选</button></div>

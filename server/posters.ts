@@ -25,6 +25,30 @@ function imageType(bytes: Buffer): string | null {
   if (bytes.toString('ascii', 4, 8) === 'ftyp' && /avif|avis/.test(bytes.toString('ascii', 8, 32))) return 'image/avif';
   return null;
 }
+// Read only the header. A width is a quality hint, never authorization to
+// serve an otherwise invalid blob. Leave unsupported encodings untouched.
+function widthOf({ bytes, contentType }: Pick<PosterData, 'bytes' | 'contentType'>): number | undefined {
+  if (contentType === 'image/png' && bytes.length >= 24) return bytes.readUInt32BE(16);
+  if (contentType === 'image/gif' && bytes.length >= 10) return bytes.readUInt16LE(6);
+  if (contentType === 'image/webp' && bytes.length >= 30) {
+    switch (bytes.toString('ascii', 12, 16)) {
+      case 'VP8X': return bytes.readUIntLE(24, 3) + 1;
+      case 'VP8L': return (bytes.readUInt16LE(21) & 0x3fff) + 1;
+      case 'VP8 ': return bytes.readUInt16LE(26) & 0x3fff;
+    }
+  }
+  if (contentType === 'image/jpeg') {
+    for (let i = 2; i + 9 <= bytes.length && bytes[i] === 0xff;) {
+      const marker = bytes[i + 1], length = bytes.readUInt16BE(i + 2);
+      if (marker === 0xda || length < 2 || i + 2 + length > bytes.length) break;
+      if (marker >= 0xc0 && marker <= 0xc3 && length >= 7) return bytes.readUInt16BE(i + 7);
+      i += 2 + length;
+    }
+  }
+}
+function downgrade(prior: PosterData, next: Pick<PosterData, 'bytes' | 'contentType'>) {
+  return (widthOf(next) ?? Infinity) < 200 && (widthOf(prior) ?? 0) >= 200;
+}
 async function within<T>(promise: Promise<T>, until: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new PosterError('封面读取超时，可稍后重试。', 504)), Math.max(0, until - Date.now())); });
@@ -51,12 +75,12 @@ export class PosterStore {
     this.diskTask = task.catch(() => {});
     return task;
   }
-  get(id: string, size: string): Promise<PosterData> {
+  get(id: string, size: string, upgrade = false): Promise<PosterData> {
     if (!sizes.includes(size as PosterSize)) return Promise.reject(new PosterError('封面尺寸无效。', 400));
     if (!/^(bgm:\d+|bd:[\w-]+)$/.test(id) || id.length >= 120) return Promise.reject(new PosterError('作品ID无效。', 400));
-    const key = `${id}:${size}`, pending = this.requests.get(key); if (pending) return pending;
+    const key = `${id}:${size}:${upgrade}`, pending = this.requests.get(key); if (pending) return pending;
     const until = Date.now() + 8000;
-    const task = within(this.load(id, size as PosterSize, until), until).finally(() => this.requests.delete(key));
+    const task = within(this.load(id, size as PosterSize, until, upgrade), until).finally(() => this.requests.delete(key));
     this.requests.set(key, task);
     return task;
   }
@@ -70,7 +94,7 @@ export class PosterStore {
       return result;
     } catch { return {}; }
   }
-  private async load(id: string, size: PosterSize, until: number): Promise<PosterData> {
+  private async load(id: string, size: PosterSize, until: number, upgrade: boolean): Promise<PosterData> {
     const hint = this.inspect?.(id, size);
     if (hint === null) throw new PosterError('暂未收录封面。', 404);
     const url = hint === undefined ? undefined : allowedImageSource(hint).href;
@@ -78,9 +102,12 @@ export class PosterStore {
     const refs = this.inspect ? await this.references(path) : {};
     const key = refs[size];
     let prior = key ? await this.read(key) : null;
-    if (prior && (!url || hash(url) === key)) {
+    // A calendar entry can disappear before the original seven-day cache
+    // expires. Retry only known thumbnail widths when no source hint remains.
+    const legacy = prior && !url && size !== 'thumb' && [78, 100, 150].includes(widthOf(prior.data) ?? 0);
+    if (prior && !legacy && (!url || hash(url) === key)) {
       if (Date.now() - prior.descriptor.checkedAt < 7 * DAY) return prior.data;
-      void this.update(id, size, until, url, path, key).catch(() => {});
+      void this.update(id, size, until, url, path, key, prior.data).catch(() => {});
       return { ...prior.data, cache: 'stale' };
     }
     for (const other of sizes) {
@@ -88,13 +115,14 @@ export class PosterStore {
       const alternate = refs[other];
       if (alternate && alternate !== key) prior = await this.read(alternate);
     }
-    const request = this.update(id, size, until, url, path, key);
+    const request = this.update(id, size, until, url, path, key, prior?.data);
     if (!prior) return request;
-    // Allow a fast upgrade, but a slow image host must not leave the card empty.
-    try { return await within(request, Date.now() + 300); }
+    // Serve a quick fallback first. A follow-up already has a visible image
+    // and can wait for the same download within the normal request budget.
+    try { return await within(request, upgrade ? until - 100 : Date.now() + 300); }
     catch { return { ...prior.data, cache: 'stale' }; }
   }
-  private update(id: string, size: PosterSize, until: number, url: string | undefined, path: string, previous?: string) {
+  private update(id: string, size: PosterSize, until: number, url: string | undefined, path: string, previous?: string, prior?: PosterData) {
     const requestKey = id + ':' + size;
     const pending = this.updates.get(requestKey);
     if (pending) return pending;
@@ -103,6 +131,7 @@ export class PosterStore {
       if (!source) throw new PosterError('暂未收录封面。', 404);
       const trusted = allowedImageSource(source).href, key = hash(trusted);
       const data = await this.fromSource(key, trusted, until);
+      if (prior && size !== 'thumb' && downgrade(prior, data)) return { ...prior, cache: 'stale' as const };
       if (this.inspect && previous !== key && data.cache !== 'memory') {
         await this.mutate(async () => {
           const refs = await this.references(path);
@@ -175,6 +204,7 @@ export class PosterStore {
         bytes = response.bytes; const detected = imageType(bytes), supplied = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (!detected || detected !== supplied || response.status !== 200) throw new PosterError('封面响应不是有效图片。', 502);
         contentType = detected;
+        if (cached && downgrade(cached.data, { bytes, contentType })) throw new PosterError('封面返回了缩略图。', 502);
       }
       const blob = hash(bytes), descriptor: Descriptor = { version: 1, blob, contentType, checkedAt: Date.now(), originEtag: response.headers.get('etag') ?? cached?.descriptor.originEtag, lastModified: response.headers.get('last-modified') ?? cached?.descriptor.lastModified };
       let cache: PosterData['cache'] = 'miss';

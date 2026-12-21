@@ -2,7 +2,12 @@ import type { Anime, AnimeDetail, SeasonRatingEntry, SeasonRatings } from '../sh
 import { expireSeasonRatings, validRating } from '../shared/ratings.js';
 import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
 type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'> & { archiveUntil?: number };
-export interface SeasonRatingOptions { budgetMs?: number; summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>; revision?: () => number }
+export interface SeasonRatingOptions {
+  budgetMs?: number;
+  initial?: (items: Anime[]) => { id: string; detail?: DetailState; summary: RatingSummary }[];
+  summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>;
+  revision?: () => number;
+}
 interface Job {
   signature: string; view: SeasonRatings; until: number; task?: Promise<void>; work?: Promise<void>;
   progress: number; publishedProgress: number; revision?: number;
@@ -55,8 +60,21 @@ export class SeasonRatingService {
     if (!ids.length) return view;
     const job: Job = reusable ?? { signature, view, until: 0, progress: 0, publishedProgress: 0, entries: new Map(), details: new Map() };
     job.view = view;
+    // Publish known observations on the first HTTP response. The regular fill
+    // still owns freshness, throttling, missing titles and the final ranking.
+    if (!reusable && this.options.initial) {
+      for (const { id, detail, summary } of this.options.initial(sorted)) {
+        if (!detail?.detailFetchedAt && !summary.fetchedAt) continue;
+        if (detail?.detailFetchedAt) {
+          const until = detail.archiveUntil ?? Date.parse(detail.detailFetchedAt) + DAY;
+          job.details.set(id, { value: detail, until, changed: true });
+        }
+        job.entries.set(id, { id, rating: detail?.rating ?? null, fetchedAt: summary.fetchedAt, error: null, summary });
+      }
+    }
     view.entries = sorted.flatMap(item => job.entries.has(item.id) ? [job.entries.get(item.id)!] : []);
     view.processed = job.entries.size;
+    if (view.processed) view.updatedAt = this.now().toISOString();
     this.jobs.set(season, job);
     if (ids.length) {
       const task = this.fill(job, sorted).finally(() => { job.task = undefined; this.pending.delete(task); });

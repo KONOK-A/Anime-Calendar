@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { validRating } from '../../shared/ratings.js';
-import { bangumiRating, trustedCover } from '../bangumi-preview.js';
+import { bangumiRating, coverVariants, trustedCover } from '../bangumi-preview.js';
 import type { CacheValue } from '../cache.js';
 import { normalizeCast } from '../credits.js';
 import { isRecord } from '../normalize.js';
@@ -43,8 +43,7 @@ function payload(kind: string, id: string, value: unknown) {
     throw new Error('详情资料无效');
   }
   return { summary, episodes, tags, adaptation, staff: staff(value.staff), rating: bangumiRating(rating),
-    image: trustedCover(value.image) ?? null, imageVariants: { thumb: trustedCover(images.thumb) ?? null,
-      card: trustedCover(images.card) ?? null, hero: trustedCover(images.hero) ?? null } };
+    image: trustedCover(value.image) ?? null, imageVariants: coverVariants(images) };
 }
 
 export function readResource<T>(db: DatabaseSync, key: string, now: number): CacheValue<T> | null {

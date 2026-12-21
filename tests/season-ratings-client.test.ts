@@ -136,6 +136,22 @@ describe('评分摘要加载与缓存', () => {
     expect(isSeasonRatings({ ...snapshot(), ids: ['bgm:1', 'bgm:1'], total: 2 })).toBe(false);
     expect(isSeasonRatings({ ...snapshot(), entries: [{ ...snapshot().entries[0], rating: { score: 11, total: 20, rank: null } }] })).toBe(false);
   });
+  it('冷门季度缺少部分收录时先用本地已有分排序，不将临时结果写入长期缓存', async () => {
+    vi.useFakeTimers();
+    const cache = new DataCache(() => {}, undefined);
+    const ids = ['bgm:1', 'bgm:2'], cached = { ...snapshot(), status: 'loading', ids, total: 2 };
+    const ready = { ...cached, status: 'ready', processed: 2, entries: [...cached.entries, { ...cached.entries[0], id: 'bgm:2' }] };
+    let calls = 0;
+    const loader = createSeasonRatings(cache, async () => Response.json(++calls === 1 ? cached : ready));
+    const first = loader.load('2026-4', ids);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(loader.snapshot.value?.entries).toEqual(cached.entries);
+    expect(await cache.read('views', 'ratings:2026-4', isSeasonRatings)).toBeUndefined();
+    await first;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(loader.snapshot.value?.entries).toHaveLength(2);
+    expect(loader.loading.value).toBe(false);
+  });
   it('完整综合分快照在loading时即可展示，继续轮询直到终态', async () => {
     vi.useFakeTimers(); const cache = new DataCache(() => {}, undefined);
     const value = { ...snapshot(), entries: [{ ...snapshot().entries[0]!, summary: summarizeRatings([{ provider: 'filmarks', score: 4.3, maxScore: 5, votes: null, url: null, fetchedAt: new Date().toISOString(), status: 'ready' }]) }] };

@@ -32,6 +32,40 @@ afterEach(async () => {
 });
 
 describe('先检查作品封面缓存', () => {
+  it('旧日历的小图即使未过期也应升级，新来源的缩略图不能覆盖已有高清图', async () => {
+    const { open, fetcher } = await setup();
+    const cover = (width: number) => {
+      const bytes = Buffer.from(png);
+      bytes.writeUInt32BE(width, 16);
+      return new Response(bytes, { headers: { 'content-type': 'image/png' } });
+    };
+    fetcher.mockResolvedValueOnce(cover(100)).mockResolvedValueOnce(cover(800)).mockResolvedValueOnce(cover(150));
+    await open(async () => url).get('bgm:1', 'hero');
+    const hd = 'https://lain.bgm.tv/hd.png';
+    const upgraded = await open(async () => hd).get('bgm:1', 'hero');
+    expect(upgraded.bytes.readUInt32BE(16)).toBe(800);
+    const changed = open(async () => null, () => 'https://lain.bgm.tv/preview.png');
+    expect((await changed.get('bgm:1', 'hero')).etag).toBe(upgraded.etag);
+    expect((await open(async () => null).get('bgm:1', 'hero')).etag).toBe(upgraded.etag);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('同一 URL 的后台校验收到小图时也保留原始高清图', async () => {
+    const { open, fetcher, dir } = await setup();
+    const jpeg = (width: number) => new Response(Uint8Array.from([255,216,255,224,0,4,1,2,255,194,0,11,8,1,144,width >> 8,width & 255,1,1,17,0,255,217]),
+      { headers: { 'content-type': 'image/jpeg' } });
+    fetcher.mockResolvedValueOnce(jpeg(400)).mockResolvedValueOnce(jpeg(150));
+    const store = open(async () => url);
+    const original = await store.get('bgm:1', 'card');
+    const descriptor = join(dir, hash(url) + '.json');
+    const old = JSON.parse(await readFile(descriptor, 'utf8'));
+    await writeFile(descriptor, JSON.stringify({ ...old, checkedAt: 1 }));
+    expect((await store.get('bgm:1', 'card')).cache).toBe('stale');
+    await store.drain();
+    expect(JSON.parse(await readFile(descriptor, 'utf8')).blob).toBe(old.blob);
+    expect((await store.get('bgm:1', 'card')).etag).toBe(original.etag);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it('重启后不依赖作品详情即可复用原尺寸图片和 ETag', async () => {
     const { open, fetcher } = await setup();
     const first = await open(async () => url).get('bgm:1', 'card');
@@ -78,6 +112,10 @@ describe('先检查作品封面缓存', () => {
     try {
       const fallback = await Promise.all([next.get('bgm:1', 'hero'), next.get('bgm:1', 'hero')]);
       expect(fallback.map(x => x.cache)).toEqual(['stale', 'stale']);
+      const upgrade = next.get('bgm:1', 'hero', true);
+      const timer = setTimeout(() => release('https://lain.bgm.tv/hero.gif'), 450);
+      try { expect((await upgrade).bytes).toEqual(gif); }
+      finally { clearTimeout(timer); }
       expect(resolve).toHaveBeenCalledTimes(1);
     } finally { release('https://lain.bgm.tv/hero.gif'); }
     await next.drain();

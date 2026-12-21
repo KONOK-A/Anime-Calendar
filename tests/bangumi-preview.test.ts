@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AnimeService } from '../server/service.js';
 import { bangumiPreview } from '../server/bangumi-preview.js';
+import { metadata } from '../server/metadata.js';
 import { rawCatalog } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX6sAAAAASUVORK5CYII=', 'base64');
@@ -44,6 +45,25 @@ async function prepare() {
   return {service, calls, open, finish, advance:(hours:number)=>{at+=hours*3_600_000;}};
 }
 describe('Bangumi 名单复用', () => {
+  it('旧日历、已归一化的 SQLite 预览和新版详情共享同一组高清图', () => {
+    const path = 'f9/ae/616808_F80Sl.jpg';
+    const legacy = (size: string) => 'http://lain.bgm.tv/pic/cover/' + size + '/' + path;
+    const modern = (width: number) => 'https://lain.bgm.tv/r/' + width + '/pic/cover/l/' + path;
+    const old = { small: legacy('s'), common: legacy('c'), medium: legacy('m'), large: legacy('l') };
+    const stored = { thumb: old.small, card: old.common, hero: old.medium };
+    const detail = { ...old, small: modern(200), common: modern(400), medium: modern(800) };
+    for (const images of [old, stored, detail]) {
+      const preview = bangumiPreview({ images });
+      expect(preview?.images).toEqual({ thumb: images === detail ? modern(200) : old.small.replace('http:', 'https:'),
+        card: modern(400), hero: modern(800) });
+      expect(bangumiPreview(preview)).toEqual(preview);
+      expect(metadata({ id: 1, name: 'sample', images }, 1).imageVariants).toEqual(preview?.images);
+    }
+    expect(bangumiPreview({ images: { common: 'https://lain.bgm.tv/pic/cover/c/unrecognized.jpg' } })?.images.card)
+      .toBe('https://lain.bgm.tv/pic/cover/c/unrecognized.jpg');
+    expect(bangumiPreview({ images: { large: modern(800), common: modern(400), medium: old.medium } })?.images)
+      .toMatchObject({ card: modern(400), hero: modern(800) });
+  });
   it('仅升级可信图片地址，不允许任意主机、端口、协议和无效评分', () => {
     for (const value of ['http://lain.bgm.tv.bad.example/test','https://example.com/','https://lain.bgm.tv:8443/pic','file:///images/test.jpg']) {
       expect(bangumiPreview({images:{common:value},rating:{score:10,total:0}})).toBeUndefined();

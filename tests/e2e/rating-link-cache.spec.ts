@@ -28,6 +28,11 @@ async function prepare(page: import('@playwright/test').Page) {
     ratingsCalls++; const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]!);
     return route.fulfill({ json: { id, ...score(id, linked) } });
   });
+  await page.route('**/api/ratings?ids=*', route => {
+    ratingsCalls++;
+    const ids = new URL(route.request().url()).searchParams.get('ids')!.split(',');
+    return route.fulfill({ json: ids.map(id => ({ id, ...score(id, linked) })) });
+  });
   await page.route('**/api/catalog/ratings?**', route => {
     quarterCalls++; const season = new URL(route.request().url()).searchParams.get('season')!;
     const items = catalog.items.filter(item => item.season === season), ids = items.map(item => item.id).sort();

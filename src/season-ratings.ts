@@ -75,6 +75,15 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
         if (!response.ok) throw new Error((value as { error?: string }).error ?? '评分加载失败，请稍后再试');
         if (!isSeasonRatings(value) || !matches(value, season, ids)) throw new Error('评分数据异常，请刷新重试');
         progress.value = { processed: value.processed, total: value.total };
+        // A cold season may have gaps in SQLite. Show the scored titles now,
+        // but never replace a better ranking or persist an incomplete scan.
+        if (!snapshot.value && value.status === 'loading' && value.updatedAt && !complete(value)) {
+          const preview = expireSeasonRatings(value, Date.now());
+          if (preview.entries.some(scored)) {
+            snapshot.value = preview;
+            snapshotSignature = wanted; settle();
+          }
+        }
         if (complete(value) && (value.status !== 'loading' || !snapshot.value || !complete(snapshot.value)) && (!snapshot.value?.updatedAt || !value.updatedAt || Date.parse(value.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
           const old = new Map(snapshot.value?.entries.map(entry => [entry.id, entry]));
           const entries = value.entries.map(entry => {
@@ -89,7 +98,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           void cache.write('views', key, snapshot.value, null); settle();
         }
         if (value.status !== 'loading') { if (value.status === 'partial') error.value = '部分评分暂时没拿到，已先显示其余结果'; return; }
-        finalOnly = complete(value);
+        finalOnly = !!snapshot.value;
         delay = 1000;
       }
     })().catch(reason => {

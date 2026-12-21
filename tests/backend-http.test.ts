@@ -21,6 +21,21 @@ async function boot() {
   return { service, events, url: `http://127.0.0.1:${address.port}` };
 }
 describe('后端HTTP与热缓存', () => {
+  it('评分批次限定一页，拒绝无效参数，去重并跳过目录外的 ID', async () => {
+    const { service, url } = await boot();
+    const endpoint = url + '/api/ratings?ids=';
+    for (const query of ['', 'bad', 'bgm:1&ids=bgm:2', Array.from({ length: 25 }, (_, i) => 'bgm:' + i).join(',')]) {
+      expect((await fetch(endpoint + query)).status).toBe(400);
+    }
+    expect((await fetch(endpoint + 'bgm:1')).status).toBe(503);
+    await service.refresh();
+    const response = await fetch(endpoint + 'bgm:2,bgm:1,bgm:2,bgm:999');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toMatchObject([{ id: 'bgm:2', sources: expect.any(Array) }, { id: 'bgm:1', sources: expect.any(Array) }]);
+    await service.drain();
+    service.close();
+  });
   it.each(['/api/anime/%E0%A4%A', '/api/anime/bgm%ZZ1/ratings', '/media/posters/%/card'])('畸形路径编码返回400：%s', async path => {
     const { url, events } = await boot();
     const response = await fetch(`${url}${path}`);
@@ -37,7 +52,7 @@ describe('后端HTTP与热缓存', () => {
     expect(await response.json()).toMatchObject({ id: 'bgm:1' });
     expect((await fetch(`${url}/api/anime/bgm%3A999`)).status).toBe(404);
   });
-  it.each([{ 'content-type': 'application/json; charset=iso-8859-1' }, { 'content-type': 'application/json', 'content-encoding': 'unsupported' }])('不支持的正文编码返回415：%j', async headers => {
+  it.each<Record<string, string>>([{ 'content-type': 'application/json; charset=iso-8859-1' }, { 'content-type': 'application/json', 'content-encoding': 'unsupported' }])('不支持的正文编码返回415：%j', async headers => {
     const { url } = await boot();
     const response = await fetch(`${url}/api/refresh`, { method: 'POST', headers, body: '{}' });
     expect(response.status).toBe(415);

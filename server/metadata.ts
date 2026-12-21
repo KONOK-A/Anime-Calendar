@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Anime, AnimeDetail, Overrides } from '../shared/types.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
-import { bangumiRating } from './bangumi-preview.js';
+import { bangumiRating, coverVariants } from './bangumi-preview.js';
 import { infoboxStaff } from './credits.js';
 import { isRecord, safeUrl } from './normalize.js';
 
@@ -17,7 +17,8 @@ export function metadata(input: unknown, id: number): Metadata {
   const rating = bangumiRating(input.rating);
   const image = safeUrl(images.large) ?? safeUrl(images.common) ?? safeUrl(images.medium);
   const tags = Array.isArray(input.tags) ? input.tags.filter(isRecord).filter((tag): tag is Record<string, unknown> & { name: string } => typeof tag.name === 'string') : [];
-  return { summary: typeof input.summary === 'string' ? input.summary : '', image, imageVariants: { thumb: safeUrl(images.small) ?? safeUrl(images.common) ?? image, card: safeUrl(images.common) ?? safeUrl(images.medium) ?? image, hero: safeUrl(images.medium) ?? image }, episodes, rating, staff: infoboxStaff(input.infobox), tags: tags.map(tag => tag.name).slice(0, 12), adaptation: adaptationFromTags(tags.map(tag => ({ name: tag.name, count: typeof tag.count === 'number' ? tag.count : undefined }))) };
+  return { summary: typeof input.summary === 'string' ? input.summary : '', image, imageVariants: coverVariants(images),
+    episodes, rating, staff: infoboxStaff(input.infobox), tags: tags.map(tag => tag.name).slice(0, 12), adaptation: adaptationFromTags(tags.map(tag => ({ name: tag.name, count: typeof tag.count === 'number' ? tag.count : undefined }))) };
 }
 
 export function isHistorical(item: Anime, date: string, publishedAt: string, activeIds: readonly string[], overrides: Overrides) {

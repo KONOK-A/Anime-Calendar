@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { validProviderRating, type ProviderRating, type RatingProvider } from '../../shared/scores.js';
 
 // Import and online refresh use the same ordering. Timestamps are canonical UTC strings.
@@ -21,10 +21,15 @@ export interface ExternalRatingKey {
 
 export class ProviderRatings {
   private readonly lookup;
+  private readonly batch;
   private readonly save;
 
   constructor(private readonly db: DatabaseSync) {
     this.lookup = db.prepare('SELECT score,votes,status,fetched_at,feed FROM ratings WHERE provider=? AND external_key=?');
+    // Drive indexed lookups from the requested keys, never scan the catalog.
+    this.batch = db.prepare(`SELECT k.key AS idx,r.score,r.votes,r.status,r.fetched_at,r.feed
+      FROM json_each(?) k CROSS JOIN ratings r
+      WHERE r.provider=json_extract(k.value,'$[0]') AND r.external_key=json_extract(k.value,'$[1]')`);
     this.save = ratingWriter(db);
   }
 
@@ -43,8 +48,17 @@ export class ProviderRatings {
       VALUES('filmarks','cooldown',?,0,'HTTP 403',?)`).run(new Date(now).toISOString(), String(until));
   }
 
-  read({ provider, externalKey, link, maxScore }: ExternalRatingKey) {
-    const row = this.lookup.get(provider, externalKey);
+  read(key: ExternalRatingKey) {
+    return this.decode(key, this.lookup.get(key.provider, key.externalKey));
+  }
+
+  readMany(keys: ExternalRatingKey[]) {
+    const rows = this.batch.all(JSON.stringify(keys.map(key => [key.provider, key.externalKey])));
+    const found = new Map(rows.map(row => [Number(row.idx), row]));
+    return keys.map((key, index) => this.decode(key, found.get(index)));
+  }
+
+  private decode({ provider, link, maxScore }: ExternalRatingKey, row?: Record<string, SQLOutputValue>) {
     if (!row) return null;
     const source = { provider, maxScore, url: link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
     if (!validProviderRating(source)) return null;

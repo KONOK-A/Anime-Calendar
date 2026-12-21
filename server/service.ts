@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { databasePath, openDatabase, transaction, checkDatabase } from './sqlite/database.js';
 import { readPublication, timedCatalog, writePublication, type Publication } from './sqlite/publication.js';
 import { loadResources } from './sqlite/resources.js';
+import { readBangumiRatings } from './sqlite/ratings.js';
 import { checkpoints, loadArchiveSource, revision } from './sqlite/sources.js';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -10,7 +11,7 @@ import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogBase, CatalogS
 import { CacheStore } from './cache.js';
 import { AnnictCatalog } from './annict.js';
 import { bangumiPreview, trustedCover, type BangumiPreview } from './bangumi-preview.js';
-import { ArchiveIndex } from './archive.js';
+import { ArchiveIndex, type ArchiveRow } from './archive.js';
 import { ratingTime, selectBangumiRating, type BangumiRatingSources } from './rating-policy.js';
 import { readAdditions, supplementCatalog, type Addition } from './catalog-supplement.js';
 import { instant, isRecord, normalizeCalendar, normalizeCatalog, parseNetworkRule, parseRule, safeUrl, type DuplicateEntries } from './normalize.js';
@@ -152,9 +153,10 @@ export class AnimeService {
     this.annict = new AnnictCatalog(options.annictAccess, this.store, this.upstream);
     this.ratingSources = new MultiRatingService({ db, store: this.store, upstream: this.upstream, now: this.now, ...options.ratings, filmarksLink: db ? undefined : item => reviewedRatingLink(item, this.ratingLinks)?.filmarks });
     this.seasonRatings = new SeasonRatingService(async id => await this.localRating(id) ?? this.fetchRating(id, true), this.now, {
+      initial: db ? items => this.cachedSeasonRatings(items) : undefined,
       summary: async (id, detail) => {
         const item = this.item(id); if (!item) return null;
-        return detail ? this.ratingSources.get(item, ratingState(detail, detail.revalidating === true), false, 0, true) : this.ratings(id);
+        return this.ratingSources.get(item, ratingState(detail, detail?.revalidating === true), false, 0, true);
       },
       revision: () => this.ratingSources.revision,
     });
@@ -656,6 +658,42 @@ export class AnimeService {
       || this.retryPublicationAt > 0 && this.retryPublicationAt <= this.now().getTime()
       || !!(this.base || this.published) && !this.supplementTask && this.annict.dueNow(this.now());
   }
+  private cachedSeasonRatings(items: Anime[]) {
+    const rows = [];
+    // Collect each chunk before the next one can evict its provider keys
+    // from the 256-entry cache. One title can have three external sources.
+    for (let index = 0; index < items.length; index += 64) {
+      const group = items.slice(index, index + 64);
+      this.primeRatings(group);
+      for (const item of group) {
+        const detail = this.knownRating(item.id);
+        const summary = this.ratingSources.peekKnown(item, ratingState(detail, !detail && !!item.bangumiId));
+        rows.push({ id: item.id, detail, summary });
+      }
+    }
+    return rows;
+  }
+
+  private primeRatings(items: Anime[]) {
+    if (!this.db) return;
+    const cold = items.filter(item => item.bangumiId && !this.knownRating(item.id));
+    try {
+      const saved = readBangumiRatings(this.db, cold.map(item => item.bangumiId!), this.now().getTime());
+      for (const item of cold) {
+        const row = saved.get(item.bangumiId!);
+        const selected = this.selectRating(item, row?.detail, row?.archive ?? null);
+        if (selected) this.rememberRatingDetail(item.id, this.ratingObservation(selected));
+      }
+      this.ratingSources.prime(items);
+    } catch { /* The regular per-source reads still handle a failed batch. */ }
+  }
+
+  async cardRatings(ids: string[]) {
+    this.primeRatings(ids.flatMap(id => this.item(id) ?? []));
+    const rows = await Promise.all(ids.map(id => this.ratings(id)));
+    return rows.flatMap((row, index) => row ? [{ id: ids[index]!, ...row }] : []);
+  }
+
   async ratings(id: string, wait = false): Promise<RatingSummary | null> {
     const item = this.item(id); if (!item) return null;
     // Leave shared work running. Holding an HTTP connection cannot move a rate-limited job forward.
@@ -677,7 +715,9 @@ export class AnimeService {
       const hints = [known.retryAfterMs, returned?.retryAfterMs].filter((value): value is number => !!value);
       const retryAfterMs = sources.some(source => source.status === 'unavailable' || source.error) && hints.length ? Math.min(...hints) : undefined;
       const revalidating = known.revalidating === true || pending || querying;
-      const delay = revalidating ? this.ratingSources.confirmationDelay(item) : 0;
+      // A pending Bangumi observation may yield the first score long before
+      // the last rate-limited site starts. Don't postpone that confirmation.
+      const delay = revalidating && !(pending && !known.count) ? this.ratingSources.confirmationDelay(item) : 0;
       // A saved answer may cross the expiry boundary while another site is still responding.
       return expireFilmarks({ ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
         ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) }, this.now().getTime());
@@ -708,8 +748,8 @@ export class AnimeService {
     }
     return known;
   }
-  private selectRating(item: Anime, detail?: BangumiRatingSources['detail']) {
-    const row = this.history(item);
+  private selectRating(item: Anime, detail?: BangumiRatingSources['detail'],
+      row: Pick<ArchiveRow, 'date' | 'rating'> | null | undefined = this.history(item)) {
     return selectBangumiRating(this.now().getTime(), {
       detail, preview: this.preview(item.id),
       archive: row?.rating ? { at: ratingTime(this.archiveDate), rating: row.rating, historical: this.isHistorical(item, row.date) } : undefined,

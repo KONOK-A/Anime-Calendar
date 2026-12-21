@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX6sAAAAASUVORK5CYII=', 'base64');
+const poster = (width = 800) => ({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="420"/>` });
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
 });
@@ -12,7 +12,7 @@ test('目录只为接近视区的卡片加载海报，首次补齐详情不重�
   const requests: string[] = [];
   await page.route('**/media/posters/**', route => {
     requests.push(decodeURIComponent(route.request().url()));
-    return route.fulfill({ contentType: 'image/png', body: png });
+    return route.fulfill(poster());
   });
   await page.route(/\/api\/anime\/bgm(?:%3A|:)1000(?:\?.*)?$/, async route => {
     const confirming = new URL(route.request().url()).searchParams.has('wait');
@@ -32,10 +32,10 @@ test('目录只为接近视区的卡片加载海报，首次补齐详情不重�
     await expect(last.locator('img.poster')).toHaveCount(0);
     firstDetail();
     await expect(first.locator('.card-adaptation')).toHaveText('小说改');
-    await expect(first.locator('img.poster')).toHaveAttribute('src', /\/card$/);
+    await expect(first.locator('img.poster')).toHaveAttribute('src', /\/card\?q=2$/);
     expect(fetched()).toHaveLength(1);
     freshDetail();
-    await expect(first.locator('img.poster')).toHaveAttribute('src', /\/card\?v=2026-10-29/);
+    await expect(first.locator('img.poster')).toHaveAttribute('src', /\/card\?v=2026-10-29[^&]+&q=2$/);
     await expect.poll(fetched).toHaveLength(2);
     await last.scrollIntoViewIfNeeded();
     await expect(last.locator('img.poster-ready')).toBeVisible();
@@ -43,6 +43,32 @@ test('目录只为接近视区的卡片加载海报，首次补齐详情不重�
     await expect(first.locator('img.poster-ready')).toBeVisible();
     expect(fetched()).toHaveLength(2);
   } finally { firstDetail(); freshDetail(); }
+});
+
+test('目录已成功加载的旧缩略图仅在可见时自动补清一次，正常大图不再请求', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('**/media/posters/**', route => {
+    const url = decodeURIComponent(route.request().url());
+    calls.push(url);
+    const width = url.includes('bgm:1000/') && !url.includes('upgrade=1') ? 150 : 800;
+    return route.fulfill(poster(width));
+  });
+  await page.goto('/#/season/2025/4');
+  const image = page.locator('[data-anime-id="bgm:1000"] img.poster-ready');
+  const natural = () => image.evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect(image).toBeVisible();
+  expect(await natural()).toBeLessThan(200);
+  await page.locator('[data-anime-id="bgm:1023"]').scrollIntoViewIfNeeded();
+  await expect(image).not.toBeInViewport();
+  await page.clock.fastForward(10_000);
+  expect(calls.filter(url => url.includes('upgrade=1'))).toHaveLength(0);
+  await image.scrollIntoViewIfNeeded();
+  await expect(image).toBeInViewport();
+  await page.clock.runFor(100);
+  await page.clock.fastForward(2000);
+  await expect.poll(natural).toBeGreaterThanOrEqual(400);
+  await page.clock.fastForward(10_000);
+  expect(calls.filter(url => url.includes('upgrade=1'))).toHaveLength(1);
 });
 
 test('已有改编类型的目录卡片独立获取评分，离屏期间不重试海报', async ({ page }) => {
@@ -56,7 +82,7 @@ test('已有改编类型的目录卡片独立获取评分，离屏期间不重�
   await page.route(/\/api\/anime\/bgm(?:%3A|:)1000(?:\?.*)?$/, route => { details++; return route.continue(); });
   await page.route('**/media/posters/**', route => {
     if (decodeURIComponent(route.request().url()).includes('bgm:1000/') && ++posters === 1) return route.fulfill({ status: 504 });
-    return route.fulfill({ contentType: 'image/png', body: png });
+    return route.fulfill(poster());
   });
   await page.goto('/#/season/2025/4');
   const card = page.locator('[data-anime-id="bgm:1000"]');

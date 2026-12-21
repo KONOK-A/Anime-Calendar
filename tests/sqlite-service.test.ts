@@ -45,6 +45,52 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
+it('切换评分排序时首个响应就带回整季 SQLite 评分，不等待外站确认或逐部详情', async () => {
+  const catalog = structuredClone(rawCatalog);
+  catalog.items[0]!.sites.push({ site: 'mal', id: '42' });
+  const store = await seed();
+  await store.write('catalog', catalog, original);
+  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await store.write(detailCacheKey('bgm:2'), { id: 2, name: '帰り道', rating: { score: 0, total: 0 } }, original);
+  await open();
+  await close();
+  inspect(db => db.prepare("INSERT INTO ratings VALUES('mal','42',9,100,'ready',?,'mal-page')").run(original));
+  const restored = await open(), items = restored.catalog()!.items;
+  const view = restored.seasonRatings.get('2026-4', items);
+  expect(view.entries).toMatchObject([
+    { id: 'bgm:1', summary: { count: 2, score: 7.5 } },
+    { id: 'bgm:2', summary: { count: 0, score: null } },
+  ]);
+  expect(view.processed).toBe(2);
+  expect(view.updatedAt).toBe(original);
+  await restored.drain();
+  expect(offline).not.toHaveBeenCalled();
+  expect(restored.seasonRatings.get('2026-4', items).status).toBe('ready');
+});
+
+it('可见卡片批次直接返回旧分，复用后台工作，未展示作品不发请求', async () => {
+  const store = await seed();
+  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await open();
+  await close();
+  now = new Date(+now + 2 * 86400_000);
+  const hold = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(async () => hold.promise);
+  const restored = await open(fetcher);
+  try {
+    const first = await restored.cardRatings(['bgm:1']);
+    expect(first).toMatchObject([{ id: 'bgm:1', score: 6, revalidating: true }]);
+    expect(await restored.cardRatings(['bgm:1'])).toMatchObject([{ score: 6, revalidating: true }]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    hold.resolve(Response.json({ id: 1, name: '星旅', rating: { score: 8, total: 55 } }));
+    await restored.drain();
+  }
+  const updated = await restored.cardRatings(['bgm:1']);
+  expect(updated).toMatchObject([{ score: 8, revalidating: false }]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('空库首次刷新后可完全离线启动，详情和进度所需集数只写入 SQLite', async () => {
   const first = await open(async url => Response.json(url.includes('bangumi-data') ? rawCatalog :
     url.includes('calendar') ? rawCalendar : { id: 1, name: '星旅', eps: 12, summary: '简介', rating: { score: 8, total: 55 } }));
@@ -177,8 +223,10 @@ it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有�
   await restored.refresh();
   expect(restored.item('bgm:1')?.title).toBe('更新标题');
   expect(restored.status().warnings.join()).toContain('历史资料');
+  expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 8 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', episodes: 12, rating: { score: 8 } });
   now = new Date(+now + ARCHIVE_RATING_AGE);
+  expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 6 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', rating: { score: 6 } });
 });
 

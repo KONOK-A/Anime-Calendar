@@ -1,5 +1,9 @@
 /** One scheduler for JSON and image traffic; a task owns its deadline, not its HTTP callers. */
-export interface RequestOptions { kind?: 'json' | 'image'; background?: boolean; timeoutMs?: number; maxBytes?: number; headers?: Record<string, string>; redirect?: RequestInit['redirect']; method?: 'GET' | 'POST'; body?: string }
+export interface RequestOptions {
+  kind?: 'json' | 'image'; background?: boolean; timeoutMs?: number; maxBytes?: number;
+  headers?: Record<string, string>; redirect?: RequestInit['redirect']; method?: 'GET' | 'POST'; body?: string;
+  rating?: { intervalMs: number; onStart: (at: number) => void };
+}
 export interface UpstreamResponse { status: number; headers: Headers; bytes: Buffer }
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 type UpstreamFailure = number | 'network' | 'timeout' | 'queue' | 'closed' | 'cooldown' | 'oversize';
@@ -21,7 +25,7 @@ export class UpstreamClient {
   private readonly queue: Task[] = [];
   private readonly cooldowns = new Map<string, number>();
   private readonly idleWaiters: (() => void)[] = [];
-  private active = 0; private images = 0; private background = 0; private foregroundRuns = 0;
+  private active = 0; private images = 0; private background = 0; private maintenance = 0; private foregroundRuns = 0;
   private closed = false; private wake?: ReturnType<typeof setTimeout>;
   constructor(private readonly fetcher: Fetcher = fetch, private readonly observe: (event: Record<string, unknown>) => void = () => {}) {}
 
@@ -63,15 +67,21 @@ export class UpstreamClient {
   }
   private pump() {
     clearTimeout(this.wake); this.wake = undefined;
+    let next = Infinity;
     while (!this.closed && this.active < 4) {
       const now = Date.now();
-      // Leave capacity for the image CDN and independent providers during an API stall.
+      // Reserve one foreground slot. Ordinary maintenance still runs one task at a time.
       const eligible = this.queue.filter(task => task.available <= now && (!task.bangumi || this.bangumiActive < 3)
-        && (!task.options.background || this.background < 1) && (task.options.kind !== 'image' || this.images < 1));
+        && (!task.options.background || this.background < 3 && (task.options.rating || !this.maintenance))
+        && (task.options.kind !== 'image' || this.images < 1));
       const task = (this.foregroundRuns >= 8 ? eligible.find(task => task.options.background) : undefined)
         ?? eligible.find(task => !task.options.background && task.options.kind === 'image')
         ?? eligible.find(task => !task.options.background) ?? eligible[0];
-      if (!task) break;
+      if (!task) {
+        // Use the same clock sample as eligibility so a retry due this millisecond isn't skipped.
+        next = Math.min(...this.queue.map(task => task.available).filter(at => at > now));
+        break;
+      }
       this.queue.splice(this.queue.indexOf(task), 1);
       if (task.deadline <= now) {
         this.finish(task, new UpstreamError('上游排队超时，请稍后重试', 504, undefined, 'queue'));
@@ -80,29 +90,33 @@ export class UpstreamClient {
       if (task.bangumi) this.bangumiActive++;
       task.active = true; this.active++;
       const background = !!task.options.background, image = task.options.kind === 'image';
+      const maintenance = background && !task.options.rating;
+      if (maintenance) this.maintenance++;
       if (background) { this.background++; this.foregroundRuns = 0; } else this.foregroundRuns++;
       if (image) this.images++;
       void this.run(task).finally(() => {
         this.active--;
         if (task.bangumi) this.bangumiActive--;
         if (background) this.background--;
+        if (maintenance) this.maintenance--;
         if (image) this.images--;
         task.active = false;
         this.pump();
       });
     }
-    const next = Math.min(...this.queue.map(task => task.available).filter(at => at > Date.now()));
     if (Number.isFinite(next) && !this.closed) this.wake = setTimeout(() => this.pump(), Math.max(1, next - Date.now()));
   }
   private async run(task: Task) {
-    const dispatched = Date.now();
-    let retryDelay: number | undefined;
+    let dispatched = Date.now();
+    let retryAt: number | undefined;
     try {
       task.controller.signal.throwIfAborted();
       const origin = new URL(task.url).origin;
-      const retryAt = this.cooldowns.get(origin) ?? 0;
-      if (retryAt > Date.now()) throw new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt, 'cooldown');
+      const cooldown = this.cooldowns.get(origin) ?? 0;
+      if (cooldown > Date.now()) throw new UpstreamError('上游限流冷却中，请稍后重试', 503, cooldown, 'cooldown');
       this.observe({ event: 'upstream_start', source: new URL(task.url).hostname, queueMs: Date.now() - task.started, kind: task.options.kind ?? 'json' });
+      dispatched = Date.now();
+      task.options.rating?.onStart(dispatched);
       const operation = (async () => {
         const agent = origin === 'https://api.bgm.tv'
           ? 'KONOK-A/Anime-Calendar/1.0.0 (https://github.com/KONOK-A/Anime-Calendar)' : 'anime-calendar/1.0.0';
@@ -151,10 +165,12 @@ export class UpstreamClient {
       if (task.bangumi && failure instanceof UpstreamError && failure.failure === 'timeout'
           && Date.now() - dispatched >= 3000 && !this.closed) this.bangumiTimedOut();
       const delay = 'retryDelay' in failure ? Number(failure.retryDelay) : !(failure instanceof UpstreamError) && !task.controller.signal.aborted ? 250 : undefined;
-      if (task.attempt < 1 && delay !== undefined && Date.now() + delay < task.deadline && !this.closed) retryDelay = delay;
+      // A retry is also a real provider request, even if the first attempt failed immediately.
+      const next = delay === undefined ? undefined : Math.max(Date.now() + delay, dispatched + (task.options.rating?.intervalMs ?? 0));
+      if (task.attempt < 1 && next !== undefined && next < task.deadline && !this.closed) retryAt = next;
       else this.finish(task, failure);
     }
-    if (retryDelay !== undefined) { task.attempt++; task.available = Date.now() + retryDelay; this.queue.push(task); }
+    if (retryAt !== undefined) { task.attempt++; task.available = retryAt; this.queue.push(task); }
   }
   private bangumiUnavailable() {
     return new UpstreamError('Bangumi 暂时响应缓慢，请稍后重试', 503, this.bangumiRetryAt, 'cooldown');

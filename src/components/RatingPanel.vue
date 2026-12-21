@@ -8,7 +8,7 @@ import '../ratings.css';
 
 const props = defineProps<{ summary?: RatingSummary | null; loading?: boolean; error?: string | null }>();
 defineEmits<{ retry: [] }>();
-const rows = computed(() => ratingSourceRows(props.summary, !!props.loading));
+const rows = computed(() => ratingSourceRows(props.summary, !!props.loading || !!props.summary?.revalidating && !props.error));
 const failed = computed(() => !!props.error || !!props.summary?.sources.some(source => source.status === 'unavailable' || source.status === 'ready' && source.error));
 const notes = computed(() => rows.value.filter(row => row.note));
 const errorMessage = computed(() => {
