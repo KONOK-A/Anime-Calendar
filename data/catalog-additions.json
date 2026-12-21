@@ -1,0 +1,237 @@
+[
+  {
+    "bangumiId": 616830,
+    "title": "秘密結社 鷹の爪XX",
+    "titleCn": "",
+    "type": "web",
+    "begin": "2026-01-06",
+    "officialSite": "https://www.sukiani.jp/",
+    "sourceUrl": "https://prtimes.jp/main/html/rd/p/000000178.000097141.html"
+  },
+  {
+    "bangumiId": 700127,
+    "title": "ちょこっとヤバシティ",
+    "titleCn": "",
+    "type": "web",
+    "begin": "2026-10-01",
+    "officialSite": "https://chocoyaba.com/",
+    "sourceUrl": "https://chocoyaba.com/"
+  },
+  {
+    "bangumiId": 709475,
+    "title": "ゲルぴよ 第2期",
+    "titleCn": "",
+    "type": "tv",
+    "begin": "2026-10-21",
+    "officialSite": "https://s.mxtv.jp/anime/gelpiyo2/",
+    "sourceUrl": "https://gelpiyo.com/"
+  },
+  {
+    "bangumiId": 470667,
+    "title": "THE ONE PIECE",
+    "titleCn": "航海王",
+    "begin": "2027-02-04",
+    "sourceUrl": "https://one-piece.com/news/83709/index.html",
+    "malId": 57557,
+    "officialSite": "https://the-one-piece.net/",
+    "type": "web"
+  },
+  {
+    "bangumiId": 475065,
+    "title": "わんぱく！刀剣乱舞",
+    "titleCn": "",
+    "begin": "2027-01-06",
+    "sourceUrl": "https://s.mxtv.jp/anime/wnpk_tkrb/",
+    "malId": 57821,
+    "officialSite": "https://touken-ranbu.athree3pr.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 514926,
+    "title": "狼と香辛料 MERCHANT MEETS THE WISE WOLF 第2期",
+    "titleCn": "狼与香辛料 行商邂逅贤狼 第二季",
+    "begin": "2027-01-14",
+    "sourceUrl": "https://spice-and-wolf.com/",
+    "malId": 59928,
+    "officialSite": "https://spice-and-wolf.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 529682,
+    "title": "アルカナディア",
+    "titleCn": "阿尔卡纳蒂亚",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://arcanadea-anime.com/news/detail/?id=16",
+    "malId": 60549,
+    "officialSite": "https://www.arcanadea-anime.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 545967,
+    "title": "俺と悠兄！",
+    "titleCn": "我与悠兄！",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://oretoyunii.com/",
+    "malId": 61282,
+    "officialSite": "https://oretoyunii.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 579425,
+    "title": "結界師の一輪華",
+    "titleCn": "结界师的一轮华",
+    "begin": "2027-01-06",
+    "sourceUrl": "https://kekkaishi-ichirinka-anime.com/news/d261122_02.html",
+    "malId": 62311,
+    "officialSite": "https://kekkaishi-ichirinka-anime.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 589104,
+    "title": "真･侍伝 YAIBA 第2期",
+    "titleCn": "真･武士传 剑勇传说 第二季",
+    "begin": "2027-01-09",
+    "sourceUrl": "https://yaiba-pr.com/onair/",
+    "malId": 62580,
+    "officialSite": "https://www.yaiba-pr.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 598013,
+    "title": "一式さんは恋を知りたい。",
+    "titleCn": "一式小姐想要知晓恋爱。",
+    "begin": "2027-01-07",
+    "sourceUrl": "https://isshikisan-anime.com/onair/",
+    "malId": 62808,
+    "officialSite": "https://isshikisan-anime.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 611890,
+    "title": "えぶりでいホスト Season2",
+    "titleCn": "",
+    "begin": "2027-01-14",
+    "sourceUrl": "https://www.tv-tokyo.co.jp/anime/everydayhost/",
+    "malId": 63035,
+    "officialSite": "https://www.tv-tokyo.co.jp/anime/everydayhost/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 620916,
+    "title": "こまどり モフモフパレード",
+    "titleCn": "",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://mofmofparade.bn-ent.net/komamof",
+    "malId": 64746,
+    "officialSite": "https://mofmofparade.bn-ent.net/komamof",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 640766,
+    "title": "カードファイト!! ヴァンガード ベールリフト",
+    "titleCn": "",
+    "begin": "2027-01-09",
+    "sourceUrl": "https://anime.cf-vanguard.com/veillift/onair/",
+    "malId": 65644,
+    "officialSite": "https://anime.cf-vanguard.com/veillift/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 664276,
+    "title": "じょせまる",
+    "titleCn": "",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://www.tv-asahi.co.jp/josemaru/?pa=post",
+    "malId": 64744,
+    "officialSite": "https://www.tv-asahi.co.jp/josemaru/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 664283,
+    "title": "モモモ！ニニモ",
+    "titleCn": "",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://post.tv-asahi.co.jp/?p=900380",
+    "officialSite": "https://www.tv-asahi.co.jp/momomo_ninimo/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 697602,
+    "title": "ペロペロ★スパ〜クルズ",
+    "titleCn": "",
+    "begin": "2027-01-10",
+    "sourceUrl": "https://www.tv-tokyo.co.jp/anime/peroperosparkles/onair/",
+    "malId": 65423,
+    "officialSite": "https://www.tv-tokyo.co.jp/anime/peroperosparkles/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 699064,
+    "title": "アオハル・ワンスモア",
+    "titleCn": "再一次的青春",
+    "begin": "2027-01-08",
+    "sourceUrl": "https://animationid.com/aoharuoncemore/",
+    "malId": 64906,
+    "officialSite": "https://animationid.com/aoharuoncemore/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 701566,
+    "title": "ハルとゲン ～70歳、はじめての子育て～",
+    "titleCn": "春与源 ～70岁才开始的育儿人生～",
+    "begin": "2027-01-04",
+    "sourceUrl": "https://animationid.com/haruandgen/",
+    "officialSite": "https://animationid.com/haruandgen/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 702455,
+    "title": "新 美味しんぼ",
+    "titleCn": "新美味大挑战",
+    "begin": "2027-01-05",
+    "sourceUrl": "https://shin-oishinbo-anime.com/onair/",
+    "malId": 65053,
+    "officialSite": "https://shin-oishinbo-anime.com/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 720033,
+    "title": "異世界道楽に飽きたら",
+    "titleCn": "",
+    "begin": "2027-01-08",
+    "sourceUrl": "https://news.aniplex.co.jp/detail.html?id=71831",
+    "malId": 65437,
+    "officialSite": "https://isekai-douraku.aniplex.co.jp/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 735023,
+    "title": "モブ顔令嬢～乙女ゲー世界の悪役令嬢に転生したのにどうしてこうなった～",
+    "titleCn": "",
+    "begin": "2027-01-07",
+    "sourceUrl": "https://news.aniplex.co.jp/detail.html?id=71787",
+    "malId": 65584,
+    "officialSite": "https://mobugao-reijo.aniplex.co.jp/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 735501,
+    "title": "ねこねこ三国志",
+    "titleCn": "",
+    "begin": "2027-01-18",
+    "sourceUrl": "https://news.aniplex.co.jp/detail.html?id=71810",
+    "officialSite": "https://sangokushi.neco-neco.jp/",
+    "type": "tv"
+  },
+  {
+    "bangumiId": 738374,
+    "title": "闇芝居 十八期",
+    "titleCn": "",
+    "begin": "",
+    "sourceUrl": "https://www.tv-tokyo.co.jp/anime/yamishibai18/",
+    "malId": 65692,
+    "officialSite": "https://www.tv-tokyo.co.jp/anime/yamishibai18/",
+    "type": "tv",
+    "season": "2027-1"
+  }
+]

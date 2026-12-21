@@ -7,7 +7,7 @@ export interface Validators { etag?: string; lastModified?: string }
 interface Envelope { version: 1; fetchedAt: string; data: unknown; validators?: Validators }
 export interface CacheValue<T> { data: T; fetchedAt: string; raw: unknown; validators?: Validators }
 const derived = /^(detail-[a-f0-9]{24}|credits-(persons|characters)-\d+|character-name-\d+|ratings-(mal|filmarks|anilist)-[a-f0-9]{24}|streaming-\d{4}-[1-4])$/;
-const sourceKey = (key: string) => key === 'catalog' || key === 'calendar';
+const sourceKey = (key: string) => key === 'catalog' || key === 'calendar' || key === 'catalog-supplement';
 export async function atomicWrite(path: string, bytes: string | Uint8Array) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {

@@ -32,7 +32,9 @@ export class ResourceCache {
       this.failures.delete(key); return { data, fetchedAt, error, ...(error ? { errorSource: 'persistence' as const } : {}), revalidating: false };
     } catch (error) {
       const message = `资料更新失败：${error instanceof Error ? error.message : '未知错误'}。可稍后重试。`;
-      if (!(error instanceof Error) || !/队列|排队/.test(error.message)) {
+      // The scheduler already handles source-wide pauses; a queued item did not fail individually.
+      if (!(error instanceof UpstreamError && (error.failure === 'queue' || error.failure === 'cooldown'))
+          && (!(error instanceof Error) || !/队列|排队/.test(error.message))) {
         const retry = error instanceof UpstreamError && error.retryAt ? Math.max(60_000, error.retryAt - Date.now()) : 60_000;
         this.failures.set(key, { until: this.now().getTime() + retry, error: message });
         if (this.failures.size > 256) this.failures.delete(this.failures.keys().next().value!);

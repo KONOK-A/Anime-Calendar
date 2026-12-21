@@ -8,11 +8,15 @@ export class UpstreamError extends Error {
   constructor(message: string, readonly statusCode = 502, readonly retryAt?: number, readonly failure: UpstreamFailure = 'network') { super(message); }
 }
 interface Task {
+  bangumi: boolean;
   key: string; url: string; options: RequestOptions; started: number; deadline: number; available: number; attempt: number;
   controller: AbortController; timer: ReturnType<typeof setTimeout>; active: boolean; settled: boolean;
   resolve: (value: UpstreamResponse) => void; reject: (error: Error) => void; promise: Promise<UpstreamResponse>;
 }
 export class UpstreamClient {
+  private bangumiActive = 0;
+  private readonly bangumiTimeouts: number[] = [];
+  private bangumiRetryAt = 0;
   private readonly tasks = new Map<string, Task>();
   private readonly queue: Task[] = [];
   private readonly cooldowns = new Map<string, number>();
@@ -29,13 +33,15 @@ export class UpstreamClient {
     const key = JSON.stringify([options.method ?? 'GET', url, options.headers ?? {}, options.body ?? null]);
     const pending = this.tasks.get(key);
     if (pending) { if (!options.background) { pending.options.background = false; this.pump(); } return pending.promise; }
-    const now = Date.now(), retryAt = this.cooldowns.get(new URL(url).origin) ?? 0;
+    const origin = new URL(url).origin, bangumi = origin === 'https://api.bgm.tv';
+    const now = Date.now(), retryAt = this.cooldowns.get(origin) ?? 0;
     if (retryAt > now) return Promise.reject(new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt, 'cooldown'));
+    if (bangumi && this.bangumiRetryAt > now) return Promise.reject(this.bangumiUnavailable());
     if (this.queue.length >= 128) return Promise.reject(new UpstreamError('请求队列繁忙，请稍后重试', 503, undefined, 'queue'));
     let resolve!: Task['resolve'], reject!: Task['reject'];
     const promise = new Promise<UpstreamResponse>((yes, no) => { resolve = yes; reject = no; });
     const controller = new AbortController(), timeout = options.timeoutMs ?? (options.kind === 'image' ? 8000 : 12_000);
-    const task: Task = { key, url, options: { ...options }, started: now, deadline: now + timeout, available: now, attempt: 0, controller, active: false, settled: false, resolve, reject, promise, timer: setTimeout(() => {
+    const task: Task = { key, url, bangumi, options: { ...options }, started: now, deadline: now + timeout, available: now, attempt: 0, controller, active: false, settled: false, resolve, reject, promise, timer: setTimeout(() => {
       controller.abort(new UpstreamError('上游读取超时，请稍后重试', 504, undefined, 'timeout'));
       if (!task.active) this.finish(task, new UpstreamError('上游排队超时，请稍后重试', 504, undefined, 'queue'));
     }, timeout) };
@@ -59,20 +65,37 @@ export class UpstreamClient {
     clearTimeout(this.wake); this.wake = undefined;
     while (!this.closed && this.active < 4) {
       const now = Date.now();
-      const eligible = this.queue.filter(task => task.available <= now && (!task.options.background || this.background < 1) && (task.options.kind !== 'image' || this.images < 1));
-      const task = (this.foregroundRuns >= 8 ? eligible.find(task => task.options.background) : undefined) ?? eligible.find(task => !task.options.background) ?? eligible[0];
+      // Leave capacity for the image CDN and independent providers during an API stall.
+      const eligible = this.queue.filter(task => task.available <= now && (!task.bangumi || this.bangumiActive < 3)
+        && (!task.options.background || this.background < 1) && (task.options.kind !== 'image' || this.images < 1));
+      const task = (this.foregroundRuns >= 8 ? eligible.find(task => task.options.background) : undefined)
+        ?? eligible.find(task => !task.options.background && task.options.kind === 'image')
+        ?? eligible.find(task => !task.options.background) ?? eligible[0];
       if (!task) break;
       this.queue.splice(this.queue.indexOf(task), 1);
+      if (task.deadline <= now) {
+        this.finish(task, new UpstreamError('上游排队超时，请稍后重试', 504, undefined, 'queue'));
+        continue;
+      }
+      if (task.bangumi) this.bangumiActive++;
       task.active = true; this.active++;
       const background = !!task.options.background, image = task.options.kind === 'image';
       if (background) { this.background++; this.foregroundRuns = 0; } else this.foregroundRuns++;
       if (image) this.images++;
-      void this.run(task).finally(() => { this.active--; if (background) this.background--; if (image) this.images--; task.active = false; this.pump(); });
+      void this.run(task).finally(() => {
+        this.active--;
+        if (task.bangumi) this.bangumiActive--;
+        if (background) this.background--;
+        if (image) this.images--;
+        task.active = false;
+        this.pump();
+      });
     }
     const next = Math.min(...this.queue.map(task => task.available).filter(at => at > Date.now()));
     if (Number.isFinite(next) && !this.closed) this.wake = setTimeout(() => this.pump(), Math.max(1, next - Date.now()));
   }
   private async run(task: Task) {
+    const dispatched = Date.now();
     let retryDelay: number | undefined;
     try {
       task.controller.signal.throwIfAborted();
@@ -117,15 +140,37 @@ export class UpstreamClient {
       })();
       let abort!: () => void;
       const cancelled = new Promise<never>((_, reject) => { abort = () => reject(task.controller.signal.reason); task.controller.signal.addEventListener('abort', abort, { once: true }); });
-      try { this.finish(task, null, await Promise.race([operation, cancelled])); }
+      try {
+        const data = await Promise.race([operation, cancelled]);
+        if (task.bangumi) this.bangumiTimeouts.length = 0;
+        this.finish(task, null, data);
+      }
       finally { task.controller.signal.removeEventListener('abort', abort); }
     } catch (error) {
       const failure = error instanceof Error ? error : new Error('上游请求失败');
+      if (task.bangumi && failure instanceof UpstreamError && failure.failure === 'timeout'
+          && Date.now() - dispatched >= 3000 && !this.closed) this.bangumiTimedOut();
       const delay = 'retryDelay' in failure ? Number(failure.retryDelay) : !(failure instanceof UpstreamError) && !task.controller.signal.aborted ? 250 : undefined;
       if (task.attempt < 1 && delay !== undefined && Date.now() + delay < task.deadline && !this.closed) retryDelay = delay;
       else this.finish(task, failure);
     }
     if (retryDelay !== undefined) { task.attempt++; task.available = Date.now() + retryDelay; this.queue.push(task); }
+  }
+  private bangumiUnavailable() {
+    return new UpstreamError('Bangumi 暂时响应缓慢，请稍后重试', 503, this.bangumiRetryAt, 'cooldown');
+  }
+  private bangumiTimedOut() {
+    const now = Date.now();
+    while (this.bangumiTimeouts.length && this.bangumiTimeouts[0]! < now - 15_000) this.bangumiTimeouts.shift();
+    this.bangumiTimeouts.push(now);
+    if (this.bangumiTimeouts.length < 3) {
+      // Let simultaneous deadlines settle before starting another wave.
+      for (const task of this.queue) if (task.bangumi) task.available = Math.max(task.available, now + 250);
+      return;
+    }
+    this.bangumiTimeouts.length = 0;
+    this.bangumiRetryAt = now + 5000;
+    for (const task of [...this.queue]) if (task.bangumi) this.finish(task, this.bangumiUnavailable());
   }
   private finish(task: Task, error: Error | null, result?: UpstreamResponse) {
     if (task.settled) return;

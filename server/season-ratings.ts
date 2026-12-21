@@ -1,7 +1,7 @@
 import type { Anime, AnimeDetail, SeasonRatingEntry, SeasonRatings } from '../shared/types.js';
 import { validRating } from '../shared/ratings.js';
 import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
-type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'>;
+type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'> & { archiveUntil?: number };
 export interface SeasonRatingOptions { budgetMs?: number; summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>; revision?: () => number }
 interface Job {
   signature: string; view: SeasonRatings; until: number; task?: Promise<void>; work?: Promise<void>;
@@ -17,7 +17,8 @@ export class SeasonRatingService {
   private readonly pending = new Set<Promise<void>>();
   private readonly wakes = new Set<() => void>();
   private closed = false;
-  constructor(private readonly detail: (id: string) => Promise<AnimeDetail | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
+  constructor(private readonly detail: (id: string) => Promise<DetailState | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
+  invalidate() { this.jobs.clear(); }
   get(season: string, items: Anime[]): SeasonRatings;
   get(season: string, items: Anime[], finalOnly: boolean): SeasonRatings | null;
   get(season: string, items: Anime[], finalOnly = false): SeasonRatings | null {
@@ -81,12 +82,13 @@ export class SeasonRatingService {
             let state: DetailState | undefined;
             if (item.bangumiId) try {
               const detail = await this.detail(item.id);
-              if (detail) state = { rating: detail.rating, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating };
+              if (detail) state = { rating: detail.rating, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating, archiveUntil: detail.archiveUntil };
               if (state && failedDetail(state) && !validRating(state.rating) && validRating(value.rating)) state = { ...state, rating: value.rating, detailFetchedAt: known?.value.detailFetchedAt ?? value.fetchedAt };
               value = { ...value, rating: validRating(state?.rating) ? state.rating : state && !failedDetail(state) ? null : value.rating, fetchedAt: state?.detailFetchedAt ?? value.fetchedAt, error: state ? state.detailError : '作品资料暂不可用。' };
             } catch { value = { ...value, error: '评分暂不可用。' }; }
             const fetched = state?.detailFetchedAt ? Date.parse(state.detailFetchedAt) : NaN;
             known = { value: state ?? { rating: value.rating, detailFetchedAt: value.fetchedAt, detailError: value.error, detailFetchFailed: !!value.error, revalidating: false }, until: !item.bangumiId ? Infinity : Number.isFinite(fetched) ? fetched + DAY : this.now().getTime() + 60_000, changed: true };
+            if (state?.archiveUntil) known.until = Math.min(state.archiveUntil, this.now().getTime() + DAY);
             // Metadata survives its snapshot window without publishing an entry
             // whose first summary is still pending.
             job.details.set(item.id, known); job.progress++;
@@ -131,7 +133,12 @@ export class SeasonRatingService {
       view.processed = entries.size;
       job.publishedProgress = job.progress; job.revision = this.options.revision?.();
       view.status = view.entries.some(item => item.error) ? 'partial' : 'ready'; view.updatedAt = this.now().toISOString();
-      const dates = view.entries.flatMap(item => item.fetchedAt ? [Date.parse(item.fetchedAt) + DAY] : []);
+      const dates = view.entries.flatMap(item => {
+        const known = job.details.get(item.id);
+        if (!known?.value.archiveUntil) return item.fetchedAt ? [Date.parse(item.fetchedAt) + DAY] : [];
+        const other = item.summary?.sources.flatMap(s => s.provider !== 'bangumi' && s.fetchedAt ? [Date.parse(s.fetchedAt) + DAY] : []) ?? [];
+        return [known.until, ...other];
+      });
       job.until = view.status === 'partial' ? retryUntil > this.now().getTime() ? retryUntil : this.now().getTime() + 60_000 : Math.max(this.now().getTime() + 60_000, Math.min(this.now().getTime() + DAY, ...dates));
     }
   }

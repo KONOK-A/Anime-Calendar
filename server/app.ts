@@ -62,7 +62,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   app.get('/media/posters/:id/:size', async (req, res) => {
     try {
       const data = await service.posters.get(req.params.id, req.params.size);
-      res.setHeader('Cache-Control', data.cache === 'memory' ? 'no-store' : 'public, max-age=86400');
+      res.setHeader('Cache-Control', data.cache === 'memory' ? 'no-store' : data.cache === 'stale' ? 'public, max-age=30' : 'public, max-age=86400');
       res.setHeader('ETag', data.etag); res.setHeader('X-Cache', data.cache); res.setHeader('X-Content-Type-Options', 'nosniff');
       if (req.headers['if-none-match']?.split(',').some(value => value.trim().replace(/^W\//, '') === data.etag || value.trim() === '*')) { res.status(304).end(); return; }
       res.type(data.contentType).send(data.bytes);
@@ -102,7 +102,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     res.type('json').send(body);
   });
   app.get('/api/catalog', (_req, res) => { const data = service.catalog(); res.status(data ? 200 : 503).json(data ?? { error: '番剧数据还在准备中，请稍后刷新。' }); });
-  app.get('/api/anime/:id', async (req, res) => { const data = await service.detail(req.params.id, req.query.wait === '1'); res.status(data ? 200 : 404).json(data ?? { error: '当前目录未收录该作品。' }); });
+  app.get('/api/anime/:id', async (req, res) => { const data = await service.detailForView(req.params.id, req.query.wait === '1'); res.status(data ? 200 : 404).json(data ?? { error: '当前目录未收录该作品。' }); });
   app.get('/api/anime/:id/ratings', async (req, res) => {
     if (!/^(bgm:\d+|bd:[\w-]+)$/.test(req.params.id)) { res.status(400).json({ error: '作品ID无效。' }); return; }
     const data = await service.ratings(req.params.id, req.query.wait === '1');

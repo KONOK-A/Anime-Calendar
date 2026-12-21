@@ -48,11 +48,13 @@ const nextLabel = computed(() => {
 });
 const nextWeekday = computed(() => props.nextEvent ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, weekday: 'long' }).format(new Date(props.nextEvent.at)).replace('星期', '周') : '');
 const beginDate = computed(() => premiereDate(props.anime, state.timezone.value) || '日期待定');
-const visible = ref(false);
-watch([visible, () => props.anime.id, () => props.summaryOverride !== undefined], ([shown, id, ranked], _, cleanup) => {
+const visible = ref(false), posterRevealed = ref(false);
+const needsDetail = computed(() => !props.anime.bangumiId || props.anime.adaptation === undefined);
+watch([visible, () => props.anime.id, () => props.summaryOverride !== undefined, needsDetail], ([shown, id, ranked, withDetail], _, cleanup) => {
   if (!shown) return;
-  if (ranked) void state.loadDetail(id, false, false);
-  else cleanup(state.observeCard(id));
+  posterRevealed.value = true;
+  if (!ranked) cleanup(state.observeCard(id, withDetail));
+  else if (withDetail) void state.loadDetail(id, false, false);
 });
 let observer: IntersectionObserver | undefined;
 onMounted(() => {
@@ -68,7 +70,11 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
     <a :href="`#/anime/${anime.id}`" :aria-label="`查看${anime.title}${showcase ? '海报' : ''}详情`" :title="anime.originalTitle === anime.title ? anime.title : `${anime.title} / ${anime.originalTitle}`" class="anime-link" />
     <button ref="saveButton" class="save-card" :class="{ saved }" :aria-label="`${saved ? '取消追番' : '追番'}${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /></button>
     <div class="anime-card-body">
-      <div ref="posterFrame" class="poster-frame"><Poster :id="anime.id" :revision="detail?.detailFetchedAt" :size="compact ? 'thumb' : 'card'" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" /><RatingBadge v-if="!compact && ratingSummary?.score != null" class="card-rating" :summary="ratingSummary" /></div>
+      <div ref="posterFrame" class="poster-frame">
+        <Poster v-if="posterRevealed" :id="anime.id" :active="visible" :revision="detail?.detailFetchedAt" :size="compact ? 'thumb' : 'card'" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" />
+        <span v-else class="poster" aria-hidden="true" />
+        <RatingBadge v-if="!compact && ratingSummary?.score != null" class="card-rating" :summary="ratingSummary" />
+      </div>
       <div class="card-copy">
         <div class="card-title-row">
           <h3 :title="anime.title">{{ anime.title }}</h3>

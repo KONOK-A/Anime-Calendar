@@ -377,9 +377,10 @@ export function createAppState() {
   function relevant(id: string) { return onWatchlist() ? favorites.value.includes(id) : !!catalog.value?.items.some(item => item.id === id); }
   function ratingItem(id: string) { return knownItems.get(id) ?? details.get(id); }
   // A hero and several cards can share a title. Only the last consumer stops the confirmation.
-  function observeCard(id: string) {
+  function observeCard(id: string, withDetail = true) {
     cardOwners.set(id, (cardOwners.get(id) ?? 0) + 1);
-    void loadDetail(id);
+    if (withDetail) void loadDetail(id);
+    else void loadRatings(id);
     return () => {
       const remaining = (cardOwners.get(id) ?? 1) - 1;
       cardOwners.set(id, remaining);
@@ -458,7 +459,7 @@ export function createAppState() {
           throw new Error('数据异常，请刷新重试');
         }
         if (!disposed) details.set(id, data);
-        if (!data.detailError) void cache.write('details', id, { ...data, revalidating: false }, null);
+        if (!data.detailError && !data.revalidating) void cache.write('details', id, data, null);
         if (data.revalidating === true && relevant(id)) {
           confirmations.add(controller);
           const latest: unknown = await json(`/api/anime/${encodeURIComponent(id)}?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });

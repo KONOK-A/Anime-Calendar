@@ -1,0 +1,98 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { openPromise } from 'yauzl';
+import { ARCHIVE_FILE, readArchive, validateArchive, type ArchiveData, type ArchiveRow } from './archive.js';
+import { atomicWrite } from './cache.js';
+import { calendarDay, eligibleTitle, positive } from './catalog-supplement.js';
+import { isRecord } from './normalize.js';
+import { validRating } from '../shared/ratings.js';
+import type { ArchiveRelease } from './archive-download.js';
+
+const compress = promisify(gzip);
+function field(box: string, name: string) {
+  return new RegExp('^\\|[ \\t]*' + name + '[ \\t]*=[ \\t]*([^\\r\\n]*)', 'm').exec(box)?.[1]?.trim() ?? '';
+}
+
+function aliases(box: string) {
+  const block = /^\|[ \t]*别名[ \t]*=[ \t]*(?:\{([^}]*?)\}|([^\r\n]*))/m.exec(box);
+  const titles = block?.[1] ? [...block[1].matchAll(/\[([^\[\]\r\n]+)\]/g)].map(m => m[1]) : [block?.[2] ?? ''];
+  return [...new Set(titles.map(s => s.trim()).filter(s => s && s.length <= 160 && !/[|{}<>]|https?:/i.test(s)))].slice(0, 12);
+}
+
+function rating(raw: Record<string, unknown>) {
+  if (!isRecord(raw.score_details)) return null;
+  const counts = Object.entries(raw.score_details);
+  if (counts.some(([k, v]) => !/^(?:[1-9]|10)$/.test(k) || !(v === 0 || positive(v)))) return null;
+  const total = counts.reduce((n, [, v]) => n + Number(v), 0);
+  const result = { score: raw.score, total, rank: positive(raw.rank) ? raw.rank : null };
+  return validRating(result) ? result : null;
+}
+
+export function archiveRow(raw: unknown, publishedAt: string): ArchiveRow | null {
+  // bangumi/common subject_platforms.yml: 1 = TV, 5 = WEB within the animation category.
+  if (!isRecord(raw) || raw.type !== 2 || raw.nsfw !== false || (raw.platform !== 1 && raw.platform !== 5)
+    || !positive(raw.id) || typeof raw.name !== 'string' || !raw.name.trim()) return null;
+  const name = raw.name.trim(), cn = typeof raw.name_cn === 'string' ? raw.name_cn.trim() : '';
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim().slice(0, 4000) : '';
+  const box = typeof raw.infobox === 'string' ? raw.infobox : '';
+  const meta = Array.isArray(raw.meta_tags) ? raw.meta_tags.filter((s): s is string => typeof s === 'string') : [];
+  const labels = Array.isArray(raw.tags) ? raw.tags.filter(isRecord).map(t => t.name).filter((s): s is string => typeof s === 'string') : [];
+  const tags = [...new Set([...meta, ...labels].filter(s => s.length && s.length <= 64))].slice(0, 12);
+  const date = calendarDay(raw.date) ? raw.date : '';
+  const endText = (field(box, '播放结束') || field(box, '放送结束')).replace(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/, (_, y, m, d) => y + '-' + m.padStart(2, '0') + '-' + d.padStart(2, '0'));
+  const end = date && calendarDay(endText) && endText >= date && endText <= publishedAt.slice(0, 10) ? endText : '';
+  const count = field(box, '话数');
+  const episodes = /^[1-9]\d{0,4}$/.test(count) ? Number(count) : null;
+  // Existing IDs can use a wider pool for enrichment. Only add independently
+  // identified series from past years; do not derive the run length from chapter counts.
+  const include = !!date && date.slice(0, 4) < publishedAt.slice(0, 4) && !!episodes && episodes > 1
+    && meta.includes('日本') && eligibleTitle(name) && eligibleTitle(cn)
+    && !tags.some(t => /^(?:广告|广告片|CM|MV|PV|总集篇|总集编|重播|宣传片|动态漫画|Music Video)$/i.test(t))
+    && !/周年記念|特別編|セレクション|完全版|完結版|総集|重播|精选集|パイロットフィルム|TVエディション|公開記念|剪辑版|试播集/.test(name + cn)
+    && !/特別編集版|総集編|总集篇|再編集|再编辑|再放送版|ベストエピソード投票|プロモーション映像|テレビCM|广告动画/.test(summary);
+  return { id: raw.id, name, cn, aliases: aliases(box), type: raw.platform === 1 ? 'tv' : 'web',
+    date, end, episodes, tags, summary, rating: rating(raw), include };
+}
+
+export async function buildArchive(file: string, release: ArchiveRelease) {
+  const zip = await openPromise(file);
+  const rows: ArchiveRow[] = [];
+  let found = false;
+  try {
+    for await (const entry of zip.eachEntry()) {
+      if (entry.fileName !== 'subject.jsonlines') continue;
+      if (found || entry.uncompressedSize > 3 * 1024 ** 3) throw Error('快照条目文件异常');
+      found = true;
+      const stream = await zip.openReadStreamPromise(entry);
+      const lines = createInterface({ input: stream, crlfDelay: Infinity });
+      try {
+        for await (const line of lines) {
+          if (!line) continue;
+          const row = archiveRow(JSON.parse(line), release.publishedAt);
+          if (row) rows.push(row);
+        }
+      } finally { lines.close(); stream.destroy(); }
+    }
+  } finally { zip.close(); }
+  // A weekly full export should cover at least the scale of the base catalog.
+  if (!found || rows.length < 6000) throw Error('快照中可用的动画条目异常偏少');
+  return validateArchive({ version: 1, digest: release.digest, publishedAt: release.publishedAt, rows });
+}
+
+export async function publishArchive(directory: string, data: ArchiveData) {
+  validateArchive(data);
+  const path = join(directory, ARCHIVE_FILE);
+  const previous = await readArchive(path).catch(() => null);
+  if (previous) {
+    if (previous.publishedAt > data.publishedAt || data.rows.length < previous.rows.length * 0.9) {
+      throw Error('新快照过旧或条目异常减少，保留已有索引');
+    }
+    await atomicWrite(path + '.previous', await readFile(path));
+  }
+  const bytes = await compress(JSON.stringify(data));
+  await atomicWrite(path, bytes);
+  return bytes.length;
+}

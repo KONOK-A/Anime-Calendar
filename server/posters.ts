@@ -7,6 +7,8 @@ import { UpstreamClient, UpstreamError } from './upstream.js';
 export type PosterSize = 'thumb' | 'card' | 'hero';
 export interface PosterData { bytes: Buffer; contentType: string; etag: string; cache: 'hit' | 'miss' | 'stale' | 'memory' }
 interface Descriptor { version: 1; blob: string; contentType: string; checkedAt: number; originEtag?: string; lastModified?: string }
+type References = Partial<Record<PosterSize, string>>;
+const sizes: PosterSize[] = ['card', 'hero', 'thumb'];
 const MAX_BYTES = 4 * 1024 * 1024, DAY = 86_400_000;
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 export class PosterError extends Error { constructor(message: string, readonly statusCode: number) { super(message); } }
@@ -30,13 +32,18 @@ async function within<T>(promise: Promise<T>, until: number): Promise<T> {
 }
 export class PosterStore {
   private readonly requests = new Map<string, Promise<PosterData>>();
+  private readonly updates = new Map<string, Promise<PosterData>>();
   private readonly downloads = new Map<string, Promise<PosterData>>();
   private readonly cooldowns = new Map<string, { until: number; error: Error }>();
   private readonly touches = new Map<string, number>();
   private diskTask: Promise<void> = Promise.resolve();
+  private bytesSinceSweep = 0;
   private readonly problems = new Set<string>();
   revision = 0;
-  constructor(private readonly directory: string, private readonly upstream: UpstreamClient, private readonly resolve: (id: string, size: PosterSize) => Promise<string | null>) {}
+  constructor(private readonly directory: string, private readonly upstream: UpstreamClient,
+    private readonly resolve: (id: string, size: PosterSize) => Promise<string | null>,
+    // Validates membership synchronously. Undefined means the source is not known yet.
+    private readonly inspect?: (id: string, size: PosterSize) => string | null | undefined) {}
   get warnings() { return [...this.problems]; }
   private problem(value: boolean) { const message = '部分封面缓存未保存，当前图片仍可显示。'; if (value && !this.problems.has(message)) { this.problems.add(message); this.revision++; } else if (!value && this.problems.delete(message)) this.revision++; }
   private mutate(action: () => Promise<void>): Promise<void> {
@@ -45,15 +52,76 @@ export class PosterStore {
     return task;
   }
   get(id: string, size: string): Promise<PosterData> {
-    if (!['thumb', 'card', 'hero'].includes(size)) return Promise.reject(new PosterError('封面尺寸无效。', 400));
+    if (!sizes.includes(size as PosterSize)) return Promise.reject(new PosterError('封面尺寸无效。', 400));
     if (!/^(bgm:\d+|bd:[\w-]+)$/.test(id) || id.length >= 120) return Promise.reject(new PosterError('作品ID无效。', 400));
     const key = `${id}:${size}`, pending = this.requests.get(key); if (pending) return pending;
-    const task = this.load(id, size as PosterSize, Date.now() + 8000).finally(() => this.requests.delete(key)); this.requests.set(key, task); return task;
+    const until = Date.now() + 8000;
+    const task = within(this.load(id, size as PosterSize, until), until).finally(() => this.requests.delete(key));
+    this.requests.set(key, task);
+    return task;
+  }
+  // A pointer contains only hashes. It can select an existing validated descriptor,
+  // never supply an upstream URL. Different sizes can still share the same blob.
+  private async references(path: string): Promise<References> {
+    try {
+      if ((await stat(path)).size > 512) return {};
+      const raw = JSON.parse(await readFile(path, 'utf8')), result: References = {};
+      for (const size of sizes) if (typeof raw?.[size] === 'string' && /^[a-f0-9]{64}$/.test(raw[size])) result[size] = raw[size];
+      return result;
+    } catch { return {}; }
   }
   private async load(id: string, size: PosterSize, until: number): Promise<PosterData> {
-    const source = await within(this.resolve(id, size), until);
-    if (!source) throw new PosterError('暂未收录封面。', 404);
-    const url = allowedImageSource(source).href, key = hash(url), cached = await within(this.read(key), until);
+    const hint = this.inspect?.(id, size);
+    if (hint === null) throw new PosterError('暂未收录封面。', 404);
+    const url = hint === undefined ? undefined : allowedImageSource(hint).href;
+    const path = join(this.directory, hash(id) + '.ref');
+    const refs = this.inspect ? await this.references(path) : {};
+    const key = refs[size];
+    let prior = key ? await this.read(key) : null;
+    if (prior && (!url || hash(url) === key)) {
+      if (Date.now() - prior.descriptor.checkedAt < 7 * DAY) return prior.data;
+      void this.update(id, size, until, url, path, key).catch(() => {});
+      return { ...prior.data, cache: 'stale' };
+    }
+    for (const other of sizes) {
+      if (prior) break;
+      const alternate = refs[other];
+      if (alternate && alternate !== key) prior = await this.read(alternate);
+    }
+    const request = this.update(id, size, until, url, path, key);
+    if (!prior) return request;
+    // Allow a fast upgrade, but a slow image host must not leave the card empty.
+    try { return await within(request, Date.now() + 300); }
+    catch { return { ...prior.data, cache: 'stale' }; }
+  }
+  private update(id: string, size: PosterSize, until: number, url: string | undefined, path: string, previous?: string) {
+    const requestKey = id + ':' + size;
+    const pending = this.updates.get(requestKey);
+    if (pending) return pending;
+    const task = (async () => {
+      const source = url ?? await within(this.resolve(id, size), until);
+      if (!source) throw new PosterError('暂未收录封面。', 404);
+      const trusted = allowedImageSource(source).href, key = hash(trusted);
+      const data = await this.fromSource(key, trusted, until);
+      if (this.inspect && previous !== key && data.cache !== 'memory') {
+        await this.mutate(async () => {
+          const refs = await this.references(path);
+          refs[size] = key;
+          await atomicWrite(path, JSON.stringify(refs));
+        }).catch(() => this.problem(true));
+      }
+      return data;
+    })().finally(() => {
+      this.updates.delete(requestKey);
+      // The sweeper must not block the reference write for the current request.
+      // Bound extra storage between the normal hourly maintenance passes.
+      if (this.bytesSinceSweep >= 16 * 1024 * 1024) void this.maintain().catch(() => this.problem(true));
+    });
+    this.updates.set(requestKey, task);
+    return task;
+  }
+  private async fromSource(key: string, url: string, until: number): Promise<PosterData> {
+    const cached = await within(this.read(key), until);
     if (cached) {
       if (Date.now() - cached.descriptor.checkedAt < 7 * DAY) return { ...cached.data, cache: 'hit' };
       void this.download(key, url, until, cached, true).catch(() => {});
@@ -118,12 +186,13 @@ export class PosterStore {
         });
       } catch { cache = 'memory'; this.problem(true); }
       this.cooldowns.delete(key);
-      await this.maintain().catch(() => this.problem(true));
+      if (cache !== 'memory' && cached?.descriptor.blob !== blob) this.bytesSinceSweep += bytes.length;
       return { bytes, contentType, etag: `"${blob}"`, cache };
     }
     throw new PosterError('封面重定向无效。', 502);
   }
   maintain(options: { maxBytes?: number; now?: number } = {}) {
+    this.bytesSinceSweep = 0;
     // A sweep must not observe a blob before its descriptor has been committed.
     return this.mutate(() => this.sweep(options));
   }
@@ -136,17 +205,24 @@ export class PosterStore {
       const path = join(this.directory, file.name);
       try { const descriptor = JSON.parse(await readFile(path, 'utf8')) as Descriptor; if (/^[a-f0-9]{64}$/.test(descriptor.blob)) entries.push({ path, blob: descriptor.blob, at: (await stat(path)).mtimeMs, size: blobs.get(descriptor.blob) ?? 0, key }); } catch { /* Damaged metadata is replaced only after a valid download. */ }
     }
-    const retained = new Set<string>();
+    const retained = new Set<string>(), descriptors = new Set<string>();
     let remaining = maxBytes;
     for (const entry of entries.sort((a, b) => b.at - a.at)) {
       if (now - entry.at <= 30 * DAY && (retained.has(entry.blob) || entry.size <= remaining)) {
         if (!retained.has(entry.blob)) { retained.add(entry.blob); remaining -= entry.size; }
+        if (entry.size) descriptors.add(entry.key);
       } else { await unlink(entry.path).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; }); this.touches.delete(entry.key); }
     }
     for (const blob of blobs.keys()) if (!retained.has(blob)) await unlink(join(this.directory, `${blob}.bin`)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
+    for (const file of files) if (file.isFile() && /^[a-f0-9]{64}\.ref$/.test(file.name)) {
+      const path = join(this.directory, file.name), refs = await this.references(path);
+      const valid = Object.entries(refs).filter(([, key]) => descriptors.has(key));
+      if (!valid.length) await unlink(path);
+      else if (valid.length !== Object.keys(refs).length) await atomicWrite(path, JSON.stringify(Object.fromEntries(valid)));
+    }
   }
   async drain() {
-    do { await Promise.allSettled([...this.requests.values(), ...this.downloads.values()]); } while (this.requests.size || this.downloads.size);
+    do { await Promise.allSettled([...this.requests.values(), ...this.updates.values(), ...this.downloads.values()]); } while (this.requests.size || this.updates.size || this.downloads.size);
     await this.diskTask;
   }
 }
