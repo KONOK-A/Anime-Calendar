@@ -85,6 +85,21 @@ describe('经核实的跨站评分关联', () => {
     const input = JSON.parse(await readFile(new URL('../data/rating-links.json', import.meta.url), 'utf8'));
     expect(input.links.find((entry: { animeId: string }) => entry.animeId === 'bgm:568244')).toMatchObject(external);
   });
+  it('只屏蔽已核实错季的具体编号，替代编号不会覆盖之后的其他来源', () => {
+    const review = normalizeRatingLinks({ version: 1, links: [
+      { animeId: 'bgm:1', exclude: { mal: 100, aniList: 200 }, mal: external.mal, ...filmarks },
+    ] });
+    const anime = normalizeCatalog(rawCatalog).items[0]!;
+    const fromOld = applyRatingLinks([{ ...anime, externalIds: { mal: 100, aniList: 200 } }], review, [])[0]!;
+    expect(fromOld.externalIds).toEqual({ mal: external.mal.id });
+    expect(fromOld.filmarksUrl).toBe(filmarks.sourceUrl);
+    const fresh = applyRatingLinks([{ ...anime, externalIds: { mal: 300, aniList: 400 } }], review, [])[0]!;
+    expect(fresh.externalIds).toEqual({ mal: 300, aniList: 400 });
+    expect(fresh.filmarksUrl).toBeUndefined();
+  });
+  it('拒绝同一来源同时排除和补齐同一编号', () => {
+    expect(() => normalizeRatingLinks({ version: 1, links: [{ animeId: 'bgm:1', exclude: { mal: external.mal.id }, ...external }] })).toThrow();
+  });
   it.each(verifiedRatingLinks)('%s 补齐核实的当季条目，所有来源ID与审核样本一致', async (id, mal, aniList, externalIds) => {
     const input = JSON.parse(await readFile(new URL('../data/rating-links.json', import.meta.url), 'utf8'));
     const item = { ...normalizeCatalog(rawCatalog).items[0]!, id, bangumiId: Number(id.slice(4)), externalIds };

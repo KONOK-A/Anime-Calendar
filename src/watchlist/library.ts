@@ -1,7 +1,7 @@
 import { onUnmounted, ref, shallowRef, type Ref } from 'vue';
 import { readFavorites, saveFavorites } from '../favorites';
 import { defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, mergeWatchBackup, parseWatchBackup, updateWatchRecord, type ParsedWatchBackup, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchRecordPatch, type WatchSnapshot, type WatchTitle } from './model';
-import { createWatchStore } from './store';
+import { createWatchStore, type RecordChange } from './store';
 
 export interface WatchBackupPreview extends ParsedWatchBackup {
   addedRecords: number;
@@ -50,9 +50,14 @@ export function useWatchLibrary(options: LibraryOptions) {
   }
 
   function syncLibrary() { void readLibrary(); }
+  function syncChange(id?: string) {
+    if (!id || !watchReady.value || reading || watchStorageError.value) return syncLibrary();
+    // A notification may be delayed. Read the latest value, never a stale payload.
+    void store.record(id).then(row => publish(withRecord(id, row))).catch(syncLibrary);
+  }
   function ensureWatchLibrary() {
     if (!unsubscribe) {
-      unsubscribe = store.subscribe(syncLibrary);
+      unsubscribe = store.subscribe(syncChange);
       window.addEventListener('focus', syncLibrary);
     }
     return reading ?? (watchReady.value && !watchStorageError.value ? Promise.resolve() : readLibrary());
@@ -73,16 +78,37 @@ export function useWatchLibrary(options: LibraryOptions) {
     if (verify) void readLibrary();
   }
 
-  async function mutate(change: (snapshot: WatchSnapshot) => WatchSnapshot): Promise<boolean> {
+  function withRecord(id: string, row: WatchRecord | undefined): WatchSnapshot {
+    const snapshot = watchlist.value, records = snapshot.records.slice();
+    const index = records.findIndex(record => record.id === id);
+    if (row) records[index < 0 ? records.length : index] = row;
+    else if (index >= 0) records.splice(index, 1);
+    return { ...snapshot, records };
+  }
+
+  async function commit(operation: () => Promise<WatchSnapshot>): Promise<boolean> {
     await ensureWatchLibrary();
     try {
-      publish(await store.mutate(change));
+      if (watchStorageError.value) throw new Error(watchStorageError.value);
+      publish(await operation());
       return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : '浏览器存储不可用';
       notify(`保存失败：${detail}`, 'error');
       return false;
     }
+  }
+
+  function mutate(change: (snapshot: WatchSnapshot) => WatchSnapshot) {
+    return commit(() => store.mutate(change));
+  }
+
+  function mutateRecord(id: string, change: RecordChange) {
+    return commit(async () => withRecord(id, await store.record(id, change)));
+  }
+
+  function patchRecord(id: string, patch: WatchRecordPatch, total?: number | null) {
+    return mutateRecord(id, previous => updateWatchRecord(previous ?? defaultWatchRecord(id), patch, stamp(), total));
   }
 
   function changeRecords(snapshot: WatchSnapshot, ids: string[], patch: WatchRecordPatch, total?: number | null) {
@@ -96,32 +122,29 @@ export function useWatchLibrary(options: LibraryOptions) {
   }
 
   function updateWatchRecords(ids: string[], patch: WatchRecordPatch) {
+    if (ids.length === 1) return patchRecord(ids[0], patch);
     return mutate(snapshot => changeRecords(snapshot, ids, patch));
   }
 
   async function incrementWatch(id: string, total?: number | null) {
     let previous: WatchRecord | undefined;
     let saved!: WatchRecord;
-    const ok = await mutate(snapshot => {
-      previous = snapshot.records.find(record => record.id === id);
+    const ok = await mutateRecord(id, current => {
+      previous = current;
       if (previous && (previous.archived || !['wanted', 'watching'].includes(previous.status))) {
         throw new Error('观看状态已改变，请核对后再试');
       }
-      const next = changeRecords(snapshot, [id], { watched: (previous?.watched ?? 0) + 1 }, total);
-      saved = next.records.find(record => record.id === id)!;
-      return next;
+      saved = updateWatchRecord(previous ?? defaultWatchRecord(id), { watched: (previous?.watched ?? 0) + 1 }, stamp(), total);
+      return saved;
     });
     if (!ok) return false;
     notify(saved.status === 'completed' ? `已看完 · ${saved.watched} 集` : `已看 ${saved.watched} 集`, 'info', {
       label: '撤销',
       run: () => {
-        void mutate(snapshot => {
+        void mutateRecord(id, current => {
           // Never undo edits made in another tab or after this increment.
-          const current = snapshot.records.find(record => record.id === id);
           if (JSON.stringify(current) !== JSON.stringify(saved)) throw new Error('记录已改变，无法撤销');
-          const records = snapshot.records.filter(record => record.id !== id);
-          if (previous) records.push(previous);
-          return { ...snapshot, records };
+          return previous;
         });
       },
     });
@@ -129,9 +152,13 @@ export function useWatchLibrary(options: LibraryOptions) {
   }
 
   function saveWatchRecord(id: string, patch: WatchRecordPatch, listIds: string[], previousListIds: string[], total?: number | null) {
+    const selected = new Set(listIds), previous = new Set(previousListIds);
+    const edited = Object.keys(patch).length > 0;
+    if (selected.size === previous.size && [...selected].every(key => previous.has(key))) {
+      return edited ? patchRecord(id, patch, total) : Promise.resolve(true);
+    }
     return mutate(snapshot => {
-      const next = Object.keys(patch).length ? changeRecords(snapshot, [id], patch, total) : snapshot;
-      const selected = new Set(listIds), previous = new Set(previousListIds);
+      const next = edited ? changeRecords(snapshot, [id], patch, total) : snapshot;
       const memberships = next.memberships.filter(row => row.animeId !== id || !previous.has(row.listId) || selected.has(row.listId));
       for (const listId of selected) {
         if (!previous.has(listId) && next.lists.some(list => list.id === listId)) memberships.push({ listId, animeId: id });

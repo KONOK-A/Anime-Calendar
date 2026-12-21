@@ -3,10 +3,11 @@ import { DataCache } from '../src/data-cache.js';
 
 function storage() {
   const stores = new Map<string, Map<string, Response>>();
-  return { stores, storage: { async open(name: string) {
+  const calls = { match: 0 };
+  return { stores, calls, storage: { async open(name: string) {
     const entries = stores.get(name) ?? new Map<string, Response>(); stores.set(name, entries);
     return {
-      match: async (key: Request) => entries.get(key.url)?.clone(),
+      match: async (key: Request) => { calls.match++; return entries.get(key.url)?.clone(); },
       put: async (key: Request, response: Response) => { entries.set(key.url, response.clone()); },
       delete: async (key: Request) => entries.delete(key.url),
       keys: async () => [...entries.keys()].map(url => new Request(url)),
@@ -16,6 +17,38 @@ function storage() {
 const valid = (value: unknown): value is { title: string } => !!value && typeof (value as { title?: unknown }).title === 'string';
 
 describe('页面数据加速缓存', () => {
+  it('批量写入评分不重复读取已知有效的响应，刷新后旧记录最多各检查一次', async () => {
+    const io = storage(), cache = new DataCache(() => {}, io.storage);
+    const batch = (target: DataCache, start: number, count: number) => Promise.all(Array.from({ length: count }, (_, i) =>
+      target.write('ratings', `bgm:${start + i}`, { title: String(start + i) }, null)));
+    await batch(cache, 1, 160);
+    const entries = io.stores.get('anime-calendar:ratings:v1')!;
+    expect(entries.size).toBe(128);
+    expect(io.calls.match).toBe(0);
+    const reopened = new DataCache(() => {}, io.storage);
+    await batch(reopened, 161, 40);
+    expect(entries.size).toBe(128);
+    expect(io.calls.match).toBeLessThanOrEqual(128);
+    const reader = new DataCache(() => {}, io.storage);
+    expect(await reader.read('ratings', 'bgm:72', valid)).toBeUndefined();
+    expect((await reader.read('ratings', 'bgm:73', valid))?.data.title).toBe('73');
+    expect((await reader.read('ratings', 'bgm:200', valid))?.data.title).toBe('200');
+  });
+  it('写入时淘汰过期记录，保留另一标签页刚更新的同名记录', async () => {
+    const io = storage(); let now = 1_000;
+    const cache = new DataCache(() => {}, io.storage, () => now);
+    await cache.write('details', 'bgm:1', { title: '过期' }, null);
+    await cache.write('details', 'bgm:2', { title: '旧' }, null);
+    now += 86_400_000;
+    const other = new DataCache(() => {}, io.storage, () => now);
+    await other.write('details', 'bgm:2', { title: '新' }, null);
+    now += 6 * 86_400_000;
+    await cache.write('details', 'bgm:3', { title: '第三部' }, null);
+    expect(io.stores.get('anime-calendar:details:v1')?.size).toBe(2);
+    const reader = new DataCache(() => {}, io.storage, () => now);
+    expect((await reader.read('details', 'bgm:2', valid))?.data.title).toBe('新');
+    expect(await reader.read('details', 'bgm:1', valid)).toBeUndefined();
+  });
   it('新页面实例可读取保存的数据和校验器，超过七天不恢复', async () => {
     const io = storage(); let now = 1000;
     const cache = new DataCache(() => {}, io.storage, () => now);

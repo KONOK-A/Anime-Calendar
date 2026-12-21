@@ -37,6 +37,44 @@ async function setup(options: { time?: { value: string }; clock?: number; overri
 }
 
 describe('官方网络排期服务接合', () => {
+  it('杀手旅店终话按平台改档，旧档和之后的常规周播均不重复', async () => {
+    const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
+    const match = (item: { animeId: string }) => item.animeId === 'bgm:589775';
+    const { service } = await setup({ overrides: {
+      version: 1, active: [],
+      events: data.events.filter(match).map((event: object) => ({ ...event, animeId: 'bgm:1' })),
+      rules: [{ ...data.rules.find(match), animeId: 'bgm:1' }],
+    } });
+    const events = buildSchedule(service.catalog()!, { start: '2026-12-25T00:00:00Z', end: '2027-01-06T00:00:00Z' });
+    expect(events.map(event => event.at)).toEqual(['2026-12-27T16:15:00.000Z']);
+    expect(dateKey(events[0]!.at, 'Asia/Shanghai')).toBe('2026-12-28');
+    expect(formatClock(events[0]!.at, 'Asia/Tokyo')).toBe('01:15');
+  });
+
+  it('未入在播名单时保留魂环的首批配信和第八话两个公告，不提前外推后续更新', async () => {
+    const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
+    const rule = data.rules.find((row: { animeId: string }) => row.animeId === 'bgm:718694');
+    const { service } = await setup({ overrides: { version: 1, active: [], events: [], rules: [{ ...rule, animeId: 'bgm:1' }] } });
+    const snapshot = { ...service.catalog()!, activeIds: [] };
+    const first = { start: '2026-12-24T00:00:00Z', end: '2027-01-05T00:00:00Z' };
+    const second = { start: first.end, end: '2027-01-18T00:00:00Z' };
+    expect(buildSchedule(snapshot, first).map(e => e.at)).toEqual(['2026-12-27T09:00:00.000Z']);
+    expect(buildSchedule(snapshot, second).map(e => e.at)).toEqual(['2027-01-08T14:30:00.000Z']);
+    expect(buildSchedule(service.catalog()!, second).map(e => e.at)).toEqual(['2027-01-08T14:30:00.000Z', '2027-01-15T14:30:00.000Z']);
+  });
+
+  it.each([
+    ['bgm:705345', '2027-01-10T15:15:00.000Z'],
+    ['bgm:619074', '2027-01-08T16:53:00.000Z'],
+  ])('官网校正年份后 %s 归入冬季，未在播不向下一周外推', async (id, at) => {
+    const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
+    const rule = data.rules.find((row: { animeId: string }) => row.animeId === id);
+    const { service } = await setup({ overrides: { version: 1, active: [], events: [], rules: [{ ...rule, animeId: 'bgm:1' }] } });
+    const snapshot = { ...service.catalog()!, activeIds: [] };
+    expect(snapshot.items[0]?.season).toBe('2027-1');
+    expect(buildSchedule(snapshot, { start: '2027-01-06T00:00:00Z', end: '2027-01-20T00:00:00Z' }).map(e => e.at)).toEqual([at]);
+  });
+
   it('补齐播放平台链接且保留排期证据，不重复已有的作品页', async () => {
     const data = JSON.parse(await readFile(new URL('../data/overrides.json', import.meta.url), 'utf8'));
     const platform = data.platforms.find((item: { animeId: string }) => item.animeId === 'bgm:548156');

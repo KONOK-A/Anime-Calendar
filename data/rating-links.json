@@ -659,6 +659,10 @@
       "aniList": {
         "id": 216860,
         "sourceUrl": "https://anilist.co/anime/216860"
+      },
+      "mal": {
+        "id": 63823,
+        "sourceUrl": "https://myanimelist.net/anime/63823"
       }
     },
     {
@@ -815,6 +819,10 @@
       "aniList": {
         "id": 214593,
         "sourceUrl": "https://anilist.co/anime/214593"
+      },
+      "mal": {
+        "id": 64717,
+        "sourceUrl": "https://myanimelist.net/anime/64717"
       }
     },
     {
@@ -855,7 +863,11 @@
         "seriesId": 5314,
         "seasonId": 7279
       },
-      "sourceUrl": "https://filmarks.com/animes/5314/7279"
+      "sourceUrl": "https://filmarks.com/animes/5314/7279",
+      "mal": {
+        "id": 64981,
+        "sourceUrl": "https://myanimelist.net/anime/64981"
+      }
     },
     {
       "animeId": "bgm:701782",
@@ -879,13 +891,16 @@
     },
     {
       "animeId": "bgm:635258",
-      "mal": {
-        "id": 64211,
-        "sourceUrl": "https://myanimelist.net/anime/64211"
-      },
       "aniList": {
         "id": 217787,
         "sourceUrl": "https://anilist.co/anime/217787"
+      },
+      "exclude": {
+        "mal": 64211
+      },
+      "mal": {
+        "id": 65466,
+        "sourceUrl": "https://myanimelist.net/anime/65466"
       }
     },
     {
@@ -3361,7 +3376,15 @@
         "seriesId": 5383,
         "seasonId": 7353
       },
-      "sourceUrl": "https://filmarks.com/animes/5383/7353"
+      "sourceUrl": "https://filmarks.com/animes/5383/7353",
+      "aniList": {
+        "id": 219548,
+        "sourceUrl": "https://anilist.co/anime/219548"
+      },
+      "mal": {
+        "id": 65323,
+        "sourceUrl": "https://myanimelist.net/anime/65323"
+      }
     },
     {
       "animeId": "bgm:694505",
@@ -3508,7 +3531,12 @@
       "mal": {
         "id": 62978,
         "sourceUrl": "https://myanimelist.net/anime/62978"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5225,
+        "seasonId": 7168
+      },
+      "sourceUrl": "https://filmarks.com/animes/5225/7168"
     },
     {
       "animeId": "bgm:625669",
@@ -3519,7 +3547,12 @@
       "mal": {
         "id": 63424,
         "sourceUrl": "https://myanimelist.net/anime/63424"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5262,
+        "seasonId": 7219
+      },
+      "sourceUrl": "https://filmarks.com/animes/5262/7219"
     },
     {
       "animeId": "bgm:642052",
@@ -3530,7 +3563,12 @@
       "mal": {
         "id": 63970,
         "sourceUrl": "https://myanimelist.net/anime/63970"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5297,
+        "seasonId": 7255
+      },
+      "sourceUrl": "https://filmarks.com/animes/5297/7255"
     },
     {
       "animeId": "bgm:627283",
@@ -3541,7 +3579,12 @@
       "mal": {
         "id": 63476,
         "sourceUrl": "https://myanimelist.net/anime/63476"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5125,
+        "seasonId": 7006
+      },
+      "sourceUrl": "https://filmarks.com/animes/5125/7006"
     },
     {
       "animeId": "bgm:523074",
@@ -3552,7 +3595,12 @@
       "mal": {
         "id": 60253,
         "sourceUrl": "https://myanimelist.net/anime/60253"
-      }
+      },
+      "filmarks": {
+        "seriesId": 4594,
+        "seasonId": 6218
+      },
+      "sourceUrl": "https://filmarks.com/animes/4594/6218"
     },
     {
       "animeId": "bgm:619614",
@@ -3563,7 +3611,12 @@
       "mal": {
         "id": 63256,
         "sourceUrl": "https://myanimelist.net/anime/63256"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5369,
+        "seasonId": 7340
+      },
+      "sourceUrl": "https://filmarks.com/animes/5369/7340"
     },
     {
       "animeId": "bgm:548133",
@@ -3585,7 +3638,12 @@
       "mal": {
         "id": 63706,
         "sourceUrl": "https://myanimelist.net/anime/63706"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5292,
+        "seasonId": 7253
+      },
+      "sourceUrl": "https://filmarks.com/animes/5292/7253"
     },
     {
       "animeId": "bgm:663525",
@@ -3596,7 +3654,12 @@
       "mal": {
         "id": 64467,
         "sourceUrl": "https://myanimelist.net/anime/64467"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5260,
+        "seasonId": 7217
+      },
+      "sourceUrl": "https://filmarks.com/animes/5260/7217"
     },
     {
       "animeId": "bgm:677162",
@@ -3607,7 +3670,12 @@
       "mal": {
         "id": 64665,
         "sourceUrl": "https://myanimelist.net/anime/64665"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5277,
+        "seasonId": 7237
+      },
+      "sourceUrl": "https://filmarks.com/animes/5277/7237"
     },
     {
       "animeId": "bgm:663533",
@@ -3618,14 +3686,28 @@
       "mal": {
         "id": 64466,
         "sourceUrl": "https://myanimelist.net/anime/64466"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5387,
+        "seasonId": 7358
+      },
+      "sourceUrl": "https://filmarks.com/animes/5387/7358"
     },
     {
       "animeId": "bgm:611884",
       "aniList": {
         "id": 203116,
         "sourceUrl": "https://anilist.co/anime/203116"
-      }
+      },
+      "mal": {
+        "id": 63038,
+        "sourceUrl": "https://myanimelist.net/anime/63038"
+      },
+      "filmarks": {
+        "seriesId": 5159,
+        "seasonId": 7054
+      },
+      "sourceUrl": "https://filmarks.com/animes/5159/7054"
     },
     {
       "animeId": "bgm:668372",
@@ -3636,7 +3718,12 @@
       "mal": {
         "id": 64608,
         "sourceUrl": "https://myanimelist.net/anime/64608"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5408,
+        "seasonId": 7385
+      },
+      "sourceUrl": "https://filmarks.com/animes/5408/7385"
     },
     {
       "animeId": "bgm:638290",
@@ -3647,14 +3734,28 @@
       "mal": {
         "id": 63822,
         "sourceUrl": "https://myanimelist.net/anime/63822"
-      }
+      },
+      "filmarks": {
+        "seriesId": 3723,
+        "seasonId": 7073
+      },
+      "sourceUrl": "https://filmarks.com/animes/3723/7073"
     },
     {
       "animeId": "bgm:703539",
       "aniList": {
         "id": 217011,
         "sourceUrl": "https://anilist.co/anime/217011"
-      }
+      },
+      "mal": {
+        "id": 65025,
+        "sourceUrl": "https://myanimelist.net/anime/65025"
+      },
+      "filmarks": {
+        "seriesId": 4711,
+        "seasonId": 7374
+      },
+      "sourceUrl": "https://filmarks.com/animes/4711/7374"
     },
     {
       "animeId": "bgm:700399",
@@ -3665,7 +3766,12 @@
       "mal": {
         "id": 64950,
         "sourceUrl": "https://myanimelist.net/anime/64950"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5328,
+        "seasonId": 7295
+      },
+      "sourceUrl": "https://filmarks.com/animes/5328/7295"
     },
     {
       "animeId": "bgm:664921",
@@ -3676,7 +3782,12 @@
       "mal": {
         "id": 64524,
         "sourceUrl": "https://myanimelist.net/anime/64524"
-      }
+      },
+      "filmarks": {
+        "seriesId": 4942,
+        "seasonId": 7198
+      },
+      "sourceUrl": "https://filmarks.com/animes/4942/7198"
     },
     {
       "animeId": "bgm:590392",
@@ -3687,7 +3798,12 @@
       "mal": {
         "id": 62605,
         "sourceUrl": "https://myanimelist.net/anime/62605"
-      }
+      },
+      "filmarks": {
+        "seriesId": 4965,
+        "seasonId": 6748
+      },
+      "sourceUrl": "https://filmarks.com/animes/4965/6748"
     },
     {
       "animeId": "bgm:718899",
@@ -3698,13 +3814,668 @@
       "mal": {
         "id": 65326,
         "sourceUrl": "https://myanimelist.net/anime/65326"
-      }
+      },
+      "filmarks": {
+        "seriesId": 5385,
+        "seasonId": 7355
+      },
+      "sourceUrl": "https://filmarks.com/animes/5385/7355"
     },
     {
       "animeId": "bgm:708167",
       "aniList": {
         "id": 217433,
         "sourceUrl": "https://anilist.co/anime/217433"
+      },
+      "filmarks": {
+        "seriesId": 5329,
+        "seasonId": 7287
+      },
+      "sourceUrl": "https://filmarks.com/animes/5329/7287"
+    },
+    {
+      "animeId": "bgm:640765",
+      "aniList": {
+        "id": 214536,
+        "sourceUrl": "https://anilist.co/anime/214536"
+      },
+      "mal": {
+        "id": 63938,
+        "sourceUrl": "https://myanimelist.net/anime/63938"
+      },
+      "filmarks": {
+        "seriesId": 2528,
+        "seasonId": 7272
+      },
+      "sourceUrl": "https://filmarks.com/animes/2528/7272"
+    },
+    {
+      "animeId": "bgm:448623",
+      "aniList": {
+        "id": 174702,
+        "sourceUrl": "https://anilist.co/anime/174702"
+      },
+      "mal": {
+        "id": 57575,
+        "sourceUrl": "https://myanimelist.net/anime/57575"
+      }
+    },
+    {
+      "animeId": "bgm:567936",
+      "aniList": {
+        "id": 195448,
+        "sourceUrl": "https://anilist.co/anime/195448"
+      },
+      "mal": {
+        "id": 61968,
+        "sourceUrl": "https://myanimelist.net/anime/61968"
+      }
+    },
+    {
+      "animeId": "bgm:699329",
+      "aniList": {
+        "id": 219618,
+        "sourceUrl": "https://anilist.co/anime/219618"
+      },
+      "mal": {
+        "id": 65325,
+        "sourceUrl": "https://myanimelist.net/anime/65325"
+      },
+      "filmarks": {
+        "seriesId": 5411,
+        "seasonId": 7390
+      },
+      "sourceUrl": "https://filmarks.com/animes/5411/7390"
+    },
+    {
+      "animeId": "bgm:541423",
+      "exclude": {
+        "aniList": 1199,
+        "mal": 1199
+      }
+    },
+    {
+      "animeId": "bgm:637408",
+      "exclude": {
+        "aniList": 199008,
+        "mal": 62523
+      },
+      "filmarks": {
+        "seriesId": 5160,
+        "seasonId": 7055
+      },
+      "sourceUrl": "https://filmarks.com/animes/5160/7055"
+    },
+    {
+      "animeId": "bgm:602059",
+      "exclude": {
+        "aniList": 21,
+        "mal": 21
+      },
+      "filmarks": {
+        "seriesId": 1326,
+        "seasonId": 6781
+      },
+      "sourceUrl": "https://filmarks.com/animes/1326/6781"
+    },
+    {
+      "animeId": "bgm:688838",
+      "aniList": {
+        "id": 214855,
+        "sourceUrl": "https://anilist.co/anime/214855"
+      },
+      "mal": {
+        "id": 64725,
+        "sourceUrl": "https://myanimelist.net/anime/64725"
+      },
+      "filmarks": {
+        "seriesId": 4237,
+        "seasonId": 7269
+      },
+      "sourceUrl": "https://filmarks.com/animes/4237/7269"
+    },
+    {
+      "animeId": "bgm:639938",
+      "exclude": {
+        "mal": 61469
+      },
+      "filmarks": {
+        "seriesId": 273,
+        "seasonId": 7291
+      },
+      "sourceUrl": "https://filmarks.com/animes/273/7291"
+    },
+    {
+      "animeId": "bgm:697060",
+      "aniList": {
+        "id": 215835,
+        "sourceUrl": "https://anilist.co/anime/215835"
+      },
+      "mal": {
+        "id": 64867,
+        "sourceUrl": "https://myanimelist.net/anime/64867"
+      }
+    },
+    {
+      "animeId": "bgm:530104",
+      "aniList": {
+        "id": 185756,
+        "sourceUrl": "https://anilist.co/anime/185756"
+      },
+      "mal": {
+        "id": 60601,
+        "sourceUrl": "https://myanimelist.net/anime/60601"
+      },
+      "filmarks": {
+        "seriesId": 4052,
+        "seasonId": 6770
+      },
+      "sourceUrl": "https://filmarks.com/animes/4052/6770"
+    },
+    {
+      "animeId": "bgm:705345",
+      "aniList": {
+        "id": 217070,
+        "sourceUrl": "https://anilist.co/anime/217070"
+      },
+      "mal": {
+        "id": 65032,
+        "sourceUrl": "https://myanimelist.net/anime/65032"
+      },
+      "filmarks": {
+        "seriesId": 4736,
+        "seasonId": 7338
+      },
+      "sourceUrl": "https://filmarks.com/animes/4736/7338"
+    },
+    {
+      "animeId": "bgm:619074",
+      "aniList": {
+        "id": 205130,
+        "sourceUrl": "https://anilist.co/anime/205130"
+      },
+      "mal": {
+        "id": 63215,
+        "sourceUrl": "https://myanimelist.net/anime/63215"
+      },
+      "filmarks": {
+        "seriesId": 5196,
+        "seasonId": 7128
+      },
+      "sourceUrl": "https://filmarks.com/animes/5196/7128"
+    },
+    {
+      "animeId": "bgm:551304",
+      "filmarks": {
+        "seriesId": 5035,
+        "seasonId": 6863
+      },
+      "sourceUrl": "https://filmarks.com/animes/5035/6863"
+    },
+    {
+      "animeId": "bgm:701779",
+      "filmarks": {
+        "seriesId": 5335,
+        "seasonId": 7301
+      },
+      "sourceUrl": "https://filmarks.com/animes/5335/7301"
+    },
+    {
+      "animeId": "bgm:612608",
+      "filmarks": {
+        "seriesId": 5158,
+        "seasonId": 7053
+      },
+      "sourceUrl": "https://filmarks.com/animes/5158/7053"
+    },
+    {
+      "animeId": "bgm:661692",
+      "filmarks": {
+        "seriesId": 5234,
+        "seasonId": 7184
+      },
+      "sourceUrl": "https://filmarks.com/animes/5234/7184"
+    },
+    {
+      "animeId": "bgm:635060",
+      "filmarks": {
+        "seriesId": 5290,
+        "seasonId": 7251
+      },
+      "sourceUrl": "https://filmarks.com/animes/5290/7251"
+    },
+    {
+      "animeId": "bgm:625303",
+      "filmarks": {
+        "seriesId": 5371,
+        "seasonId": 7342
+      },
+      "sourceUrl": "https://filmarks.com/animes/5371/7342"
+    },
+    {
+      "animeId": "bgm:547036",
+      "filmarks": {
+        "seriesId": 4474,
+        "seasonId": 6772
+      },
+      "sourceUrl": "https://filmarks.com/animes/4474/6772"
+    },
+    {
+      "animeId": "bgm:561171",
+      "filmarks": {
+        "seriesId": 5261,
+        "seasonId": 7218
+      },
+      "sourceUrl": "https://filmarks.com/animes/5261/7218"
+    },
+    {
+      "animeId": "bgm:541410",
+      "filmarks": {
+        "seriesId": 4944,
+        "seasonId": 6723
+      },
+      "sourceUrl": "https://filmarks.com/animes/4944/6723"
+    },
+    {
+      "animeId": "bgm:576533",
+      "filmarks": {
+        "seriesId": 5268,
+        "seasonId": 7229
+      },
+      "sourceUrl": "https://filmarks.com/animes/5268/7229"
+    },
+    {
+      "animeId": "bgm:478555",
+      "filmarks": {
+        "seriesId": 4782,
+        "seasonId": 6481
+      },
+      "sourceUrl": "https://filmarks.com/animes/4782/6481"
+    },
+    {
+      "animeId": "bgm:668211",
+      "filmarks": {
+        "seriesId": 5274,
+        "seasonId": 7234
+      },
+      "sourceUrl": "https://filmarks.com/animes/5274/7234"
+    },
+    {
+      "animeId": "bgm:665415",
+      "filmarks": {
+        "seriesId": 5252,
+        "seasonId": 7207
+      },
+      "sourceUrl": "https://filmarks.com/animes/5252/7207"
+    },
+    {
+      "animeId": "bgm:622045",
+      "filmarks": {
+        "seriesId": 5341,
+        "seasonId": 7308
+      },
+      "sourceUrl": "https://filmarks.com/animes/5341/7308"
+    },
+    {
+      "animeId": "bgm:354700",
+      "filmarks": {
+        "seriesId": 3385,
+        "seasonId": 4432
+      },
+      "sourceUrl": "https://filmarks.com/animes/3385/4432"
+    },
+    {
+      "animeId": "bgm:411247",
+      "filmarks": {
+        "seriesId": 3960,
+        "seasonId": 5356
+      },
+      "sourceUrl": "https://filmarks.com/animes/3960/5356"
+    },
+    {
+      "animeId": "bgm:547832",
+      "filmarks": {
+        "seriesId": 4753,
+        "seasonId": 6440
+      },
+      "sourceUrl": "https://filmarks.com/animes/4753/6440"
+    },
+    {
+      "animeId": "bgm:617197",
+      "filmarks": {
+        "seriesId": 5073,
+        "seasonId": 6930
+      },
+      "sourceUrl": "https://filmarks.com/animes/5073/6930"
+    },
+    {
+      "animeId": "bgm:622634",
+      "filmarks": {
+        "seriesId": 5131,
+        "seasonId": 7015
+      },
+      "sourceUrl": "https://filmarks.com/animes/5131/7015"
+    },
+    {
+      "animeId": "bgm:607043",
+      "filmarks": {
+        "seriesId": 5139,
+        "seasonId": 7028
+      },
+      "sourceUrl": "https://filmarks.com/animes/5139/7028"
+    },
+    {
+      "animeId": "bgm:616378",
+      "filmarks": {
+        "seriesId": 4157,
+        "seasonId": 6038
+      },
+      "sourceUrl": "https://filmarks.com/animes/4157/6038"
+    },
+    {
+      "animeId": "bgm:651872",
+      "filmarks": {
+        "seriesId": 5223,
+        "seasonId": 7166
+      },
+      "sourceUrl": "https://filmarks.com/animes/5223/7166"
+    },
+    {
+      "animeId": "bgm:675448",
+      "filmarks": {
+        "seriesId": 5307,
+        "seasonId": 7266
+      },
+      "sourceUrl": "https://filmarks.com/animes/5307/7266"
+    },
+    {
+      "animeId": "bgm:418599",
+      "filmarks": {
+        "seriesId": 4261,
+        "seasonId": 5744
+      },
+      "sourceUrl": "https://filmarks.com/animes/4261/5744"
+    },
+    {
+      "animeId": "bgm:161680",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161681",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161682",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161683",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161684",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161685",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161686",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161687",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161688",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161689",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161690",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161691",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161692",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161693",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161694",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161695",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161696",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161697",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161698",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161699",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161700",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:161701",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:180288",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:193065",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:375671",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:411969",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:411977",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:473769",
+      "exclude": {
+        "mal": 1199,
+        "aniList": 1199
+      }
+    },
+    {
+      "animeId": "bgm:331752",
+      "exclude": {
+        "mal": 40028,
+        "aniList": 110277
+      },
+      "mal": {
+        "id": 48583,
+        "sourceUrl": "https://myanimelist.net/anime/48583"
+      },
+      "aniList": {
+        "id": 131681,
+        "sourceUrl": "https://anilist.co/anime/131681"
+      }
+    },
+    {
+      "animeId": "bgm:481865",
+      "exclude": {
+        "aniList": 148042
+      },
+      "aniList": {
+        "id": 175137,
+        "sourceUrl": "https://anilist.co/anime/175137"
+      }
+    },
+    {
+      "animeId": "bgm:425464",
+      "exclude": {
+        "aniList": 156415
+      }
+    },
+    {
+      "animeId": "bgm:349032",
+      "exclude": {
+        "mal": 49926,
+        "aniList": 129874
+      }
+    },
+    {
+      "animeId": "bgm:349033",
+      "exclude": {
+        "mal": 49926,
+        "aniList": 129874
+      }
+    },
+    {
+      "animeId": "bgm:103906",
+      "exclude": {
+        "mal": 13601,
+        "aniList": 13601
+      }
+    },
+    {
+      "animeId": "bgm:27832",
+      "exclude": {
+        "mal": 93,
+        "aniList": 93
+      }
+    },
+    {
+      "animeId": "bgm:144414",
+      "exclude": {
+        "mal": 31018,
+        "aniList": 21232
+      }
+    },
+    {
+      "animeId": "bgm:173691",
+      "exclude": {
+        "mal": 34670,
+        "aniList": 98069
+      }
+    },
+    {
+      "animeId": "bgm:390312",
+      "exclude": {
+        "mal": 54141
+      }
+    },
+    {
+      "animeId": "bgm:316108",
+      "exclude": {
+        "mal": 40423,
+        "aniList": 111728
       }
     }
   ]

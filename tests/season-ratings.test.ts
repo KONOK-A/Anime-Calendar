@@ -29,8 +29,10 @@ describe('按需季度评分摘要', () => {
     let active = 0, peak = 0, calls = 0;
     const service = new SeasonRatingService(async id => { calls++; peak = Math.max(peak, ++active); await new Promise(resolve => setTimeout(resolve, 5)); active--; return detail(id); }, () => new Date('2026-10-30T00:00:00Z'));
     const first = service.get('2026-4', items); expect(first.status).toBe('loading');
+    expect(service.get('2026-4', items, true)).toBeNull();
     service.get('2026-4', items); await service.drain();
     const result = service.get('2026-4', items);
+    expect(service.get('2026-4', items, true)).toEqual(result);
     expect(result.status).toBe('ready'); expect(result.entries).toHaveLength(5); expect(calls).toBe(5); expect(peak).toBe(2);
     expect(result.entries[0]).not.toHaveProperty('summary'); expect(result.entries[0]).not.toHaveProperty('image');
   });

@@ -11,14 +11,81 @@ afterEach(async () => { for (const service of services.splice(0)) service.close(
 const item = { id: 'bgm:1', bangumiId: 1, externalIds: { mal: 123, aniList: 200 } };
 const bgm = { rating: { score: 7.7, total: 100, rank: null }, fetchedAt: '2026-10-31T00:00:00Z' };
 const malPage = (id: number, score: number, votes: number) => new Response(`<html><head><link rel="canonical" href="https://myanimelist.net/anime/${id}"></head><body><div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating"><span itemprop="ratingValue">${score}</span><span itemprop="ratingCount">${votes}</span></div></body></html>`, { headers: { 'content-type': 'text/html' } });
-async function setup(fetcher: (url: string, init?: RequestInit) => Promise<Response>, options: Partial<MultiRatingOptions> = {}) {
+async function setup(fetcher: (url: string, init?: RequestInit) => Promise<Response>, options: Partial<MultiRatingOptions> = {}, observe?: (event: Record<string, unknown>) => void) {
   const dir = await mkdtemp(join(tmpdir(), 'multi-ratings-')); dirs.push(dir);
   let now = new Date('2026-10-31T00:00:00Z');
-  const store = new CacheStore(dir), upstream = new UpstreamClient(fetcher);
+  const store = new CacheStore(dir), upstream = new UpstreamClient(fetcher, observe);
   const service = new MultiRatingService({ store, upstream, now: () => now, aniListEnabled: false, ...options }); services.push(service);
   return { service, store, upstream, dir, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('跨站评分缓存服务', () => {
+  it('站点进入冷却后立即释放该站的排队任务，不等待其他站的慢响应', async () => {
+    vi.useFakeTimers();
+    let rejectFilm!: () => void, releaseMal!: () => void;
+    const film = new Promise<void>(resolve => { rejectFilm = resolve; });
+    const mal = new Promise<void>(resolve => { releaseMal = resolve; });
+    const { service } = await setup(async url => {
+      if (url.includes('myanimelist.net')) { await mal; return malPage(123, 8, 50); }
+      await film;
+      return new Response('', { status: 429, headers: { 'retry-after': '90' } });
+    }, { now: () => new Date(), filmarksLink: row => row.bangumiId ? { seriesId: 1, seasonId: row.bangumiId } : null });
+    const pending = { id: 'bgm:2', bangumiId: 2 };
+    await service.get({ id: 'bgm:1', bangumiId: 1 }, bgm);
+    await service.get({ ...item, bangumiId: null }, bgm);
+    await service.get(pending, bgm);
+    rejectFilm();
+    await vi.advanceTimersByTimeAsync(0);
+    const value = service.peekKnown(pending, bgm);
+    releaseMal(); await service.drain();
+    expect(value.retryAfterMs).toBe(90_000);
+    expect(value.revalidating).not.toBe(true);
+  });
+  it.each(['403', 'parse'])('Filmarks 连续不同作品 %s 异常后退避，释放队列并保留已有评分', async failure => {
+    vi.useFakeTimers();
+    let recovering = false, requests = 0;
+    const events: Record<string, unknown>[] = [];
+    const { service, store } = await setup(async url => {
+      if (url.includes('myanimelist.net')) return malPage(123, 8, 50);
+      requests++;
+      if (!recovering) return new Response('invalid fixture', { status: failure === '403' ? 403 : 200 });
+      return new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">{"@type":"TVSeason","aggregateRating":{"ratingValue":"4","bestRating":"5"}}</script>`);
+    }, { now: () => new Date(Date.now()), filmarksLink: row => ({ seriesId: 1, seasonId: row.bangumiId! }) }, event => events.push(event));
+    const anime = (id: number) => ({ id: `bgm:${id}`, bangumiId: id });
+    const url = 'https://filmarks.com/animes/1/8', oldAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    await store.write(ratingCacheKey('filmarks', url), { provider: 'filmarks', score: 3.5, votes: 6, maxScore: 5, status: 'ready', url, fetchedAt: oldAt, filmarksCountsVersion: 1 }, oldAt);
+    for (let id = 1; id <= 8; id++) await service.get(anime(id), bgm);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(requests).toBe(3);
+    await service.drain();
+    const stale = await service.get({ ...anime(8), externalIds: { mal: 123 } }, bgm, true);
+    expect(stale.sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.5, error: expect.any(String) });
+    expect(stale.sources.find(source => source.provider === 'mal')).toMatchObject({ score: 8 });
+    expect(stale.retryAfterMs).toBe(58_000);
+    expect((await service.get(anime(9), bgm)).revalidating).not.toBe(true);
+    expect(requests).toBe(3);
+    expect(events.filter(event => event.event === 'rating_cooldown')).toEqual([{ event: 'rating_cooldown', source: 'filmarks.com', retryMs: 60_000 }]);
+    if (failure === 'parse') expect(events.filter(event => event.event === 'rating_parse_error')).toHaveLength(3);
+    expect(JSON.stringify(events)).not.toContain('invalid fixture');
+    recovering = true;
+    await vi.advanceTimersByTimeAsync(58_000);
+    expect((await service.get(anime(9), bgm, true)).sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 4, status: 'ready' });
+    expect(requests).toBe(4);
+  });
+  it('单条失联不影响其他作品，正常响应和长间隔都会重置连续异常', async () => {
+    vi.useFakeTimers();
+    const calls: number[] = [];
+    const { service } = await setup(async url => {
+      const id = Number(url.split('/').at(-1)); calls.push(id);
+      if (id <= 4) return new Response('', { status: 404 });
+      return id === 7 || id === 12 ? malPage(id, 8, 20) : new Response('', { status: 403 });
+    }, { now: () => new Date(Date.now()) });
+    for (let id = 1; id <= 12; id++) {
+      await vi.advanceTimersByTimeAsync(id === 10 ? 61_000 : 1500);
+      const value = await service.get({ ...item, externalIds: { mal: id } }, bgm, true);
+      if (id === 7 || id === 12) expect(value.count).toBe(2);
+    }
+    expect(calls).toHaveLength(12);
+  });
   it('AniList默认启用并以POST读取公开评分和评分人数', async () => {
     const calls: { url: string; method?: string; body?: BodyInit | null }[] = [];
     const { service } = await setup(async (url, init) => {

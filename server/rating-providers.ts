@@ -40,7 +40,21 @@ export function parseMalPageRating(html: string, id: number): ParsedRating {
   try { canonical = new URL(canonicals[0].get('href') ?? ''); } catch { throw new Error('MAL 作品身份不匹配'); }
   if (canonical.protocol !== 'https:' || canonical.hostname !== 'myanimelist.net' || canonical.port || canonical.username || canonical.password || canonical.search || canonical.hash || !new RegExp(`^/anime/${id}(?:/[^/]+)?/?$`).test(canonical.pathname)) throw new Error('MAL 作品身份不匹配');
   const aggregates = [...content.matchAll(/<([a-z][\w:-]*)\b[^>]*>/gi)].filter(match => attributes(match[0]).get('itemprop') === 'aggregateRating');
-  if (!aggregates.length) throw new Error('MAL 页面缺少作品聚合评分，保留已有资料');
+  if (!aggregates.length) {
+    // An unrated title may have no microdata at all. Require the anime's own
+    // score header and its undisclosed count, not an unrelated N/A label.
+    const header = content.match(/<div\b[^>]*class=["'][^"']*\banime-detail-header-stats\b[^"']*["'][^>]*>/i);
+    if (header) {
+      const block = content.slice(header.index! + header[0].length, header.index! + header[0].length + 1024);
+      const box = block.match(/^\s*<div\b[^>]*>\s*<div\b([^>]*)>\s*<div\b([^>]*)>\s*N\/A\s*<\/div>/i);
+      if (box) {
+        const attrs = attributes(box[1]), classes = attributes(box[2]).get('class')?.split(/\s+/);
+        if (attrs.get('data-title') === 'score' && /^- users?$/.test(attrs.get('data-user') ?? '') &&
+          classes?.includes('score-label') && classes.includes('score-na')) return { score: null, votes: null };
+      }
+    }
+    throw new Error('MAL 页面缺少作品聚合评分，保留已有资料');
+  }
   if (aggregates.length !== 1) throw new Error('MAL 聚合评分结构无效');
   const aggregate = aggregates[0], attrs = attributes(aggregate[0]);
   if (aggregate[1].toLowerCase() !== 'div' || !/^https?:\/\/schema\.org\/AggregateRating$/.test(attrs.get('itemtype') ?? '') || !/\sitemscope(?:\s|=|\/?>)/i.test(aggregate[0])) throw new Error('MAL 聚合评分结构无效');

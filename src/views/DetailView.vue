@@ -17,6 +17,7 @@ import '../detail-credits.css';
 const props = defineProps<{ id: string }>(), state = useAppState();
 const anime = computed(() => state.catalog.value?.items.find(x => x.id === props.id));
 const detail = computed(() => state.details.get(props.id));
+const episodeCount = computed(() => state.episodeCount(props.id));
 const detailError = computed(() => state.detailErrors.get(props.id) || detail.value?.detailError);
 const ratingSummary = computed(() => resolveRatingSummary(undefined, state.ratingSummaries.get(props.id), detail.value?.rating, anime.value?.sourceUrl ?? '', detail.value?.detailFetchedAt));
 const synopsis = computed(() => splitSynopsis(detail.value?.summary ?? ''));
@@ -79,9 +80,16 @@ const airingSummary = computed(() => {
   if (!item || !snapshot) return '';
   const now = state.now.value, zone = state.timezone.value;
   if (airingStatus.value === 'ended') return '已完结';
-  if (airingStatus.value === 'paused') return item.resumeDate ? `暂停更新 · ${item.resumeDate} 复播` : '暂停更新';
+  if (airingStatus.value === 'paused') {
+    if (item.resumeAt) return '暂停更新 · ' + dateLabel(item.resumeAt) + ' 恢复配信';
+    if (!item.resumeDate) return '暂停更新';
+    const label = item.resumeDate.length === 7 ? item.resumeDate.slice(0, 4) + ' 年 ' + Number(item.resumeDate.slice(5)) + ' 月' : item.resumeDate;
+    return '暂停更新 · ' + label + ' 复播';
+  }
   if (airingStatus.value === 'upcoming') {
     const day = premiereDate(item, zone);
+    const network = item.networkAiring?.begin;
+    if (network?.includes('T') && Number.isFinite(Date.parse(network))) return dateLabel(network) + ' 首播';
     return day ? `${day} 首播` : '首播待定';
   }
   const end = new Date(Date.parse(now) + 14 * 86_400_000).toISOString();
@@ -107,7 +115,7 @@ function expandCharacters(event: Event) {
   <section class="detail-page"><a :href="state.browse.detailFrom" class="back-link"><Icon name="back" :size="16" />{{ backLabel }}</a>
     <div v-if="anime && entryReady" class="detail-layout">
       <header class="detail-hero"><div class="detail-image-wash" aria-hidden="true"><img v-if="detail?.image" :key="`${id}:${detail.image}`" :src="posterSource(id, 'hero', detail.image, detail.detailFetchedAt) ?? undefined" alt="" @error="hideWash" /></div><SceneBackdrop variant="detail" :media-type="anime.type" :season="anime.season" /><div class="detail-cover"><Poster :id="id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /></div>
-        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="detail?.episodes">{{ detail.episodes }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p><div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div><p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
+        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="episodeCount">{{ episodeCount }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p><div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div><p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
           <DetailProgress v-if="saved" :id="id" :key="id" />
           <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
           <div class="detail-tags"><span v-for="tag in (detail?.tags ?? [])" :key="tag">{{ tag }}</span></div>
@@ -117,11 +125,11 @@ function expandCharacters(event: Event) {
       <div class="detail-content">
         <section class="detail-section story-section"><h2>故事简介</h2><p v-if="synopsis.summary" class="synopsis">{{ synopsis.summary }}</p><details v-if="synopsis.original" :key="`original-${id}`" class="synopsis-original"><summary @click="markDisclosureInput">简介原文</summary><p class="synopsis" lang="ja">{{ synopsis.original }}</p></details><div v-if="!detail?.summary && state.detailLoading.has(id)" class="loading-copy">加载中…</div><p v-else-if="!detail?.summary && !detailError" class="muted">暂无简介</p><div v-if="detailError" class="inline-error"><p>{{ detailError }}</p><button class="text-button" aria-label="重试加载作品详情" :disabled="state.detailLoading.has(id)" @click="retryDetail">重试</button></div></section>
         <aside class="detail-reference" aria-label="放送与播放平台">
-        <section class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>{{ airingStatus === 'ended' ? '原配信时间' : '网络配信' }}</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ detail?.episodes ? `${detail.episodes} 集` : '未知' }}</dd></div></dl>
+        <section class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>{{ airingStatus === 'ended' ? '原配信时间' : '网络配信' }}</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ episodeCount ? `${episodeCount} 集` : '未知' }}</dd></div></dl>
           <details class="schedule-basis">
             <summary @click="markDisclosureInput">排期依据</summary>
             <div class="detail-disclosure-copy">
-              <p>时间按每周规律推算，实际以官网公告为准。</p>
+              <p>排期参考平台配信时间与官方公告，临时调整以平台为准。</p>
               <p v-if="anime.scheduleNote" class="source-note">{{ anime.scheduleNote }} <a :href="anime.scheduleSource" target="_blank" rel="noopener noreferrer">查看依据</a></p>
             </div>
           </details>

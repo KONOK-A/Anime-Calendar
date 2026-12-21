@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { getAiringStatus, seasonLabel } from '../../shared/schedule';
 import { createCatalogMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
-import { adaptationFromTags } from '../../shared/adaptation';
+import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
 import AnimeCard from '../components/AnimeCard.vue';
@@ -63,7 +63,7 @@ const names = computed(() => new Map(seasonItems.value.map(item =>
   [item.id, [item.title, item.originalTitle, ...item.aliases].map(normalizeSearchTitle)])));
 const adaptationById = computed(() => new Map(seasonItems.value.map(item => {
   const detail = state.details.get(item.id);
-  const label = detail?.adaptation === undefined ? adaptationFromTags(detail?.tags ?? []) ?? item.adaptation : detail.adaptation;
+  const label = resolveAdaptation(item.adaptation, detail);
   return [item.id, label];
 })));
 const unclassified = computed(() => seasonItems.value.filter(item => !adaptationById.value.get(item.id)).length);

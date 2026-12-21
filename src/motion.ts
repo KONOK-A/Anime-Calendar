@@ -6,13 +6,13 @@ export function markDisclosureInput(event: MouseEvent) {
   if (details instanceof HTMLDetailsElement) details.toggleAttribute('data-pointer-open', event.detail > 0 && !details.open);
 }
 
-export function useMotionScope(element: Ref<HTMLElement | undefined>) {
-  const state = useAppState(), inView = ref(false), visible = ref(!document.hidden);
+export function useMotionScope(element: Ref<HTMLElement | undefined>, inView = ref(false)) {
+  const state = useAppState(), visible = ref(!document.hidden);
   const active = computed(() => inView.value && visible.value && !state.appearance.reducedMotion.value);
   let observer: IntersectionObserver | undefined;
   const visibilityChanged = () => { visible.value = !document.hidden; };
   onMounted(() => {
-    observer = new IntersectionObserver(entries => { inView.value = entries.some(entry => entry.isIntersecting); });
+    observer = new IntersectionObserver(entries => { inView.value = entries.at(-1)?.isIntersecting === true; });
     if (element.value) observer.observe(element.value);
     document.addEventListener('visibilitychange', visibilityChanged);
   });

@@ -5,13 +5,142 @@
     { "animeId": "bgm:548156", "name": "Disney+", "regions": ["JP"], "url": "https://www.disneyplus.com/ja-jp/browse/entity-2e05cfaf-57d3-453c-85b3-661c5301c478" },
     { "animeId": "bgm:664395", "name": "dアニメストア", "regions": ["JP"], "url": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28793" },
     { "animeId": "bgm:688204", "name": "FOD", "regions": ["JP"], "url": "https://fod.fujitv.co.jp/title/817o" },
-    { "animeId": "bgm:688204", "name": "TVer", "regions": ["JP"], "url": "https://tver.jp/series/srei57hq4j" }
+    { "animeId": "bgm:688204", "name": "TVer", "regions": ["JP"], "url": "https://tver.jp/series/srei57hq4j" },
+    { "animeId": "bgm:448623", "name": "dアニメストア", "regions": ["JP"], "url": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29294" },
+    { "animeId": "bgm:701565", "name": "YouTube", "regions": ["JP"], "url": "https://www.youtube.com/playlist?list=PLX-grUkWc51E" },
+    { "animeId": "bgm:616378", "name": "YouTube", "regions": ["JP"], "url": "https://www.youtube.com/playlist?list=PLjrUB63ikczNcRItB8koEfoBfA7sjCZ-k" },
+    { "animeId": "bgm:688838", "name": "YouTube", "regions": ["JP"], "url": "https://www.youtube.com/playlist?list=PLkybqduWZGqtDqXo4rBp1M0jMfCOaS0cr" }
   ],
   "events": [
+    {
+      "animeId": "bgm:589775", "originalAt": "2026-12-27T15:15:00Z", "at": "2026-12-27T16:15:00Z", "status": "scheduled",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28099",
+      "note": "第 26 话改至北京时间 12 月 28 日 00:15 配信（日本 01:15）。"
+    },
     {
       "animeId": "bgm:548156", "at": "2026-11-01T08:00:00Z", "status": "cancelled",
       "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
       "note": "本表采用Disney+网络排期。该平台11月逐日配信表将Season2第5话列在11月8日17:00日本时间，11月1日未列本作；据此取消本平台11月1日常规项，不代表所有平台均有相同公告。"
+    },
+    {
+      "animeId": "bgm:537738", "at": "2026-12-11T15:30:00Z", "status": "cancelled",
+      "sourceUrl": "https://toaru-project.com/item/news/index00190000.html",
+      "note": "本周为第 9 话特别篇，正片第 10 话延至下周。"
+    },
+    {
+      "animeId": "bgm:554779", "at": "2026-11-28T15:30:00Z", "status": "cancelled",
+      "sourceUrl": "https://nama-anaru.com/news/?article_id=71767",
+      "note": "特别节目，第 9 话延至 12 月 5 日配信。"
+    },
+    {
+      "animeId": "bgm:634587", "at": "2026-11-09T13:00:00Z", "status": "cancelled",
+      "sourceUrl": "https://tengobu-anime.com/news/index00270000.html",
+      "note": "本周为前半回顾，第 7 话于 11 月 16 日配信。"
+    },
+    {
+      "animeId": "bgm:636058", "at": "2026-12-27T15:30:00Z", "status": "cancelled",
+      "sourceUrl": "https://x.com/kanatakara_anm/status/2134672675910119671",
+      "note": "官方宣布年末停更，第 13 话于 1 月 3 日深夜复播。跳过 12 月 27 日档，U-NEXT 常规为日本周一 00:30。"
+    },
+    {
+      "animeId": "bgm:617273", "at": "2026-12-26T01:00:00Z", "status": "cancelled",
+      "sourceUrl": "https://x.com/keroro_anime/status/2130595810522071075",
+      "note": "冬季回顾特别篇，本周无新一话。"
+    },
+    {
+      "animeId": "bgm:617273", "at": "2027-01-02T01:00:00Z", "status": "cancelled",
+      "sourceUrl": "https://x.com/keroro_anime/status/2130595810522071075",
+      "note": "年初休播，1 月 9 日恢复正片。"
+    },
+    {
+      "animeId": "bgm:544378", "at": "2026-12-08T14:30:00Z", "status": "cancelled",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29253009&workId=29253",
+      "note": "12 月 8 日播特别节目，正片第 10 话顺延至 12 月 15 日，第 11 话于 12 月 22 日更新。"
+    },
+    {
+      "animeId": "bgm:586941", "at": "2026-12-23T15:30:00Z", "status": "scheduled",
+      "sourceUrl": "https://www.tv-tokyo.co.jp/broad_tvtokyo/program/detail/202612/29318_202612232400.html",
+      "note": "最终回为日本 12 月 23 日深夜，官网网络配信为周三 24:30，北京 12 月 23 日 23:30。"
+    },
+    {
+      "animeId": "bgm:499474", "at": "2026-12-18T17:10:00Z", "originalAt": "2026-12-18T17:00:00Z", "status": "scheduled",
+      "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
+      "note": "第 12 话 Disney+ 调整至日本 02:10，北京 01:10。"
+    },
+    {
+      "animeId": "bgm:350795", "at": "2026-12-24T03:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13622",
+      "note": "京师篇日语配音版第12话按 dAnime 周四日本12:00常规档补充。"
+    },
+    {
+      "animeId": "bgm:434816", "at": "2026-12-23T14:30:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://nekokeibishitsu-anime.com/news/post-136/",
+      "note": "日语配音版第15话，按官网日本周三23:30同步配信。"
+    },
+    {
+      "animeId": "bgm:661278", "at": "2026-12-26T22:30:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://animationid.com/yuruyuruzukan/",
+      "note": "按平台常规档补入本周。"
+    },
+    {
+      "animeId": "bgm:635258", "at": "2026-11-01T01:05:00Z", "status": "cancelled",
+      "sourceUrl": "https://ppp-anime.jp/news/detail.html?d=20261028_01",
+      "note": "当周休播，第 5 话改于 11 月 8 日播出。"
+    },
+    {
+      "animeId": "bgm:612608", "at": "2026-12-25T12:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://www.youtube.com/watch?v=2zZPeUmitRE",
+      "note": "按平台常规档补入本周。"
+    },
+    {
+      "animeId": "bgm:529143", "at": "2026-12-26T23:01:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://koupenchan-anime.jp/index.html",
+      "note": "官网公布 QTORY 每周日日本 08:01 起配信，北京 07:01。d 动画另有较晚档。"
+    },
+    {
+      "animeId": "bgm:547832", "at": "2027-01-06T15:00:00Z", "status": "scheduled",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29014",
+      "note": "d 动画仅确认下一次配信为日本 2027 年 1 月 7 日 00:00，未采用旧周播周期。"
+    },
+    {
+      "animeId": "bgm:617197", "at": "2026-12-22T23:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://mofusand-anime.jp/",
+      "note": "官方 YouTube 与各平台日本每周三 08:00 起顺次配信，北京周三 07:00。"
+    },
+    {
+      "animeId": "bgm:611077", "at": "2026-12-27T00:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://www.toei-anim.co.jp/tv/precure/onair/",
+      "note": "第 47 话已有 12 月 27 日预告，官网列明日本每周日 09:00 起回看，北京周日 08:00。"
+    },
+    {
+      "animeId": "bgm:622634", "at": "2026-12-22T08:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://aipri.jp/anime/onair/",
+      "note": "官网一般配信档每周二日本 17:00 起，北京 16:00。已核对 12 月 20 日对应第 38 话。"
+    },
+    {
+      "animeId": "bgm:607043", "at": "2026-12-26T22:30:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://qq-gomachan.com/",
+      "note": "官网配信公告为日本周日 07:30，北京 06:30。东京电视台 12 月 27 日节目表继续列出本作。"
+    },
+    {
+      "animeId": "bgm:616378", "at": "2026-12-26T22:05:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://odekake-kozame.com/anime/onair/",
+      "note": "官网确认第二季自 4 月 12 日起日本每周日 07:05 在官方 YouTube 配信，北京 06:05。"
+    },
+    {
+      "animeId": "bgm:511177", "at": "2026-12-24T16:00:00Z", "status": "scheduled",
+      "sourceUrl": "https://abema.tv/video/genre/animation",
+      "note": "ABEMA 节目表第 26 话免费档为日本 12 月 25 日 01:00，北京 00:00，全 26 话。未沿用较早的会员档。"
+    },
+    {
+      "animeId": "bgm:651872", "at": "2026-12-22T15:00:00Z", "status": "scheduled", "basis": "estimated",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29177",
+      "note": "d 动画日本周三 00:00 更新，北京周二 23:00，采用该平台规律配信档。"
+    },
+    {
+      "animeId": "bgm:675448", "at": "2026-12-26T00:00:00Z", "status": "scheduled",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29204006&workId=29204",
+      "note": "d 动画标明下次为 12 月 26 日，日本周六 09:00，北京 08:00。"
     }
   ],
   "rules": [
@@ -21,46 +150,53 @@
       "note": "特別篇共 3 集，2026 年 10 月 25 日日本时间 20:30 起上线，按单次配信处理。"
     },
     {
-      "animeId": "bgm:548905", "kind": "network", "broadcast": "R/2027-01-10T08:30:00Z/P7D",
-      "platform": "ABEMA / U-NEXT / Netflix 等", "regions": ["JP"], "sourceUrl": "https://anime.shangrilafrontier.com/onair/",
+      "animeId": "bgm:548905", "kind": "network",
+      "broadcast": "R/2027-01-10T08:30:00Z/P7D", "begin": "2027-01-10T08:30:00Z",
+      "platform": "ABEMA / U-NEXT / Netflix 等", "regions": ["JP"],
+      "sourceUrl": "https://anime.shangrilafrontier.com/onair/",
       "note": "第三季自 2027 年 1 月 10 日起，每周日日本时间 17:30 起陆续配信。"
     },
     {
-      "animeId": "bgm:548156", "kind": "network", "broadcast": "R/2026-10-25T08:00:00Z/P7D", "begin": "",
-      "platform": "Disney+", "regions": ["JP"], "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
-      "note": "采用Disney+正式网络口径，常规日本周日17:00（北京16:00）与作品官网配信公告一致；该平台11月逐日表把Season2第5话列在11月8日17:00，11月1日不生成普通更新。校准锚点不表示首话首次上线日期；本次例外只指采用的平台。"
+      "animeId": "bgm:548156", "kind": "network",
+      "broadcast": "R/2026-10-25T08:00:00Z/P7D", "begin": "", "end": "2026-12-27T08:00:00Z",
+      "platform": "Disney+", "regions": ["JP"],
+      "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
+      "note": "Disney+ 12 月配信日历列第 12 话于 12 月 27 日日本时间 17:00 更新，TBS 确认为最终话。保留 11 月 1 日休播。"
     },
     {
-      "animeId": "bgm:499474", "kind": "network", "broadcast": "R/2026-10-02T17:00:00Z/P7D",
-      "platform": "Disney+", "regions": ["JP"], "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/tokyo-revengers",
-      "note": "Disney+官网明确10月3日02:00日本时间起、以后每周六同刻更新，即北京周六01:00。采用网络正式配信时刻，电视周五25:23及MBS单台延后不替代本平台时间。"
+      "animeId": "bgm:499474", "kind": "network",
+      "broadcast": "R/2026-10-02T17:00:00Z/P7D", "end": "2026-12-25T17:00:00Z",
+      "platform": "Disney+", "regions": ["JP"],
+      "sourceUrl": "https://www.disneyplus.com/ja-jp/explore/articles/new-to-disney-plus",
+      "note": "Disney+ 12 月日历列第 12 话为日本 12 月 19 日 02:10，第 13 话（终话）为 12 月 26 日 02:00。"
     },
     {
-      "animeId": "bgm:632061",
-      "broadcast": "R/2026-10-09T12:00:00Z/P14D",
-      "sourceUrl": "https://www.shopro.co.jp/anime/duelmasters_lost/",
-      "note": "官网注明隔周周五21:00（日本时间）、全四话；上游P7D周期不符。隔周规则暂不自动推算，请查看官网。",
-      "kind": "network",
-      "platform": "YouTube 公式チャンネル",
-      "regions": [
-        "JP"
-      ]
+      "animeId": "bgm:632061", "kind": "network",
+      "broadcast": "R/2026-10-09T12:00:00Z/P14D", "end": "2026-11-20T12:00:00Z",
+      "platform": "YouTube 公式チャンネル", "regions": ["JP"],
+      "sourceUrl": "https://prtimes.jp/main/html/rd/p/000002078.000002610.html",
+      "note": "制作方确认隔周周五日本 21:00 更新，全 4 话，已于 11 月 20 日完结。"
     },
     {
-      "animeId": "bgm:513878",
-      "dateOnly": true,
-      "sourceUrl": "https://about.netflix.com/ja/news/anime-nyc-2026",
-      "note": "官方材料确认2026-10-20一次性上线；具体分钟未核实，仅显示日期。"
+      "animeId": "bgm:513878", "kind": "network",
+      "broadcast": "R/2026-10-20T07:00:00Z/P0D", "end": "2026-10-20T07:00:00Z",
+      "platform": "Netflix", "regions": [],
+      "sourceUrl": "https://media.netflix.com/en/only-on-netflix/81054853",
+      "note": "Netflix 媒体中心公布第二季 10 月 20 日 UTC 07:00 上线，日本 16:00，北京 15:00，一次性配信。"
     },
     {
-      "animeId": "bgm:412008", "kind": "network", "broadcast": "R/2026-09-30T15:30:00Z/P7D",
-      "platform": "ABEMA", "regions": ["JP"], "sourceUrl": "https://tenken-anime.com/onair.html",
-      "note": "官网：9月30日起每周三24:30日本时间，地上波一周先行。"
+      "animeId": "bgm:412008", "kind": "network",
+      "broadcast": "R/2026-09-30T15:30:00Z/P7D", "end": "2026-12-23T15:30:00Z",
+      "platform": "ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://abema.tv/video/episode/11-46_s2_p12",
+      "note": "ABEMA 首话特别先行后，按常规日本周四 00:30 档。第 12 话于 12 月 24 日 00:30 开放普通配信，不采用会员抢先。"
     },
     {
-      "animeId": "bgm:511936", "kind": "network", "broadcast": "R/2026-10-03T12:00:00Z/P7D",
-      "platform": "U-NEXT / Netflix / アニメタイムズ", "regions": ["JP"], "sourceUrl": "https://romelia-senki.com/onair/",
-      "note": "官网确认10月3日21:00日本时间开始地上波先行；源U-NEXT的9月17日记录不符。后续按周播预计，即北京时间每周六20:00。"
+      "animeId": "bgm:511936", "kind": "network",
+      "broadcast": "R/2026-10-03T12:00:00Z/P7D", "end": "2026-12-19T12:00:00Z",
+      "platform": "U-NEXT / Netflix / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://romelia-senki.com/onair/",
+      "note": "第 12 话为最终话，日本时间 12 月 19 日 21:00 已在 Anime Times、U-NEXT、Netflix 配信，不延续至 26 日。"
     },
     {
       "animeId": "bgm:393010", "kind": "network", "broadcast": "R/2026-10-07T13:00:00Z/P7D",
@@ -68,14 +204,18 @@
       "note": "官网：10月7日起每周三22:00日本时间地上波先行、单独网络最速；AT-X21:30更早，按网络时刻显示。"
     },
     {
-      "animeId": "bgm:616808", "kind": "network", "broadcast": "R/2026-09-26T13:30:00Z/P7D",
-      "platform": "ABEMA / U-NEXT", "regions": ["JP"], "sourceUrl": "https://lastboss-anime.com/news/index00320000.html",
-      "note": "官网：9月26日起每周六22:30日本时间，地上波一周先行。"
+      "animeId": "bgm:616808", "kind": "network",
+      "broadcast": "R/2026-09-26T13:30:00Z/P7D", "end": "2026-12-12T13:30:00Z",
+      "platform": "U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://lastboss-anime.com/news/index00320000.html",
+      "note": "U-NEXT 普通订阅日本周六22:30，北京21:30；第24话已于12月12日上线，12月19日为后续免费档。"
     },
     {
-      "animeId": "bgm:657656", "kind": "network", "broadcast": "R/2026-09-27T14:30:00Z/P7D",
-      "platform": "Prime Video", "regions": ["JP"], "sourceUrl": "https://tempal-anime.net/onair/index.html",
-      "note": "官网：9月27日起每周日23:30日本时间地上波先行；其他平台10月4日起。"
+      "animeId": "bgm:657656", "kind": "network",
+      "broadcast": "R/2026-09-27T14:30:00Z/P7D", "end": "2026-12-13T14:30:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://news.ponycanyon.co.jp/2026/12/128893",
+      "note": "发行方确认第12话 Prime Video 已于12月13日日本时间23:30配信，北京22:30，12月下旬重播不作新集。"
     },
     {
       "animeId": "bgm:622288", "kind": "network", "broadcast": "R/2026-10-01T13:00:00Z/P7D", "end": "2026-12-17T13:00:00Z",
@@ -83,24 +223,32 @@
       "note": "日本时间每周四 22:00 配信。官网于 12 月 17 日公布最终话，全 12 集。"
     },
     {
-      "animeId": "bgm:624923", "kind": "network", "broadcast": "R/2026-10-05T13:00:00Z/P7D",
-      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://horemajo-anime.com/onair/",
-      "note": "官网：10月5日起每周一22:00日本时间地上波先行；晚于AT-X21:30，采用网络时刻。"
+      "animeId": "bgm:624923", "kind": "network",
+      "broadcast": "R/2026-10-05T13:00:00Z/P7D", "end": "2026-12-21T13:00:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://horemajo-anime.com/onair/",
+      "note": "第 12 话为最终话。官网确认 d 动画商城、U-NEXT 和动画放题每周一日本时间 22:00 配信，本期止于 12 月 21 日。"
     },
     {
-      "animeId": "bgm:596771", "kind": "network", "broadcast": "R/2026-10-04T15:00:00Z/P7D",
-      "platform": "dアニメストア / Hulu / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://yowaki-max-anime.com/onair/",
-      "note": "官网：10月4日24:00日本时间起地上波先行、最速配信，即日本周一00:00、北京周日23:00。"
+      "animeId": "bgm:596771", "kind": "network",
+      "broadcast": "R/2026-10-04T15:00:00Z/P7D", "end": "2026-12-20T15:00:00Z",
+      "platform": "dアニメストア / Hulu / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://yowaki-max-anime.com/onair/",
+      "note": "BS 朝日确认 12 月 20 日第 12 话为最终话。采用官网常规订阅配信，日本周日深夜 24:00，北京周日 23:00。"
     },
     {
-      "animeId": "bgm:486456", "kind": "network", "broadcast": "R/2026-10-07T13:30:00Z/P7D",
-      "platform": "Prime Video", "regions": ["JP"], "sourceUrl": "https://sasapi-anime.com/onair.html",
-      "note": "官网：10月7日起每周三22:30日本时间地上波先行、单独网络最速；晚于AT-X22:00，采用网络时刻。"
+      "animeId": "bgm:486456", "kind": "network",
+      "broadcast": "R/2026-10-07T13:30:00Z/P7D", "end": "2026-12-23T13:30:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://sasapi-anime.com/onair.html",
+      "note": "Prime Video 日本时间周三 22:30 配信，即北京周三 21:30。12 月 23 日第 12 话完结。"
     },
     {
-      "animeId": "bgm:542007", "kind": "network", "broadcast": "R/2026-10-03T13:00:00Z/P7D",
-      "platform": "ABEMA / Prime Video", "regions": ["JP"], "sourceUrl": "https://daiseijo-anime.com/onair/",
-      "note": "官网：10月3日22:00日本时间起地上波一周先行；首日第1、2话同时上线。采用22:00最早VOD，ABEMA免费频道22:30是另一口径。"
+      "animeId": "bgm:542007", "kind": "network",
+      "broadcast": "R/2026-10-03T13:00:00Z/P7D", "end": "2026-12-19T13:00:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://daiseijo-anime.com/onair/",
+      "note": "Prime Video 自日本时间 10 月 3 日 22:00 起订阅配信，首日上架前两集。第 13 话已上架，12 月 19 日北京 21:00 为此档最终更新。"
     },
     {
       "animeId": "bgm:537738", "kind": "network", "broadcast": "R/2026-10-09T15:30:00Z/P7D",
@@ -110,24 +258,33 @@
       "note": "官网：ABEMA常规配信为日本周五24:30，即北京时间周五23:30、日本周六00:30。10月3日23:00日本时间仅第1话实时限定先行，不作为周播规则。"
     },
     {
-      "animeId": "bgm:625799", "kind": "network", "broadcast": "R/2026-10-06T15:30:00Z/P7D",
-      "platform": "ABEMA / dアニメストア", "regions": ["JP"], "sourceUrl": "https://sh-anime.shochiku.co.jp/chiifuyo-anime/onair",
-      "note": "官网：10月6日24:30日本时间见放题最速，其他网络10月9日24:30起；晚于电视30分钟。源U-NEXT10月2日错误。"
+      "animeId": "bgm:625799", "kind": "network",
+      "broadcast": "R/2026-10-06T15:30:00Z/P7D", "end": "2026-12-22T15:30:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://sh-anime.shochiku.co.jp/chiifuyo-anime/onair",
+      "note": "ABEMA、d 动画商城日本时间周二 24:30 常规配信，即北京周二 23:30。12 月 22 日第 12 话完结。"
     },
     {
-      "animeId": "bgm:636023", "kind": "network", "broadcast": "R/2026-10-04T14:30:00Z/P7D",
-      "platform": "Prime Video", "regions": ["JP"], "sourceUrl": "https://www.tankchair-anime.com/onair.php",
-      "note": "官网：10月4日起每周日23:30日本时间见放题先行，晚于电视30分钟；其他网络10月7日起。源U-NEXT9月30日错误。"
+      "animeId": "bgm:636023", "kind": "network",
+      "broadcast": "R/2026-10-04T14:30:00Z/P7D", "end": "2026-12-20T14:30:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://www.tankchair-anime.com/onair.php",
+      "note": "Prime Video 日本时间周日 23:30 配信，即北京周日 22:30。12 月 20 日第 12 话完结。"
     },
     {
-      "animeId": "bgm:654294", "kind": "network", "broadcast": "R/2026-10-08T16:58:00Z/P7D",
-      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://hyouken-anime.com/",
-      "note": "官网：10月8日25:58日本时间放送直后先行配信，即周五01:58；晚于TBS30分钟，先于普通网络。源9月及2023旧记录不符本季。"
+      "animeId": "bgm:654294", "kind": "network",
+      "broadcast": "R/2026-10-08T16:58:00Z/P7D", "end": "2026-12-24T16:58:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://hyouken-anime.com/",
+      "note": "第 12 话为终话。电视档延后，暂未见网络改时公告，保留 d 动画商城常规日本周五 01:58，12 月 25 日后不续排。"
     },
     {
-      "animeId": "bgm:617948", "kind": "network", "broadcast": "R/2026-10-02T15:30:00Z/P7D",
-      "platform": "ABEMA / dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://tougenanki-anime.com/",
-      "note": "官网：10月2日起每周五24:30日本时间先行配信，晚于电视一小时。源dAnime9月30日不符本季。"
+      "animeId": "bgm:617948", "kind": "network",
+      "broadcast": "R/2026-10-02T15:30:00Z/P7D", "end": "2026-12-18T15:30:00Z",
+      "resumeDate": "2027-04",
+      "platform": "ABEMA / dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://tougenanki-anime.com/news/archives/1040",
+      "note": "第一部分第12话于12月18日日本周五24:30档配信，北京23:30；官网已公告第二部分2027年4月播出，具体网络时间待定。"
     },
     {
       "animeId": "bgm:624085", "kind": "network", "broadcast": "R/2026-10-06T12:55:00Z/P7D",
@@ -135,44 +292,39 @@
       "note": "官网：10月6日起每周二21:55日本时间最速先行配信，晚于电视30分钟。采用官网VOD21:55；ABEMA直播22:00、U-NEXT周五后发是不同口径。"
     },
     {
-      "animeId": "bgm:621073", "kind": "network", "broadcast": "R/2026-10-11T14:30:00Z/P7D",
-      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"], "sourceUrl": "https://zero-believers-anime.com/",
-      "note": "官网：10月11日起每周日23:30日本时间放送同时、见放题最速；与BS朝日同时，先于周一24:00的TOKYO MX。"
+      "animeId": "bgm:621073", "kind": "network",
+      "broadcast": "R/2026-10-11T14:30:00Z/P7D", "end": "2026-12-27T14:30:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://zero-believers-anime.com/",
+      "note": "日本时间周日 23:30 放送同步配信，即北京周日 22:30。BS 朝日节目表列明 12 月 27 日第 12 话为终话。"
     },
     {
-      "animeId": "bgm:586941", "kind": "network", "broadcast": "R/2026-09-30T15:30:00Z/P7D",
-      "platform": "dアニメストア / U-NEXT / アニメタイムズ", "regions": ["JP"], "sourceUrl": "https://tenipuri.jp/u17/selection-match/onair.html",
-      "note": "官网先行配信：每周三深夜24:30日本时间，采用网络时刻。官网电视为24:00，原聚合放送01:30有差异，详情保留原来源仅供参考。"
+      "animeId": "bgm:586941", "kind": "network",
+      "broadcast": "R/2026-09-30T15:30:00Z/P7D", "end": "2026-12-23T15:30:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://tenipuri.jp/u17/selection-match/onair.html",
+      "note": "最终回为日本 12 月 23 日深夜，官网网络配信为周三 24:30，北京 12 月 23 日 23:30。"
     },
     {
-      "animeId": "bgm:621108",
-      "kind": "network",
+      "animeId": "bgm:621108", "kind": "network",
+      "broadcast": "R/2026-10-09T15:00:00Z/P7D", "end": "2026-12-25T15:00:00Z",
+      "platform": "各正规配信平台", "regions": ["JP"],
       "sourceUrl": "https://hotaru-anime.com/onair/",
-      "note": "官网明确10月9日起每周五24:00日本时间顺次配信，即北京周五23:00；采用正式网络时刻，电视23:30另保留。",
-      "broadcast": "R/2026-10-09T15:00:00Z/P7D",
-      "platform": "各正规配信平台",
-      "regions": [
-        "JP"
-      ]
+      "note": "TNC 标注 12 月 25 日第 12 话为最终话。官网配信为日本周五 24:00，北京周五 23:00。"
     },
     {
-      "animeId": "bgm:637802",
-      "kind": "broadcast",
-      "sourceUrl": "https://ranma-pr.com/onair/",
-      "note": "本季官网确认Netflix在每周六24:55电视放送后独占配信，但没有单独公告精确网络分钟；旧季2024周期无效。网络时刻待核，不以电视开播分钟替代。"
+      "animeId": "bgm:637802", "kind": "broadcast",
+      "end": "2026-12-20T14:59:59.999Z",
+      "sourceUrl": "https://ranma-pr.com/special/watchparty-ep36/",
+      "note": "第3期第12话（总第36话）为最终回，日本12月19日深夜、自然日12月20日播出，Netflix 在播后独占上线，未给出准确分钟。"
     },
     {
-      "animeId": "bgm:584847",
-      "kind": "network",
+      "animeId": "bgm:584847", "kind": "network",
+      "broadcast": "R/2026-10-13T15:30:00Z/P7D", "end": "2026-12-22T15:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"], "releaseKind": "regular",
+      "candidateExclusions": [{"sourceUrl":"https://abema.tv/video/title/675-8","broadcast":"R/2026-10-13T15:30:00Z/P7D"}],
       "sourceUrl": "https://chiramune.com/onair/",
-      "note": "官网第2cour：dアニメストア每周二24:30日本时间常规配信，即北京时间周二23:30、日本周三00:30。",
-      "broadcast": "R/2026-10-13T15:30:00Z/P7D",
-      "platform": "dアニメストア",
-      "releaseKind": "regular",
-      "candidateExclusions": [{ "sourceUrl": "https://abema.tv/video/title/675-8", "broadcast": "R/2026-10-13T15:30:00Z/P7D" }],
-      "regions": [
-        "JP"
-      ]
+      "note": "dAnime 日本周二24:30，北京周二23:30；第24话为最终话，12月22日深夜配信。"
     },
     {
       "animeId": "bgm:568244",
@@ -189,16 +341,12 @@
       ]
     },
     {
-      "animeId": "bgm:568525",
-      "kind": "network",
-      "begin": "",
-      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13640",
-      "note": "dAnime官网与U-NEXT秋番页均明确周六18:00日本时间正规更新，即北京周六17:00。电视17:30为不同口径；首话首次上架分钟不从常规时刻反推。",
-      "broadcast": "R/2026-10-17T09:00:00Z/P7D",
-      "platform": "U-NEXT / dアニメストア",
-      "regions": [
-        "JP"
-      ]
+      "animeId": "bgm:568525", "kind": "network",
+      "broadcast": "R/2026-10-17T09:00:00Z/P7D", "begin": "2026-10-10", "end": "2026-12-26T09:00:00Z",
+      "resumeDate": "2027-04",
+      "platform": "U-NEXT / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://the-vermilion-mask.com/news/contents/article_zfmlkumdezou3d2o.html",
+      "note": "U-NEXT 秋季表确认10月10日起配信，常规日本周六18:00，北京17:00；12月26日第12话为首段末话，下段2027年4月复播，网络分钟待定。"
     },
     {
       "animeId": "bgm:541538",
@@ -244,6 +392,703 @@
       "regions": [
         "JP"
       ]
+    },
+    {
+      "animeId": "bgm:657778", "kind": "network",
+      "broadcast": "R/2026-10-07T15:30:00Z/P7D", "end": "2026-12-23T15:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13627",
+      "note": "d 动画商城确认 10 月 7 日起每周三日本时间 24:30 同步配信，北京时间周三 23:30。第 12 话 12 月 23 日为终话。"
+    },
+    {
+      "animeId": "bgm:606716", "kind": "network",
+      "broadcast": "R/2026-10-03T17:00:00Z/P7D", "end": "2026-12-19T17:00:00Z",
+      "platform": "dアニメストア / ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://revo-anime.com/",
+      "note": "d 动画商城日本时间周六深夜 2:00 配信，即北京周日 01:00。12 月 20 日第 12 话完结，之后的一挙配信是重播。"
+    },
+    {
+      "animeId": "bgm:646154", "kind": "network",
+      "broadcast": "R/2026-10-07T13:00:00Z/P7D", "end": "2026-12-23T13:00:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://sekamajo-anime.com/onair/",
+      "note": "10 月 7 日起 ABEMA、d 动画商城日本时间周三 22:00 同步配信，即北京周三 21:00。第 12 话于 12 月 23 日完结。"
+    },
+    {
+      "animeId": "bgm:418229", "kind": "network",
+      "broadcast": "R/2026-10-05T17:30:00Z/P7D", "end": "2026-12-21T17:30:00Z",
+      "platform": "U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://mahoiku.com/anime/restart",
+      "note": "10 月 5 日起 U-NEXT 和动画放题日本时间周一深夜 2:30 更新，即北京周二 01:30。12 月 21 日深夜为最终话。"
+    },
+    {
+      "animeId": "bgm:554779", "kind": "network",
+      "broadcast": "R/2026-10-03T15:30:00Z/P7D", "end": "2026-12-26T15:30:00Z",
+      "platform": "dアニメストア / AnimeFesta", "regions": ["JP"],
+      "sourceUrl": "https://nama-anaru.com/onair/",
+      "note": "d 动画商城与 AnimeFesta 自日本时间周六 24:30 放送同时配信，即北京周六 23:30。11 月 28 日特别节目顺延一周，12 月 26 日第 12 话完结。"
+    },
+    {
+      "animeId": "bgm:456078", "kind": "network",
+      "broadcast": "R/2026-10-03T15:00:00Z/P7D", "end": "2026-12-19T15:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://majieku.com/",
+      "note": "d 动画商城常规订阅从日本时间 10 月 3 日 24:00 起配信，首日上架前两集，第 13 话已在该平台上线。北京周六 23:00，12 月 19 日完结。"
+    },
+    {
+      "animeId": "bgm:634587", "kind": "network",
+      "broadcast": "R/2026-10-05T13:00:00Z/P7D", "end": "2026-12-21T13:00:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://tengobu-anime.com/onair/index.html",
+      "note": "Prime Video 日本时间周一 22:00 订阅配信，即北京周一 21:00。首日两集，11 月 9 日为总集篇，12 月 21 日第 12 话完结。"
+    },
+    {
+      "animeId": "bgm:605533", "kind": "network",
+      "broadcast": "R/2026-10-04T14:00:00.000Z/P7D", "end": "2026-12-20T14:00:00Z",
+      "platform": "Ani-One中文官方動畫頻道", "regions": ["HK","TW","MO","SG","MY"],
+      "sourceUrl": "https://www.youtube.com/watch?v=w_Z-sroKPxw",
+      "note": "Ani-One 中文官方频道 10 月 4 日起每周日 22:00（UTC+8）跟播。12 月 20 日第 12 话完结。"
+    },
+    {
+      "animeId": "bgm:502123", "kind": "network",
+      "broadcast": "R/2026-10-07T15:15:00Z/P7D", "begin": "2026-10-07T15:15:00Z", "end": "2026-12-09T15:15:00Z",
+      "resumeDate": "2027-01-07", "resumeAt": "2027-01-06T15:15:00Z",
+      "platform": "U-NEXT 等", "regions": ["JP"],
+      "sourceUrl": "https://rayearth-anime.com/onair/",
+      "note": "第一部分第 10 话于日本时间 12 月 10 日 00:15 配信后暂停。官网明确第二部分于 2027 年 1 月 7 日 00:15 恢复配信，延续原周期，北京时间周三 23:15。"
+    },
+    {
+      "animeId": "bgm:636512", "kind": "network",
+      "broadcast": "R/2026-10-03T14:30:00Z/P7D", "end": "2026-12-19T14:30:00Z",
+      "platform": "U-NEXT / アニメ放題 / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://vertexforce.jp/onair/",
+      "note": "10 月 3 日起 U-NEXT 等日本时间周六 23:30 同步配信，即北京周六 22:30。12 月 19 日第 12 话完结。"
+    },
+    {
+      "animeId": "bgm:567896", "kind": "network",
+      "broadcast": "R/2026-10-04T03:00:00Z/P7D", "end": "2026-12-27T03:00:00Z",
+      "platform": "U-NEXT / アニメタイムズ / Lemino / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://bclover.jp/onair/",
+      "note": "U-NEXT 等 10 月 4 日起日本时间周日 12:00 配信，即北京周日 11:00。第 13 话为最终话，12 月 26 日电视延迟不直接移用于网络。"
+    },
+    {
+      "animeId": "bgm:586255", "kind": "network",
+      "broadcast": "R/2026-10-03T15:00:00Z/P7D", "end": "2026-12-26T15:00:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://zommasu.com/onair/",
+      "note": "ABEMA 和 d 动画商城日本时间每周六 24:00 配信，即北京周六 23:00，U-NEXT 周四为后发档。12 月 26 日第 12 话为终话。"
+    },
+    {
+      "animeId": "bgm:555605", "kind": "network",
+      "broadcast": "R/2026-10-04T14:00:00Z/P7D", "end": "2026-12-20T14:00:00Z",
+      "resumeDate": "2027-04",
+      "platform": "Hulu / Netflix / U-NEXT / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://aoashi-pr.com/onair/",
+      "note": "第一部分于 12 月 20 日第 12 话结束，日本时间周日 23:00 配信，即北京周日 22:00。第二部分定于 2027 年 4 月，具体网络时间待定。"
+    },
+    {
+      "animeId": "bgm:559080", "kind": "network",
+      "broadcast": "R/2026-10-17T18:00:00Z/P7D", "end": "2026-12-19T18:00:00Z",
+      "platform": "U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://www.video.unext.jp/title/SID0316401",
+      "note": "出品方确认 12 月 19 日深夜为最终话（第 10 话）。U-NEXT 常规配信为日本周日 03:00，终话对应 12 月 20 日。"
+    },
+    {
+      "animeId": "bgm:536270", "kind": "network",
+      "broadcast": "R/2026-11-01T12:30:00Z/P7D", "begin": "", "end": "2026-12-27T12:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29268",
+      "note": "官网 Blu-ray 第三卷止于第 13 话，节目表列 12 月 27 日第 13 话。按 d 动画商城日本周日 21:30 的常规网络档收尾。"
+    },
+    {
+      "animeId": "bgm:590553", "kind": "network",
+      "broadcast": "R/2026-10-08T16:00:00Z/P7D", "end": "2026-12-24T16:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://tetsuryo-anime.com/onair/",
+      "note": "官网和 d 动画商城均明确普通订阅每周四 25:00（日本周五 01:00，北京周五零点），U-NEXT 属较晚档。第 12 话为 12 月 24 日深夜最终话。"
+    },
+    {
+      "animeId": "bgm:593565", "kind": "network",
+      "broadcast": "R/2026-10-13T14:30:00Z/P7D", "begin": "2026-10-06T14:45:00Z", "end": "2026-12-22T14:30:00Z",
+      "broadcasts": ["R/2026-10-06T14:45:00Z/P0D"],
+      "platform": "U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://chojun-anime.com/onair",
+      "note": "首话日本时间 10 月 6 日 23:45，此后每周二 23:30 配信，TNC 标注 12 月 22 日第 12 话为终话。"
+    },
+    {
+      "animeId": "bgm:471844", "kind": "network",
+      "broadcast": "R/2026-10-07T16:15:00Z/P7D", "end": "2026-12-23T16:15:00Z",
+      "platform": "U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://www.aniplex.co.jp/lineup/kikansha_season2/",
+      "note": "第二期共 12 话，12 月 23 日深夜播出最终话。官网和 Aniplex 标注常规网络为日本周四 01:15，电视档变更未据此改动网络时刻。"
+    },
+    {
+      "animeId": "bgm:634708", "kind": "network",
+      "broadcast": "R/2026-10-06T13:30:00Z/P7D", "end": "2026-12-22T13:30:00Z",
+      "platform": "dアニメストア / U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13609",
+      "note": "第 12 话为终话，d 动画商城明确日本周二 22:30 上线，与 U-NEXT 常规档相同。本季至 12 月 22 日。"
+    },
+    {
+      "animeId": "bgm:634210", "kind": "network",
+      "broadcast": "R/2026-10-04T14:00:00Z/P7D", "end": "2026-12-20T14:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://www.luluttolilly.com/onair/?tab=1",
+      "note": "官网第 2 部分自 10 月 4 日起日本周日 23:00 配信，最终话第 24 话已于 12 月 20 日上线。"
+    },
+    {
+      "animeId": "bgm:664389", "kind": "network",
+      "broadcast": "R/2026-10-11T08:30:00Z/P7D", "end": "2026-12-27T08:30:00Z",
+      "platform": "U-NEXT / アニメ放題 / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://www.mission-yozakura-family.com/onair/02.html",
+      "note": "第二部分自10月11日起 U-NEXT 等日本周日17:30配信，北京周日16:30，dAnime 周五为后续平台。12月27日第51话为本段最终话。"
+    },
+    {
+      "animeId": "bgm:589775", "kind": "network",
+      "broadcast": "R/2026-10-04T15:15:00Z/P7D", "end": "2026-12-27T16:15:00Z",
+      "platform": "U-NEXT 等", "regions": ["JP"],
+      "sourceUrl": "https://hotel-inhumans.com/onair.html",
+      "note": "常规档为日本周日深夜 24:15。最终话依 d 动画商城和 U-NEXT 的更新安排改至日本 12 月 28 日 01:15。"
+    },
+    {
+      "animeId": "bgm:650428", "kind": "network",
+      "broadcast": "R/2026-10-01T15:15:00Z/P7D", "end": "2026-12-17T15:15:00Z",
+      "platform": "dアニメストア / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://animationid.com/kizudarakeseijo2/",
+      "note": "dAnime、Anime Times 日本周四24:15，北京周四23:15，普通订阅早于周六综合平台。dAnime 已收齐全12话。"
+    },
+    {
+      "animeId": "bgm:656083", "kind": "network",
+      "broadcast": "R/2026-10-28T16:05:00Z/P7D", "begin": "", "end": "2026-12-09T16:05:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29247",
+      "note": "dAnime 播出版全8话已收齐，日本周四01:05，北京00:05。官网第8话为最终回，播出版12月10日已上线。"
+    },
+    {
+      "animeId": "bgm:698032", "kind": "network",
+      "broadcast": "R/2026-10-28T16:00:00Z/P7D", "begin": "", "end": "2026-12-09T16:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29230",
+      "note": "dAnime 播出版全8话已收齐，日本周四01:00，北京00:00。官网第8话为最终回，播出版12月10日已上线。"
+    },
+    {
+      "animeId": "bgm:350795", "kind": "network",
+      "broadcast": "R/2026-10-08T03:00:00Z/P7D", "begin": "2026-10-08",
+      "platform": "dアニメストア / U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13622",
+      "note": "U-NEXT 10月8日起配信，dAnime 与 U-NEXT 均为周四日本12:00，北京11:00。富士电视台已公布第12话，TVer 第11话至12月24日11:59，仅补本周第12话。"
+    },
+    {
+      "animeId": "bgm:647220", "kind": "network",
+      "broadcast": "R/2026-10-28T16:05:00Z/P7D", "begin": "", "end": "2026-12-23T16:05:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29248011&workId=29248",
+      "note": "dAnime 已到第11话，播出版日本周四01:05，北京00:05；12月20日电视最终回后按常规档保留12月24日第12话，停止后续推算。"
+    },
+    {
+      "animeId": "bgm:630160", "kind": "network",
+      "broadcast": "R/2026-10-28T16:20:00Z/P7D", "begin": "", "end": "2026-12-23T16:20:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29245011&workId=29245",
+      "note": "dAnime 已到第11话，播出版日本周四01:20，北京00:20；12月20日电视最终回后按常规档保留12月24日第12话，停止后续推算。"
+    },
+    {
+      "animeId": "bgm:657084", "kind": "network",
+      "broadcast": "R/2026-10-03T15:00:00Z/P7D",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://prtimes.jp/main/html/rd/p/000002179.000004612.html",
+      "note": "Amazon 日本官方公开10月4日起每周日00:00（日本时间）Prime Video 独占配信，北京周六23:00。第12话在12月26日档。"
+    },
+    {
+      "animeId": "bgm:613256", "kind": "network",
+      "broadcast": "R/2026-10-15T03:00:00Z/P7D", "end": "2026-12-31T03:00:00Z",
+      "platform": "dアニメストア 等", "regions": ["JP"],
+      "sourceUrl": "https://www.nhk-character.com/chara/kyoufucollector/streaming",
+      "note": "官方指定放送次周周四日本12:00起，北京11:00，10月15日首播。12月26日 NHK 最终回对应12月31日配信，跨年特殊改档未见公告。"
+    },
+    {
+      "animeId": "bgm:614640", "kind": "network",
+      "broadcast": "R/2026-10-05T14:30:00Z/P7D",
+      "platform": "dアニメストア 等", "regions": ["JP"],
+      "sourceUrl": "https://psyren-anime.com/news/776",
+      "note": "官网公告10月5日23:30开播，dAnime 周一日本23:30，北京22:30；本周未发现配信停更公告。"
+    },
+    {
+      "animeId": "bgm:701782", "kind": "network",
+      "broadcast": "R/2026-10-30T13:00:00Z/P7D", "begin": "", "end": "2026-12-18T13:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29293012&workId=29293",
+      "note": "dAnime 明列全12话，12月18日最终话上线，日本周五22:00，北京21:00。"
+    },
+    {
+      "animeId": "bgm:694622", "kind": "network",
+      "broadcast": "R/2026-10-03T03:00:00Z/P7D",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13586",
+      "note": "d 动画商店秋季新作公告确认日本时间 10 月 3 日起每周六 12:00 更新，北京时间 11:00。"
+    },
+    {
+      "animeId": "bgm:661278", "kind": "network",
+      "broadcast": "R/2026-10-03T22:30:00Z/P7D",
+      "platform": "dアニメストア / TVer / U-NEXT 等", "regions": ["JP"],
+      "sourceUrl": "https://animationid.com/yuruyuruzukan/",
+      "note": "官网确认 10 月 4 日起周日日本 07:30 配信，d 动画商店列明周日 07:30 更新，北京 06:30。12 月 27 日东京电视台仍有该作。"
+    },
+    {
+      "animeId": "bgm:358769", "kind": "network",
+      "broadcast": "R/2026-10-15T16:30:00Z/P7D", "end": "2026-11-12T16:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CQ/notice-13672",
+      "note": "d 动画商店日本每周五 01:30 更新，合辑第 5 话《魔女の眷属／別れ／残影》为第一季末集，11 月 13 日上线。"
+    },
+    {
+      "animeId": "bgm:612608", "kind": "network",
+      "broadcast": "R/2026-11-06T12:00:00Z/P7D",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://www.youtube.com/watch?v=2zZPeUmitRE",
+      "note": "官网确认 11 月 6 日日本 21:00 连发两话，Prime Video 日本官方第 8 话公告确认每周五 21:00 更新，北京周五 20:00。"
+    },
+    {
+      "animeId": "bgm:661692", "kind": "network",
+      "broadcast": "R/2026-11-26T08:00:00Z/P0D", "end": "2026-11-26T08:00:00Z",
+      "platform": "Netflix", "regions": [],
+      "sourceUrl": "https://www.foolnight.com/news/detail.php?id=29361",
+      "note": "官网确认 Netflix 于 11 月 26 日全 12 话一次性发行，官方倒计时公告标明日本 17:00，北京 16:00。"
+    },
+    {
+      "animeId": "bgm:448623", "kind": "network",
+      "broadcast": "R/2026-11-19T16:30:00Z/P7D", "end": "2026-12-17T16:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?partId=29294007&workId=29294",
+      "note": "d 动画商店将两季合并，每周五日本 01:30 更新。第二季为合辑第 6 至 10 话，11 月 20 日至 12 月 18 日，北京每周五 00:30。"
+    },
+    {
+      "animeId": "bgm:567936", "kind": "network",
+      "broadcast": "R/2026-12-31T13:00:00Z/P0D", "end": "2026-12-31T13:00:00Z",
+      "platform": "ABEMA / dアニメストア / Prime Video / U-NEXT 等", "regions": ["JP"],
+      "sourceUrl": "https://www.monogatari-series.com/news/?id=71945",
+      "note": "官网 12 月 17 日公告，12 月 31 日日本时间 22:00 起陆续配信，北京 21:00，按单次特别篇处理。"
+    },
+    {
+      "animeId": "bgm:718694", "kind": "network",
+      "broadcast": "R/2026-12-27T09:00:00Z/P0D", "begin": "2026-12-27T09:00:00Z",
+      "broadcasts": ["R/2027-01-08T14:30:00Z/P7D"],
+      "platform": "Netflix / Prime Video 等", "regions": ["JP"],
+      "sourceUrl": "https://www.spiritcircle.jp/",
+      "note": "官网确认 12 月 27 日日本 18:00 上线第 1 至 7 话，2027 年 1 月 8 日起每周五日本 23:30 更新第 8 话起，北京时间分别为 17:00、22:30。"
+    },
+    {
+      "animeId": "bgm:609035", "kind": "network",
+      "broadcast": "R/2026-12-30T15:00:00Z/P7D", "begin": "2026-12-30T15:00:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://tenseielf.asmik-ace.co.jp/onair/",
+      "note": "ABEMA 与 dアニメストア 自 2026 年 12 月 30 日起每周三日本时间 24:00 常规配信，北京时间周三 23:00。"
+    },
+    {
+      "animeId": "bgm:635060", "kind": "network",
+      "broadcast": "R/2027-01-06T13:30:00Z/P7D", "begin": "2027-01-06T13:30:00Z",
+      "platform": "ABEMA / dアニメストア / U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://abema.tv/video/title/564-19",
+      "note": "ABEMA 明示 2027 年 1 月 6 日起每周三日本时间 22:30 更新，首日第 1、2 话同时配信。"
+    },
+    {
+      "animeId": "bgm:638773", "kind": "network",
+      "broadcast": "R/2027-01-10T13:30:00Z/P7D", "begin": "2027-01-10T13:30:00Z",
+      "platform": "蓮ノ空公式 YouTube / ABEMA / ニコニコ生放送", "regions": ["JP"],
+      "sourceUrl": "https://www.youtube.com/watch?v=5ejsy0KTY-Y",
+      "note": "官方 PV 说明自 2027 年 1 月 10 日起每周日日本时间 22:30 免费同步配信，订阅点播 23:00 起。"
+    },
+    {
+      "animeId": "bgm:625669", "kind": "network",
+      "broadcast": "R/2027-01-03T13:00:00Z/P0D", "begin": "2027-01-03T13:00:00Z",
+      "platform": "アニメタイムズ / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://asley-anime.com/post-37/",
+      "note": "官网与 U-NEXT 条目均确认 2027 年 1 月 3 日日本时间 22:00 在 U-NEXT、アニメタイムズ、アニメ放題首发，尚未确认这些平台后续每周分钟。"
+    },
+    {
+      "animeId": "bgm:625303", "kind": "network",
+      "broadcast": "R/2027-01-05T03:00:00Z/P7D", "begin": "2027-01-05T03:00:00Z",
+      "platform": "アニメタイムズ / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://www.nhk-character.com/chara/irumafia/streaming/",
+      "note": "官网列明自 2027 年 1 月 5 日起每周二日本时间 12:00 配信。"
+    },
+    {
+      "animeId": "bgm:662388", "kind": "network",
+      "broadcast": "R/2027-01-09T15:00:00Z/P7D", "begin": "2027-01-09T15:00:00Z",
+      "platform": "ABEMA / Netflix", "regions": ["JP"],
+      "sourceUrl": "https://akane-banashi.com/onair/",
+      "note": "第二季官网与官方 PV 明示 ABEMA、Netflix 自 2027 年 1 月 10 日起每周日日本时间 00:00 配信，北京时间周六 23:00；有延播时按官方公告调整。"
+    },
+    {
+      "animeId": "bgm:609634", "kind": "network",
+      "broadcast": "R/2027-01-08T15:30:00Z/P7D", "begin": "2027-01-08T15:30:00Z",
+      "platform": "アニメタイムズ / ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://kakunaru-anime.com/onair/",
+      "note": "2027 年 1 月 8 日起每周五日本时间 24:30 配信，北京时间周五 23:30。"
+    },
+    {
+      "animeId": "bgm:642052", "kind": "network",
+      "broadcast": "R/2027-01-04T15:00:00Z/P0D", "begin": "2027-01-04T15:00:00Z",
+      "platform": "アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://pentowappa-anime.com/",
+      "note": "官网列明 2027 年 1 月 4 日日本时间 24:00 在アニメタイムズ首发，未明确列出后续固定时刻。"
+    },
+    {
+      "animeId": "bgm:627283", "kind": "network",
+      "broadcast": "R/2027-01-01T16:00:00Z/P7D", "begin": "2027-01-01T16:00:00Z",
+      "platform": "dアニメストア / ABEMA / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://odebuakujo-anime.com/news/23/",
+      "note": "官网确认 2027 年 1 月 1 日起每周五日本时间 25:00 配信，北京时间周六 00:00。"
+    },
+    {
+      "animeId": "bgm:547036", "kind": "network",
+      "broadcast": "R/2027-01-05T15:30:00Z/P7D", "begin": "2027-01-05T15:30:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://monaxmedaka.com/onair/",
+      "note": "官网确认第二季自 2027 年 1 月 5 日起每周二日本时间 24:30 配信，北京时间周二 23:30。"
+    },
+    {
+      "animeId": "bgm:529756", "kind": "network",
+      "broadcast": "R/2027-01-13T09:00:00Z/P7D", "begin": "2027-01-13T09:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "dアニメストア 冬季周表列出第二季自 2027 年 1 月 13 日起每周三日本时间 18:00 更新。官网另列 Prime Video 先行，时刻未明。"
+    },
+    {
+      "animeId": "bgm:561171", "kind": "network",
+      "broadcast": "R/2027-01-07T12:25:00Z/P7D", "begin": "2027-01-07T12:25:00Z",
+      "platform": "dアニメストア / ABEMA / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://gachanime.jp/onair/",
+      "note": "官网确认 2027 年 1 月 7 日起每周四日本时间 21:25 同步配信。"
+    },
+    {
+      "animeId": "bgm:548133", "kind": "network",
+      "broadcast": "R/2027-01-15T15:30:00Z/P7D", "begin": "2027-01-08T15:45:00Z",
+      "broadcasts": ["R/2027-01-08T15:45:00Z/P0D"],
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "dアニメストア 冬季周表脚注 4 明确首话 2027 年 1 月 8 日日本时间 24:45，第 2 话起为 1 月 15 日每周五 24:30。"
+    },
+    {
+      "animeId": "bgm:541410", "kind": "network",
+      "broadcast": "R/2027-01-11T17:00:00Z/P7D", "begin": "2027-01-11T17:00:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題 / Lemino", "regions": ["JP"],
+      "sourceUrl": "https://giant-ojosama-anime.com/onair/",
+      "note": "官网明确 2027 年 1 月 11 日起每周一日本时间 26:00 配信，北京时间周二 01:00。"
+    },
+    {
+      "animeId": "bgm:694505", "kind": "network",
+      "broadcast": "R/2027-01-13T14:00:00Z/P7D", "begin": "2027-01-03T14:00:00Z",
+      "broadcasts": ["R/2027-01-03T14:00:00Z/P0D"],
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://akazukin-anime.com/onair/",
+      "note": "官网明确 dアニメストア 首话为 2027 年 1 月 3 日日本时间 23:00，第 2 话起自 1 月 13 日每周三 23:00 更新。"
+    },
+    {
+      "animeId": "bgm:634466", "kind": "network",
+      "broadcast": "R/2027-01-09T18:00:00Z/P7D", "begin": "2027-01-09T18:00:00Z",
+      "platform": "ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://dankatsu.com/news/detail.php?id=s497zdnpuno",
+      "note": "2027 年 1 月 9 日起 ABEMA 每周六日本时间 27:00 配信，即北京时间周日 02:00。"
+    },
+    {
+      "animeId": "bgm:643349", "kind": "network",
+      "broadcast": "R/2027-01-04T13:30:00Z/P7D", "begin": "2027-01-04T13:30:00Z",
+      "platform": "dアニメストア / ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://arafo-kenja.com/onair/index.html",
+      "note": "官网确认 dアニメストア 与 ABEMA 自 2027 年 1 月 4 日起每周一日本时间 22:30 同步配信。"
+    },
+    {
+      "animeId": "bgm:537727", "kind": "network",
+      "broadcast": "R/2027-01-03T15:00:00Z/P7D", "begin": "2027-01-03T15:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://himehimo.jp/news/index00200000.html",
+      "note": "官网公告 dアニメストア 自 2027 年 1 月 3 日起每周日日本时间 24:00 配信，北京时间周日 23:00。"
+    },
+    {
+      "animeId": "bgm:617493", "kind": "network",
+      "broadcast": "R/2027-01-07T16:00:00Z/P7D", "begin": "2027-01-07T16:00:00Z",
+      "platform": "dアニメストア / アニメタイムズ", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "dアニメストア 冬季周表与作品官网均列 2027 年 1 月 7 日起日本时间周四 25:00 配信，即北京时间周五 00:00。"
+    },
+    {
+      "animeId": "bgm:663525", "kind": "network",
+      "broadcast": "R/2026-12-31T14:30:00Z/P7D", "begin": "2026-12-31T14:30:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://www.sudachi-anime.com/onair/",
+      "note": "官网配信信息确认 Prime Video 自 2026 年 12 月 31 日起每周四日本时间 23:30 常规配信，比电视档早 4 天。"
+    },
+    {
+      "animeId": "bgm:677162", "kind": "network",
+      "broadcast": "R/2027-01-10T14:30:00Z/P7D", "begin": "2027-01-10T14:30:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://www.shinnoseijo-anime.com/onair/",
+      "note": "官网明确 2027 年 1 月 10 日起每周日日本时间 23:30 配信。"
+    },
+    {
+      "animeId": "bgm:576533", "kind": "network",
+      "broadcast": "R/2027-01-10T08:00:00Z/P7D", "begin": "2027-01-10T08:00:00Z",
+      "platform": "dアニメストア / ABEMA / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "dアニメストア 冬季周表列出 2027 年 1 月 10 日起每周日日本时间 17:00 配信，与作品官网配信信息一致。"
+    },
+    {
+      "animeId": "bgm:496391", "kind": "network",
+      "broadcast": "R/2027-01-09T15:00:00Z/P7D", "begin": "2027-01-09T15:00:00Z",
+      "platform": "dアニメストア / ABEMA / Hulu", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "dアニメストア 冬季周表列出 2027 年 1 月 9 日起每周六日本时间 24:00 配信，Aniplex 亦确认该首发时间。"
+    },
+    {
+      "animeId": "bgm:658909", "kind": "network",
+      "broadcast": "R/2027-01-09T14:30:00Z/P7D", "begin": "2027-01-09T14:30:00Z",
+      "platform": "ABEMA / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://dengeki-daisy.com/onair/",
+      "note": "官网列明 2027 年 1 月 9 日起每周六日本时间 23:30，ABEMA、U-NEXT 和动画放题同步配信。"
+    },
+    {
+      "animeId": "bgm:636493", "kind": "network",
+      "broadcast": "R/2027-01-04T13:00:00Z/P7D", "begin": "2027-01-04T13:00:00Z",
+      "platform": "U-NEXT / dアニメストア / Prime Video / ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://zatsuyofuyo-pr.com/102/",
+      "note": "官网确认自 2027 年 1 月 4 日起，U-NEXT、d 动画等各集均与周一日本时间 22:00 的地上波同步。Netflix 首日两集同发，另有抢先安排。"
+    },
+    {
+      "animeId": "bgm:572435", "kind": "network",
+      "broadcast": "R/2027-01-09T16:15:00Z/P7D", "begin": "2027-01-09T16:15:00Z",
+      "platform": "Netflix", "regions": ["JP"],
+      "sourceUrl": "https://hirayasumi-anime.jp/news/rbejqe0ky4z/",
+      "note": "采用作品官网 12 月 7 日和 16 日两次公告的 Netflix 档，日本时间 2027 年 1 月 10 日起周日 01:15，即北京周日 00:15。U-NEXT 首播页另列 01:05。"
+    },
+    {
+      "animeId": "bgm:663533", "kind": "network",
+      "broadcast": "R/2027-01-05T17:00:00Z/P7D", "begin": "2027-01-05T17:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "官网与 d 动画冬季周表均列明自 2027 年 1 月 5 日起日本时间周二 26:00 配信，即北京周三 01:00。"
+    },
+    {
+      "animeId": "bgm:478555", "kind": "network",
+      "broadcast": "R/2027-01-01T16:00:00Z/P7D", "begin": "2027-01-01T16:00:00Z",
+      "platform": "アニメタイムズ / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://zom-ore.com/onair/",
+      "note": "官网列明 2027 年 1 月 1 日起普通版由动画时代、d 动画每周五日本时间 25:00 配信，即北京周六 00:00。"
+    },
+    {
+      "animeId": "bgm:668372", "kind": "network",
+      "broadcast": "R/2027-01-07T15:00:00Z/P7D", "begin": "2027-01-07T15:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画冬季周表列明自 2027 年 1 月 7 日起日本时间周四 24:00 更新，U-NEXT 亦确认日本 1 月 8 日 00:00 首播。北京时间周四 23:00。"
+    },
+    {
+      "animeId": "bgm:668211", "kind": "network",
+      "broadcast": "R/2027-01-09T17:30:00Z/P7D", "begin": "2027-01-09T17:30:00Z",
+      "platform": "ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://houtaidoumei.com/onair/",
+      "note": "官网列明 2027 年 1 月 9 日起 ABEMA 每周六日本时间 26:30 配信，即北京周日 01:30。"
+    },
+    {
+      "animeId": "bgm:665415", "kind": "network",
+      "broadcast": "R/2027-01-09T14:00:00Z/P7D", "begin": "2027-01-09T14:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画冬季周表确认自 2027 年 1 月 9 日起日本时间周六 23:00 配信，与官网公告的网络首播时间一致。"
+    },
+    {
+      "animeId": "bgm:638290", "kind": "network",
+      "broadcast": "R/2027-01-11T15:30:00Z/P7D", "begin": "2027-01-11T15:30:00Z",
+      "platform": "FOD", "regions": ["JP"],
+      "sourceUrl": "https://www.iseleve.com/onair/2nd/",
+      "note": "官网第二季配信表列明 FOD 自 2027 年 1 月 11 日起每周一日本时间 24:30 上线，即北京时间周一 23:30。"
+    },
+    {
+      "animeId": "bgm:639020", "kind": "network",
+      "broadcast": "R/2027-01-09T16:25:00Z/P0D", "begin": "2027-01-09T16:25:00Z",
+      "platform": "Disney+", "regions": ["JP"],
+      "sourceUrl": "https://www.vap.co.jp/the-fable-anime/onair/",
+      "note": "第二季官网明确 Disney+ 于 2027 年 1 月 9 日日本时间 25:25 上线，即北京 1 月 10 日 00:25。暂未注明后续配信周期。"
+    },
+    {
+      "animeId": "bgm:703539", "kind": "network",
+      "broadcast": "R/2027-01-02T12:30:00Z/P7D", "begin": "2027-01-02T12:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "第二季官网和 d 动画冬季周表均明确自 2027 年 1 月 2 日起日本周六 21:30 配信，普通订阅档早于电视一周。"
+    },
+    {
+      "animeId": "bgm:664921", "kind": "network",
+      "broadcast": "R/2027-01-05T14:30:00Z/P7D", "begin": "2027-01-05T14:30:00Z",
+      "platform": "アニメタイムズ / dアニメストア / DMM TV / Netflix / U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://www.marriagetoxin-anime.com/onair/index.html",
+      "note": "第二季官网列明动画时代、d 动画、DMM TV、Netflix、U-NEXT 自 2027 年 1 月 5 日起日本每周二 23:30 配信。1 月 7 日为 AT-X 的电视档。"
+    },
+    {
+      "animeId": "bgm:584910", "kind": "network",
+      "broadcast": "R/2027-01-10T15:00:00Z/P7D", "begin": "2027-01-10T15:00:00Z",
+      "platform": "U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://kaze-tsugu.com/onair/",
+      "note": "官网列明 2027 年 1 月 11 日起日本时间周一 00:00 由 U-NEXT、动画放题配信，即北京时间周日 23:00。"
+    },
+    {
+      "animeId": "bgm:456077", "kind": "network",
+      "broadcast": "R/2027-01-13T14:00:00Z/P7D", "begin": "2027-01-13T14:00:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://ansatsu-kizoku.jp/news/post-53",
+      "note": "官网列明 ABEMA、d 动画自 2027 年 1 月 13 日起日本时间每周三 23:00 配信，其他平台自 1 月 16 日起周六 23:00 上线。"
+    },
+    {
+      "animeId": "bgm:590392", "kind": "network",
+      "broadcast": "R/2027-01-05T13:30:00Z/P7D", "begin": "2027-01-05T13:30:00Z",
+      "platform": "dアニメストア / U-NEXT / アニメ放題", "regions": ["JP"],
+      "sourceUrl": "https://matsurika-anime.com/",
+      "note": "官网列明 d 动画、U-NEXT、动画放题自 2027 年 1 月 5 日起每周二日本时间 22:30 配信。"
+    },
+    {
+      "animeId": "bgm:633697", "kind": "network",
+      "broadcast": "R/2027-01-12T03:00:00Z/P7D", "begin": "2027-01-12T03:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画冬季周表确认 2027 年 1 月 12 日起日本每周二 12:00 配信。官网另列 Prime Video 于 1 月 8 日 24:00 首发，未明示逐周时刻。"
+    },
+    {
+      "animeId": "bgm:616760", "kind": "network",
+      "broadcast": "R/2027-01-18T15:30:00Z/P7D", "begin": "2027-01-18T15:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画冬季周表列明第二季自 2027 年 1 月 18 日起日本周一 24:30 配信，即北京时间周一 23:30。不采用 Netflix 额外提前一话的档期。"
+    },
+    {
+      "animeId": "bgm:622045", "kind": "network",
+      "broadcast": "R/2027-01-06T16:05:00Z/P7D", "begin": "2027-01-06T16:05:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画普通版 2027 年 1 月 6 日起日本每周三 25:05 配信，即北京周四 00:05。官网另列 DMM TV 和 AnimeFesta 的普通版首播为日本 1 月 3 日 25:05，未明示逐周时刻。"
+    },
+    {
+      "animeId": "bgm:718899", "kind": "network",
+      "broadcast": "R/2027-01-03T16:05:00Z/P7D", "begin": "2027-01-03T16:05:00Z",
+      "platform": "AnimeFesta / DMM TV", "regions": ["JP"],
+      "sourceUrl": "https://hagureidol.deregula.com/onair/",
+      "note": "官网普通版配信表明确 AnimeFesta 和 DMM TV 自 2027 年 1 月 3 日起每周日日本时间 25:05 配信，即北京时间周一 00:05。"
+    },
+    {
+      "animeId": "bgm:708167", "kind": "network",
+      "broadcast": "R/2027-01-05T13:30:00Z/P7D", "begin": "2027-01-05T13:30:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/CF/winter",
+      "note": "d 动画冬季周表列明 2027 年 1 月 5 日起日本周二 22:30 配信，与官网网络首播时间一致。"
+    },
+    {
+      "animeId": "bgm:699329", "kind": "network",
+      "broadcast": "R/2027-01-03T16:00:00Z/P7D", "begin": "2027-01-03T16:00:00Z",
+      "platform": "AnimeFesta / DMM TV", "regions": ["JP"],
+      "sourceUrl": "https://karadaniiiotoko.af-original.com/onair/",
+      "note": "官网普通版配信表明确 2027 年 1 月 3 日起每周日日本时间 25:00 与地上波同步，由 AnimeFesta 和 DMM TV 配信，即北京周一 00:00；不采用抢先版。"
+    },
+    {
+      "animeId": "bgm:975", "kind": "broadcast",
+      "end": "2026-09-27T14:59:59.999Z",
+      "resumeDate": null,
+      "sourceUrl": "https://www.iqiyi.com/a_19rrhb3xvl.html",
+      "note": "爱奇艺已更新至第 1180 集并标明休播。暂停使用旧周日档，等待新配信公告。"
+    },
+    {
+      "animeId": "bgm:411247", "kind": "broadcast",
+      "end": "2026-12-18T14:59:59.999Z",
+      "resumeDate": "2027-10",
+      "sourceUrl": "https://www.tv-tokyo.co.jp/anime/pocketmonster2023/news/",
+      "note": "莉可与罗伊的故事于 12 月 18 日暂告一段落。下一季只公布 2027 年 10 月，1 月新节目另计。"
+    },
+    {
+      "animeId": "bgm:529143", "kind": "network",
+      "broadcast": "R/2026-12-19T23:01:00Z/P7D", "begin": "",
+      "platform": "QTORY YouTube", "regions": ["JP"],
+      "sourceUrl": "https://koupenchan-anime.jp/index.html",
+      "note": "官网公布 QTORY 每周日日本 08:01 起配信，北京 07:01。d 动画另有较晚档。"
+    },
+    {
+      "animeId": "bgm:547832", "kind": "broadcast",
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29014",
+      "note": "d 动画仅确认下一次配信为日本 2027 年 1 月 7 日 00:00，未采用旧周播周期。"
+    },
+    {
+      "animeId": "bgm:637408", "kind": "broadcast",
+      "end": "2026-09-21T14:59:59.999Z",
+      "sourceUrl": "https://fanworks.co.jp/news/tmnt20260917/",
+      "note": "9 月 21 日最终回，原档为官方网络限时回看。d 动画已收齐 26 话，后续上架不属于周更。"
+    },
+    {
+      "animeId": "bgm:602059", "kind": "network",
+      "broadcast": "R/2026-04-09T03:00:00Z/P7D", "end": "2026-10-01T03:00:00Z",
+      "resumeDate": null,
+      "platform": "U-NEXT", "regions": ["JP"],
+      "sourceUrl": "https://www.video.unext.jp/title/SID0289409",
+      "note": "埃鲁巴夫篇本段 9 月 27 日放送至第 1180 集，U-NEXT 本段配信后暂停，未把重播作为新集。"
+    },
+    {
+      "animeId": "bgm:616378", "kind": "network",
+      "broadcast": "R/2026-04-11T22:05:00Z/P7D",
+      "platform": "官方 YouTube", "regions": ["JP"],
+      "sourceUrl": "https://odekake-kozame.com/anime/onair/",
+      "note": "官网确认第二季自 4 月 12 日起日本每周日 07:05 在官方 YouTube 配信，北京 06:05。"
+    },
+    {
+      "animeId": "bgm:511177", "kind": "broadcast",
+      "end": "2026-12-25T14:59:59.999Z",
+      "sourceUrl": "https://abema.tv/video/genre/animation",
+      "note": "ABEMA 节目表第 26 话免费档为日本 12 月 25 日 01:00，北京 00:00，全 26 话。未沿用较早的会员档。"
+    },
+    {
+      "animeId": "bgm:613438", "kind": "network",
+      "broadcast": "R/2026-07-03T15:00:00Z/P7D", "end": "2026-12-18T15:00:00Z",
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://animestore.docomo.ne.jp/animestore/ci_pc?workId=29121",
+      "note": "d 动画已列全 24 话，第 24 话为最终回，日本 12 月 19 日 00:00 配信。"
+    },
+    {
+      "animeId": "bgm:627648", "kind": "network",
+      "broadcast": "R/2026-07-07T17:30:00Z/P7D", "end": "2026-12-15T17:30:00Z",
+      "platform": "U-NEXT 等", "regions": ["JP"],
+      "sourceUrl": "https://www.vap.co.jp/sorahaakaikawanohotori/onair/",
+      "note": "日本周二 26:30 配信，最终第 24 话的常规网络档为日本 12 月 16 日 02:30。"
+    },
+    {
+      "animeId": "bgm:679732", "kind": "network",
+      "broadcast": "R/2026-07-31T17:00:00Z/P7D", "begin": "2026-07-24T17:15:00Z", "end": "2026-12-18T17:00:00Z",
+      "broadcasts": ["R/2026-07-24T17:15:00Z/P0D"],
+      "platform": "dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://www.tv-tokyo.co.jp/broad_tvtokyo/program/detail/202612/29236_202612182553.html",
+      "note": "东京电视台 12 月 18 日深夜为最终回，d 动画日本周六 02:00 档至 12 月 19 日止。"
+    },
+    {
+      "animeId": "bgm:639938", "kind": "network",
+      "broadcast": "R/2026-09-24T16:00:00Z/P7D", "end": "2026-12-03T16:00:00Z",
+      "platform": "Netflix", "regions": ["JP"],
+      "sourceUrl": "https://jojo-portal.com/en/anime/sbr/streaming/",
+      "note": "Netflix 第三赛段第 12 话为本段最终话。第四至第六赛段 2027 年 6 月另行上线。"
+    },
+    {
+      "animeId": "bgm:530104", "kind": "network",
+      "broadcast": "R/2026-09-27T15:00:00Z/P7D", "end": "2026-12-13T15:00:00Z",
+      "platform": "巴哈姆特动画疯（台湾）", "regions": ["TW"],
+      "sourceUrl": "https://www.bnfw.co.jp/eye/articles/n30200/",
+      "note": "发行方确认 12 月 13 日为第 36 话最终回，U-NEXT 已上架该集。"
+    },
+    {
+      "animeId": "bgm:705345", "kind": "network", "catalogBegin": "2027-01-10T14:45:00Z",
+      "broadcast": "R/2027-01-10T15:15:00Z/P7D", "begin": "2027-01-10T15:15:00Z",
+      "platform": "dアニメストア 等", "regions": ["JP"],
+      "sourceUrl": "https://futsutsuka.net/onair/index.html",
+      "note": "第二部分原放送为 2027 年 1 月 10 日，网络为日本 1 月 11 日 00:15 起。按 d 动画冬季周表校正年份。"
+    },
+    {
+      "animeId": "bgm:619074", "kind": "network", "catalogBegin": "2027-01-08T16:23:00Z",
+      "broadcast": "R/2027-01-08T16:53:00Z/P7D", "begin": "2027-01-08T16:53:00Z",
+      "platform": "Prime Video", "regions": ["JP"],
+      "sourceUrl": "https://www.historie.info/",
+      "note": "原放送为 2027 年 1 月 8 日深夜，Prime Video 自日本 1 月 9 日起每周六 01:53 配信，北京 00:53。"
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSeasonRatings } from '../src/season-ratings';
+import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from '../src/season-ratings';
 import { DataCache } from '../src/data-cache';
 import { isSeasonRatings } from '../shared/ratings';
 import type { SeasonRatings } from '../shared/types';
@@ -9,6 +9,33 @@ import type { Anime } from '../shared/types';
 const snapshot = (season = '2026-4'): SeasonRatings => ({ schemaVersion: 1, scope: { type: 'ratings', key: `ratings:${season}`, season }, ids: ['bgm:1'], entries: [{ id: 'bgm:1', rating: { score: 8, total: 20, rank: null }, fetchedAt: '2026-10-30T00:00:00Z', error: null }], total: 1, processed: 1, status: 'ready', updatedAt: '2026-10-30T00:00:00Z' });
 afterEach(() => vi.useRealTimers());
 describe('评分摘要加载与缓存', () => {
+  it('有可用排序后仅请求最终排名，空响应保留已展示的分数并放慢确认', async () => {
+    vi.useFakeTimers();
+    const headers: (string | null)[] = [];
+    const loader = createSeasonRatings(new DataCache(() => {}, undefined), async (_, init) => {
+      headers.push(new Headers(init?.headers).get('prefer'));
+      if (headers.length === 1) return Response.json({ ...snapshot(), status: 'loading' });
+      if (headers.length === 2) return new Response(null, { status: 204 });
+      return Response.json({ ...snapshot(), updatedAt: '2026-11-01T00:00:00Z' });
+    });
+    const first = loader.load('2026-4', ['bgm:1']);
+    await vi.advanceTimersByTimeAsync(1001); await first;
+    expect(headers).toEqual([null, 'return=minimal']);
+    expect(loader.snapshot.value?.entries[0]?.rating?.score).toBe(8);
+    await vi.advanceTimersByTimeAsync(1998); expect(headers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(headers).toHaveLength(3); expect(loader.loading.value).toBe(false);
+    expect(loader.snapshot.value?.status).toBe('ready'); expect(loader.error.value).toBeNull();
+  });
+  it('Filmarks 季编号改变或解除后，旧季综合分不能命中缓存', () => {
+    const a = { id: 'bgm:1', filmarksUrl: 'https://filmarks.com/animes/111/1' };
+    const b = { ...a, filmarksUrl: 'https://filmarks.com/animes/111/2' };
+    const value = summarizeRatings([{ provider: 'filmarks', score: 4, maxScore: 5, url: a.filmarksUrl, votes: 300, fetchedAt: null, status: 'ready' }]);
+    expect(ratingMatchesItem(value, a)).toBe(true);
+    expect(ratingMatchesItem(value, b)).toBe(false);
+    expect(ratingMatchesItem(value, { id: a.id })).toBe(false);
+    expect(ratingItemIdentity(a)).not.toBe(ratingItemIdentity(b));
+  });
   it('季榜按失效来源逐项回退，保留本次有效更新和站点身份', async () => {
     const cache = new DataCache(() => {}, undefined);
     const original = summarizeRatings([

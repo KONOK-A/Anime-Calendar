@@ -34,7 +34,7 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   }, [...library.keys()]);
 
   const batches: string[][] = [], detailIds = new Set<string>(), posterIds = new Set<string>();
-  let inFlight = 0, peak = 0, fullCatalog = 0, unavailable = false;
+  let inFlight = 0, peak = 0, fullCatalog = 0, unavailable = false, compact = 0;
   page.on('request', request => {
     const { pathname } = new URL(request.url());
     if (pathname === '/api/catalog') fullCatalog++;
@@ -54,7 +54,12 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
       // Keep the two request slots overlapping under both Playwright viewports.
       await new Promise(resolve => setTimeout(resolve, 15));
       if (unavailable) await route.fulfill({ status: 503, json: { error: '目录暂时不可用' } });
-      else await route.fulfill({ json: catalogViewFixture(url, snapshot(ids.flatMap(id => library.has(id) ? [library.get(id)!] : []))) });
+      else {
+        const data = snapshot(ids.flatMap(id => library.has(id) ? [library.get(id)!] : []));
+        if (new URL(url).searchParams.get('warningsRevision') === 'fixed-test-catalog') compact++;
+        else data.warnings = ['本轮目录提示'];
+        await route.fulfill({ json: catalogViewFixture(url, data) });
+      }
     } finally { inFlight--; }
   });
 
@@ -82,6 +87,8 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   expect(batches.flat()).toHaveLength(total);
   expect(batches.every(batch => batch.length > 0 && batch.length <= 50)).toBe(true);
   expect(peak).toBe(2);
+  expect(compact).toBeGreaterThanOrEqual(initialBatches - 2);
+  await expect(page.locator('.data-source-body li')).toContainText(['本轮目录提示']);
   expect(fullCatalog).toBe(0);
   await selectPage.click();
   await expect(batch.getByRole('status')).toHaveText('已选 12 部');
@@ -123,6 +130,16 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   await expect(rows).toHaveCount(0);
   await quarter.click();
   await quarters.getByRole('option', { name: '2025 年冬季', exact: true }).click();
+  // Check the access pattern directly rather than depending on wall-clock speed.
+  await page.evaluate(() => {
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (this.transaction.db.name === 'anime-calendar:watchlist' && this.transaction.mode === 'readwrite') {
+        throw new Error('单条进度不应扫描整个追番库');
+      }
+      return getAll.apply(this, args);
+    };
+  });
   await match.getByRole('button', { name: '为远星旧卷记录一集', exact: true }).click();
   await expect(match).toHaveAttribute('data-status', 'watching');
   await expect(match.getByText('已看 1 集', { exact: true })).toBeVisible();

@@ -18,13 +18,17 @@ export class SeasonRatingService {
   private readonly wakes = new Set<() => void>();
   private closed = false;
   constructor(private readonly detail: (id: string) => Promise<AnimeDetail | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
-  get(season: string, items: Anime[]): SeasonRatings {
+  get(season: string, items: Anime[]): SeasonRatings;
+  get(season: string, items: Anime[], finalOnly: boolean): SeasonRatings | null;
+  get(season: string, items: Anime[], finalOnly = false): SeasonRatings | null {
     if (this.closed) throw Object.assign(new Error('评分服务正在关闭。'), { statusCode: 503 });
-    const sorted = [...items].sort((a, b) => a.id.localeCompare(b.id)), ids = sorted.map(item => item.id), signature = JSON.stringify(sorted.map(item => [item.id, item.externalIds?.mal ?? null, item.externalIds?.aniList ?? null]));
+    const sorted = [...items].sort((a, b) => a.id.localeCompare(b.id)), ids = sorted.map(item => item.id), signature = JSON.stringify(sorted.map(item => [item.id, item.externalIds?.mal ?? null, item.externalIds?.aniList ?? null, item.filmarksUrl ?? null]));
     const previous = this.jobs.get(season);
     if (previous && previous.signature === signature) {
+      if (finalOnly && previous.task && previous.view.status === 'loading') return null;
       const progressed = previous.view.status === 'partial' && (previous.progress !== previous.publishedProgress || this.options.revision && previous.revision !== this.options.revision());
-      if (previous.task || previous.until > this.now().getTime() && !progressed) return structuredClone(previous.view);
+      // A poll consumes the completed window. Only a new load should start another one.
+      if (previous.task || previous.until > this.now().getTime() && (finalOnly || !progressed)) return structuredClone(previous.view);
     }
     const reusable = previous?.signature === signature ? previous : undefined;
     if (ids.length && (!reusable || !this.active.has(reusable)) && this.active.size >= 8) throw Object.assign(new Error('评分任务较多，请稍后重试。'), { statusCode: 503 });

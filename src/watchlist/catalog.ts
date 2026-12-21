@@ -179,7 +179,7 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
   function rememberItem(item: Anime): WatchTitle | undefined | null {
     const previous = titles.get(item.id);
     let title: WatchTitle;
-    try { title = watchTitle(item, previous?.episodes); }
+    try { title = watchTitle(item, item.reviewedEpisodes === undefined ? previous?.episodes : item.reviewedEpisodes); }
     catch { return null; }
     items.set(item.id, item);
     if (JSON.stringify(previous) === JSON.stringify(title)) return;

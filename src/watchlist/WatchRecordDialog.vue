@@ -14,7 +14,7 @@ const protectedDraft = ref(false);
 const chosenStatus = ref<WatchStatus>(), watched = ref<number | string>(''), plannedDate = ref(''), score = ref<number | string>(''), note = ref('');
 const membership = ref<string[]>([]);
 const title = computed(() => state.details.get(props.id) ?? state.watchCatalog.titles.get(props.id) ?? state.catalog.value?.items.find(item => item.id === props.id));
-const episodes = computed(() => state.details.get(props.id)?.episodes ?? null);
+const episodes = computed(() => state.episodeCount(props.id));
 const watchedCount = computed(() => watched.value === '' ? null : Number(watched.value));
 const countIsValid = computed(() => watchedCount.value === null || Number.isSafeInteger(watchedCount.value) && watchedCount.value >= 0 && watchedCount.value <= WATCH_LIMITS.watched);
 const canDecrease = computed(() => countIsValid.value && (watchedCount.value ?? 0) > 0);

@@ -24,6 +24,22 @@ async function setup(withMal = false) {
   return { service, detail, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('评分服务完整等待预算', () => {
+  it('队列尚远时立即返回已有评分和确认时间，轮到后复用已有工作', async () => {
+    const { service } = await setup(true); await service.detail('bgm:1');
+    const sources = (service as unknown as { ratingSources: MultiRatingService }).ratingSources;
+    const estimate = vi.spyOn(sources, 'confirmationDelay').mockReturnValue(12_000);
+    const original = sources.peekKnown(service.item('bgm:1')!, { rating: null, fetchedAt: null });
+    const get = vi.spyOn(sources, 'get').mockResolvedValue(original);
+    vi.spyOn(sources, 'peekKnown').mockImplementation((_, state) => ({ ...original, sources: original.sources.map(source =>
+      source.provider === 'bangumi' ? { ...source, score: state.rating!.score, votes: state.rating!.total, status: 'ready' } : source
+    ), revalidating: true }));
+    const first = await service.ratings('bgm:1', true);
+    expect(first).toMatchObject({ score: 8, confirmAfterMs: 12_200, revalidating: true });
+    expect(get.mock.calls[0]![2]).toBe(false);
+    estimate.mockReturnValue(0);
+    expect((await service.ratings('bgm:1', true))?.confirmAfterMs).toBeUndefined();
+    expect(get.mock.calls[1]![2]).toBe(true);
+  });
   it('保留get返回的队列满临时提示，不被内存快照丢弃', async () => {
     const { service } = await setup(true); const detail = await service.detail('bgm:1');
     const sources = (service as unknown as { ratingSources: MultiRatingService }).ratingSources;

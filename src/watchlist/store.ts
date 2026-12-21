@@ -1,9 +1,10 @@
-import { WATCH_LIMITS, emptyWatchSnapshot, validateWatchSnapshot, watchMembershipKey, type WatchSnapshot, type WatchTitle } from './model';
+import { WATCH_LIMITS, checkedRecord, emptyWatchSnapshot, validateWatchSnapshot, watchMembershipKey, type WatchRecord, type WatchSnapshot, type WatchTitle } from './model';
 
 const databaseName = 'anime-calendar:watchlist';
 const storeNames = ['records', 'lists', 'memberships', 'titles'] as const;
 type StoreName = typeof storeNames[number];
 type Change = (snapshot: WatchSnapshot) => WatchSnapshot;
+export type RecordChange = (previous: WatchRecord | undefined) => WatchRecord | undefined;
 
 function writeChanges<T>(store: IDBObjectStore, before: T[], after: T[], key: (row: T) => string, storageKey: (row: T) => IDBValidKey = key) {
   const previous = new Map(before.map(row => [key(row), row]));
@@ -30,18 +31,24 @@ export function createWatchStore() {
   let database: IDBDatabase | undefined;
   let channel: BroadcastChannel | undefined;
   let channelUnavailable = false, closed = false;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(recordId?: string) => void>();
 
   function broadcasts() {
     if (!channel && !channelUnavailable && !closed) {
       try {
         channel = new BroadcastChannel(databaseName);
         channel.onmessage = event => {
-          if (event.data === 'updated') for (const listener of listeners) listener();
+          const id = event.data?.recordId;
+          if (event.data === 'updated' || typeof id === 'string') for (const listener of listeners) listener(id);
         };
       } catch { channelUnavailable = true; }
     }
     return channel;
+  }
+
+  function announce(recordId?: string) {
+    try { broadcasts()?.postMessage(recordId === undefined ? 'updated' : { recordId }); }
+    catch { /* Refocusing the tab also reads the committed data. */ }
   }
 
   function open() {
@@ -85,9 +92,7 @@ export function createWatchStore() {
       transaction.onabort = () => reject(error ?? transaction.error ?? new Error('本地数据读写失败，请刷新页面重试。'));
       transaction.oncomplete = () => {
         if (!result) { reject(new Error('本地数据读写失败，请刷新页面重试。')); return; }
-        if (changed) {
-          try { broadcasts()?.postMessage('updated'); } catch { /* Refreshing the tab also reads the committed data. */ }
-        }
+        if (changed) announce();
         resolve(result);
       };
       function received<Name extends StoreName>(name: Name, value: WatchSnapshot[Name]) {
@@ -103,6 +108,43 @@ export function createWatchStore() {
         const request = transaction.objectStore(name).getAll();
         request.onsuccess = () => received(name, request.result);
       }
+    });
+  }
+
+  // Read, modify and enforce the insertion limit in one transaction so simultaneous
+  // increments from different tabs always use the latest committed progress.
+  async function record(id: string, change?: RecordChange): Promise<WatchRecord | undefined> {
+    const connection = await open();
+    if (closed) throw new Error('本地数据读写失败，请刷新页面重试。');
+    return new Promise((resolve, reject) => {
+      const transaction = connection.transaction('records', change ? 'readwrite' : 'readonly');
+      const store = transaction.objectStore('records');
+      let result: WatchRecord | undefined, error: unknown;
+      transaction.onabort = () => reject(error ?? transaction.error ?? new Error('本地数据读写失败，请刷新页面重试。'));
+      transaction.oncomplete = () => {
+        if (change) announce(id);
+        resolve(result);
+      };
+      const lookup = store.get(id);
+      lookup.onsuccess = () => {
+        try {
+          const previous = lookup.result === undefined ? undefined : checkedRecord(lookup.result);
+          if (!change) { result = previous; return; }
+          const next = change(previous);
+          if (next === undefined) { store.delete(id); return; }
+          result = checkedRecord(next);
+          if (result.id !== id) throw new Error('作品 ID 不匹配。');
+          store.put(result);
+          if (!previous) {
+            const size = store.count();
+            size.onsuccess = () => {
+              if (size.result > WATCH_LIMITS.records) {
+                error = new Error('追番记录数量已达上限。'); transaction.abort();
+              }
+            };
+          }
+        } catch (failure) { error = failure; transaction.abort(); }
+      };
     });
   }
 
@@ -140,8 +182,9 @@ export function createWatchStore() {
   return {
     read: () => load(),
     mutate: (change: Change) => load(change),
+    record,
     mergeTitles,
-    subscribe(callback: () => void) {
+    subscribe(callback: (recordId?: string) => void) {
       if (closed) return () => {};
       listeners.add(callback); broadcasts();
       return () => { listeners.delete(callback); };

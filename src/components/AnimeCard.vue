@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { AiringEvent, Anime, AnimeRating } from '../../shared/types';
 import { dateKey, formatClock, premiereDate } from '../../shared/schedule';
 import type { RatingSummary } from '../../shared/scores';
-import { adaptationFromTags } from '../../shared/adaptation';
+import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import { resolveRatingSummary } from '../rating-display';
 import Poster from './Poster.vue';
@@ -34,7 +34,7 @@ async function copyTitle() {
 const detail = computed(() => state.details.get(props.anime.id));
 const rating = computed(() => props.ratingOverride === undefined ? detail.value?.rating : props.ratingOverride);
 const ratingSummary = computed(() => resolveRatingSummary(props.summaryOverride, props.ratingOverride === undefined ? state.ratingSummaries.get(props.anime.id) : undefined, rating.value, props.anime.sourceUrl, detail.value?.detailFetchedAt));
-const adaptation = computed(() => detail.value?.adaptation === undefined ? props.anime.adaptation ?? adaptationFromTags(detail.value?.tags ?? []) : detail.value.adaptation);
+const adaptation = computed(() => resolveAdaptation(props.anime.adaptation, detail.value));
 const saved = computed(() => state.favorites.value.includes(props.anime.id));
 const eventNote = computed(() => {
   if (!props.event) return '';
@@ -48,9 +48,15 @@ const nextLabel = computed(() => {
 });
 const nextWeekday = computed(() => props.nextEvent ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, weekday: 'long' }).format(new Date(props.nextEvent.at)).replace('星期', '周') : '');
 const beginDate = computed(() => premiereDate(props.anime, state.timezone.value) || '日期待定');
+const visible = ref(false);
+watch([visible, () => props.anime.id, () => props.summaryOverride !== undefined], ([shown, id, ranked], _, cleanup) => {
+  if (!shown) return;
+  if (ranked) void state.loadDetail(id, false, false);
+  else cleanup(state.observeCard(id));
+});
 let observer: IntersectionObserver | undefined;
 onMounted(() => {
-  observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) void state.loadDetail(props.anime.id); }, { rootMargin: '180px' });
+  observer = new IntersectionObserver(entries => { visible.value = entries.at(-1)?.isIntersecting === true; }, { rootMargin: '180px' });
   if (element.value) observer.observe(element.value);
 });
 onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });

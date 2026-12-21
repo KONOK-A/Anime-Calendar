@@ -6,6 +6,7 @@ const limits = { views: 32, details: 128, ratings: 128 }, lifetime = 7 * 86_400_
 export class DataCache {
   private memory = { views: new Map<string, CachedData<unknown>>(), details: new Map<string, CachedData<unknown>>(), ratings: new Map<string, CachedData<unknown>>() };
   private queues = { views: Promise.resolve(), details: Promise.resolve(), ratings: Promise.resolve() };
+  private expiresAt = { views: new Map<string, number>(), details: new Map<string, number>(), ratings: new Map<string, number>() };
   private disabled = false;
   private warned = false;
   constructor(private notify: (text: string) => void, private storage: CacheStorage | undefined = globalThis.caches, private now: () => number = Date.now) {}
@@ -55,14 +56,26 @@ export class DataCache {
         const cache = await this.storage.open(`anime-calendar:${kind}:v1`), request = this.key(kind, key);
         await cache.delete(request);
         await cache.put(request, new Response(JSON.stringify(record), { headers: { 'content-type': 'application/json', 'x-anime-saved-at': String(record.savedAt) } }));
-        const keys = await cache.keys();
-        for (let index = 0; index < keys.length; index++) {
-          const response = await cache.match(keys[index]!);
-          const savedAt = Number(response?.headers.get('x-anime-saved-at'));
-          if (index < keys.length - limits[kind] || !Number.isFinite(savedAt) || this.now() - savedAt >= lifetime) await cache.delete(keys[index]!);
-        }
+        this.expiresAt[kind].set(request.url, record.savedAt + lifetime);
+        await this.trim(kind, cache);
       } catch { this.warn(); }
     });
     return this.queues[kind];
+  }
+  private async trim(kind: CacheKind, cache: Cache) {
+    // Cache order includes writes by other tabs. Only reopen unknown or expired entries:
+    // another tab may have refreshed the same URL since we last saw it.
+    const keys = await cache.keys(), retained = new Map<string, number>(), now = this.now();
+    for (const [index, key] of keys.entries()) {
+      if (index < keys.length - limits[kind]) { await cache.delete(key); continue; }
+      let expiry = this.expiresAt[kind].get(key.url);
+      if (expiry === undefined || expiry <= now) {
+        const savedAt = (await cache.match(key))?.headers.get('x-anime-saved-at');
+        expiry = Number(savedAt ?? NaN) + lifetime;
+        if (!Number.isFinite(expiry) || expiry <= now) { await cache.delete(key); continue; }
+      }
+      retained.set(key.url, expiry);
+    }
+    this.expiresAt[kind] = retained;
   }
 }

@@ -21,6 +21,40 @@ async function setup(fetcher: (url: string) => Promise<Response>, filmarks = fal
 }
 
 describe('评分暂态重试提示', () => {
+  it('后台最多排入 24 个资源，复用已有任务并为前台保留空间', async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { service } = await setup(async () => { await gate; return page(1); });
+    cleanups.unshift(async () => { release(); });
+    const row = (id: number) => ({ ...item, id: `bgm:${id}`, externalIds: { mal: id } });
+    for (let id = 1; id <= 24; id++) expect((await service.get(row(id), bgm, false, undefined, true)).revalidating).toBe(true);
+    const blocked = await service.get(row(25), bgm, false, undefined, true);
+    expect(blocked.retryAfterMs).toBe(1000);
+    expect(blocked.revalidating).not.toBe(true);
+    expect((await service.get(row(2), bgm, false, undefined, true)).revalidating).toBe(true);
+    expect((await service.get(row(25), bgm)).revalidating).toBe(true);
+    expect(service.confirmationDelay(row(1))).toBe(0);
+    expect(service.confirmationDelay(row(25))).toBe(24 * 1100);
+    expect(service.confirmationDelay(row(26))).toBe(0);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(service.confirmationDelay(row(25))).toBe(24 * 1100 - 300);
+  });
+  it('多站任务取最长的预计排队时间，尚未启动的站点从当前计时', async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { store, upstream } = await setup(async () => { await gate; return page(123); });
+    cleanups.unshift(async () => { release(); });
+    const film = new MultiRatingService({ store, upstream, now: () => new Date(), filmarksLink: row => row.bangumiId ? { seriesId: 1, seasonId: row.bangumiId } : null });
+    cleanups.push(async () => { film.close(); await film.drain(); });
+    await film.get({ ...item, bangumiId: null }, bgm);
+    for (const id of [1, 2, 3]) await film.get({ id: `bgm:${id}`, bangumiId: id }, bgm);
+    expect(film.confirmationDelay({ ...item, externalIds: { mal: 124 } })).toBe(0);
+    const target = { id: 'bgm:3', bangumiId: 3, externalIds: { mal: 124 } };
+    await film.get(target, bgm);
+    expect(film.confirmationDelay(target)).toBe(3000);
+  });
   it('兼容旧摘要，重试等待仅接受正安全整数', () => {
     const value = summarizeRatings([]);
     expect(validRatingSummary(value)).toBe(true);

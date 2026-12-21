@@ -6,14 +6,17 @@ export interface CandidateExclusion { sourceUrl: string; broadcast?: string }
 export interface NetworkAiring { platform: string; regions: string[]; begin: string; rule: AiringRule; sourceUrl: string; rules?: AiringRule[]; note?: string; releaseKind?: ReleaseKind }
 export interface Anime {
   adaptation?: import('./adaptation.js').Adaptation | null;
-  /** Announced return date in Japan; does not imply an exact streaming time. */
-  resumeDate?: string;
+  reviewedEpisodes?: number | null;
+  filmarksUrl?: string;
+  /** Japan calendar month/day; null means an announced break without a return date. */
+  resumeDate?: string | null;
+  resumeAt?: string;
   id: string; bangumiId: number | null; title: string; originalTitle: string; aliases: string[];
   type: 'tv' | 'web'; begin: string; season: string; officialSite: string | null; externalIds?: { mal?: number; aniList?: number };
   platforms: Platform[]; rule: AiringRule; broadcastRule: AiringRule; networkAiring?: NetworkAiring; sourceUrl: string; scheduleNote?: string; scheduleSource?: string;
 }
-export interface EventOverride { animeId: string; originalAt?: string; at: string; status: 'scheduled' | 'cancelled'; sourceUrl: string; note?: string; releaseKind?: ReleaseKind }
-export interface RuleOverride { animeId: string; broadcast?: string; broadcasts?: string[]; begin?: string; end?: string; resumeDate?: string; dateOnly?: boolean; kind?: 'network' | 'broadcast'; platform?: string; regions?: string[]; sourceUrl: string; note: string; releaseKind?: ReleaseKind; candidateExclusions?: CandidateExclusion[] }
+export interface EventOverride { basis?: 'estimated'; animeId: string; originalAt?: string; at: string; status: 'scheduled' | 'cancelled'; sourceUrl: string; note?: string; releaseKind?: ReleaseKind }
+export interface RuleOverride { animeId: string; broadcast?: string; broadcasts?: string[]; begin?: string; end?: string; resumeDate?: string | null; resumeAt?: string; catalogBegin?: string; dateOnly?: boolean; kind?: 'network' | 'broadcast'; platform?: string; regions?: string[]; sourceUrl: string; note: string; releaseKind?: ReleaseKind; candidateExclusions?: CandidateExclusion[] }
 export interface Overrides { version: 1; active: { animeId: string; active: boolean; sourceUrl: string }[]; events: EventOverride[]; rules?: RuleOverride[]; platforms?: (Platform & { animeId: string })[] }
 export interface CatalogBase { items: Anime[]; warnings: string[] }
 export interface CatalogSnapshot extends CatalogBase {

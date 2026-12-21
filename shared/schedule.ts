@@ -1,4 +1,4 @@
-import type { AiringEvent, Anime, CatalogSnapshot, Timezone } from './types.js';
+import type { AiringEvent, Anime, CatalogSnapshot, RuleOverride, Timezone } from './types.js';
 import { isEligibleNetwork, isMemberAdvance } from './airing-policy.js';
 
 const DAY = 86_400_000;
@@ -37,9 +37,10 @@ export function getAiringStatus(item: Anime, snapshot: CatalogSnapshot, now: str
   const exceptions = snapshot.overrides.events.filter(event => event.animeId === item.id && !isMemberAdvance(event));
   const announced = exceptions.some(event => event.status === 'scheduled' && Date.parse(event.at) >= at);
   const end = Date.parse(item.rule.end ?? '');
-  if (item.resumeDate && end < at && !announced) {
-    // A return date alone must never restart the previous cour's weekly rule.
-    return dateKey(now, 'Asia/Tokyo') < item.resumeDate ? 'paused' : 'unknown';
+  if (item.resumeDate !== undefined && end < at && !announced) {
+    // A month or date alone cannot restart a previous cour's weekly slot.
+    if (!item.resumeAt) return !item.resumeDate || dateKey(now, 'Asia/Tokyo') < item.resumeDate ? 'paused' : 'unknown';
+    if (at < Date.parse(item.resumeAt)) return 'paused';
   }
   const start = (!isMemberAdvance(item.networkAiring) && item.networkAiring?.begin) || item.begin;
   const first = Date.parse(/^\d{4}-\d\d-\d\d$/.test(start) ? start + 'T00:00:00+08:00' : start);
@@ -87,6 +88,18 @@ export function weekWindow(iso: string, zone: Timezone): { start: string; end: s
   return { start: new Date(monday).toISOString().replace('.000Z', 'Z'), end: new Date(monday + 7 * DAY).toISOString().replace('.000Z', 'Z') };
 }
 
+// The first batch and the first regular episode can have separate announced dates.
+function confirmedStart(review: RuleOverride | undefined, time: number): boolean {
+  if (!review) return false;
+  if (time === Date.parse(review.resumeAt ?? '')) return true;
+  const first = Date.parse(review.begin ?? '');
+  if (first === time) return true;
+  if (!(first < time) || !review.broadcasts) return false;
+  const times = [review.broadcast, ...review.broadcasts];
+  return times.some(period => period?.endsWith('/P0D') && Date.parse(period.split('/')[1]!) === first)
+    && times.some(period => period?.endsWith('/P7D') && Date.parse(period.split('/')[1]!) === time);
+}
+
 export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string; end: string }): AiringEvent[] {
   const start = Date.parse(window.start), end = Date.parse(window.end);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 14 * DAY) throw new Error('排期窗口须为14天以内的有效区间');
@@ -96,13 +109,18 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
   const overrides = snapshot.overrides.events.filter(event => !isMemberAdvance(event));
   for (const anime of snapshot.items) {
     if (isMemberAdvance(anime.networkAiring)) continue;
+    const canRepeat = active.has(anime.id);
+    const reviewed = !canRepeat && anime.scheduleSource && !snapshot.overrides.active.some(row => row.animeId === anime.id && !row.active)
+      ? snapshot.overrides.rules?.find(row => row.animeId === anime.id && row.kind === 'network' && !isMemberAdvance(row)) : undefined;
     const rules = anime.networkAiring?.rules?.length ? anime.networkAiring.rules : [anime.rule];
     for (const rule of rules) {
       const { anchor, frequency } = rule;
       if (!anchor || frequency === 'unknown' || frequency === 'unsupported') continue;
       const first = Date.parse(anchor), final = rule.end ? Date.parse(rule.end) : Infinity;
-      const interval = frequency === 'weekly' ? 7 * DAY : frequency === 'daily' ? DAY : 0;
-      if (interval && !active.has(anime.id)) continue;
+      // Confirmed premieres can precede inclusion in the active calendar. Never extrapolate them.
+      const recurring = frequency === 'weekly' || frequency === 'daily';
+      if (recurring && !canRepeat && !confirmedStart(reviewed, first)) continue;
+      const interval = !canRepeat ? 0 : frequency === 'weekly' ? 7 * DAY : frequency === 'daily' ? DAY : 0;
       if (!isEligibleNetwork(anime.id, { rule, sourceUrl: anime.networkAiring?.sourceUrl ?? anime.scheduleSource ?? anime.sourceUrl, releaseKind: anime.networkAiring?.releaseKind }, snapshot.overrides.rules)) continue;
       let time = interval ? first + Math.max(0, Math.ceil((start - first) / interval)) * interval : first;
       while (time < end && time <= final) {
@@ -120,7 +138,7 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
   const ids = new Set(snapshot.items.map(x => x.id));
   for (const override of overrides) {
     const time = Date.parse(override.at);
-    if (ids.has(override.animeId) && time >= start && time < end) events.push({ animeId: override.animeId, at: new Date(time).toISOString(), basis: 'official', status: override.status, sourceUrl: override.sourceUrl, note: override.note });
+    if (ids.has(override.animeId) && time >= start && time < end) events.push({ animeId: override.animeId, at: new Date(time).toISOString(), basis: override.basis ?? 'official', status: override.status, sourceUrl: override.sourceUrl, note: override.basis === 'estimated' ? undefined : override.note });
   }
   return events.sort((a, b) => a.at.localeCompare(b.at) || a.animeId.localeCompare(b.animeId));
 }

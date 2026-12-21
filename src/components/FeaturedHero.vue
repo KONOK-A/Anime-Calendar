@@ -14,7 +14,8 @@ import RatingBadge from './RatingBadge.vue';
 
 const props = defineProps<{ events: AiringEvent[] }>();
 const state = useAppState(), selected = ref(''), element = ref<HTMLElement>(), saveButton = ref<HTMLElement>(), posterImage = ref<HTMLElement>();
-const active = useMotionScope(element), pointer = usePointerLight(element, () => active.value, { tilt: posterImage });
+const inView = ref(false);
+const active = useMotionScope(element, inView), pointer = usePointerLight(element, () => active.value, { tilt: posterImage });
 const direction = ref(1);
 const todayKey = computed(() => `${state.timezone.value}:${dateKey(state.now.value, state.timezone.value)}`);
 const candidates = computed(() => featuredEvents(props.events, state.favorites.value, state.now.value, state.timezone.value));
@@ -33,7 +34,10 @@ const saved = computed(() => state.favorites.value.includes(selected.value));
 const imageFailed = ref(false);
 const washSource = computed(() => anime.value && detail.value?.image ? posterSource(anime.value.id, 'card', detail.value.image, detail.value.detailFetchedAt) : null);
 watch(washSource, () => { imageFailed.value = false; });
-watch(selected, id => { imageFailed.value = false; if (id) void state.loadDetail(id); }, { immediate: true });
+watch(selected, () => { imageFailed.value = false; });
+watch([selected, inView], ([id, visible], _, cleanup) => {
+  if (id && visible) cleanup(state.observeCard(id));
+});
 function washImageFailed(event: Event) {
   const image = event.currentTarget;
   if (image instanceof HTMLImageElement && image.dataset.animeId === selected.value && image.getAttribute('src') === washSource.value) imageFailed.value = true;

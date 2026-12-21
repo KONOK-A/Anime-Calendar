@@ -59,6 +59,9 @@ describe('季度评分快照窗口继续复用进度', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(service.get('season', items.slice(0, 1)).status).toBe('partial'); expect(reads).toBe(1);
     revision++;
+    // A final-only poll must return the completed window even if the next source finished in between.
+    expect(service.get('season', items.slice(0, 1), true)?.status).toBe('partial');
+    expect(reads).toBe(1);
     expect(service.get('season', items.slice(0, 1)).status).toBe('loading');
     service.get('season', items.slice(0, 1)); await service.drain();
     expect(service.get('season', items.slice(0, 1))).toMatchObject({ status: 'ready', entries: [expect.objectContaining({ summary: expect.objectContaining({ score: 8 }) })] });

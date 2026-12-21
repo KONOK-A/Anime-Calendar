@@ -4,10 +4,11 @@ import { isSeasonRatings, validRating } from '../shared/ratings';
 import type { DataCache } from './data-cache';
 import { retainUnavailableRatings, type RatingSummary } from '../shared/scores';
 
-type RatingItem = Pick<Anime, 'id' | 'externalIds'>;
-export const ratingItemIdentity = (item?: RatingItem) => `${item?.id ?? 'unknown'}:${item?.externalIds?.mal ?? ''}:${item?.externalIds?.aniList ?? ''}`;
+type RatingItem = Pick<Anime, 'id' | 'externalIds' | 'filmarksUrl'>;
+export const ratingItemIdentity = (item?: RatingItem) => `${item?.id ?? 'unknown'}:${item?.externalIds?.mal ?? ''}:${item?.externalIds?.aniList ?? ''}:${item?.filmarksUrl ?? ''}`;
 export function ratingMatchesItem(summary: RatingSummary | null | undefined, item?: RatingItem): boolean {
   if (!item) return true;
+  if ((summary?.sources.find(row => row.provider === 'filmarks')?.url ?? null) !== (item.filmarksUrl ?? null)) return false;
   return (['mal', 'anilist'] as const).every(provider => {
     const id = item.externalIds?.[provider === 'mal' ? 'mal' : 'aniList'];
     const expected = id ? `${provider === 'mal' ? 'https://myanimelist.net' : 'https://anilist.co'}/anime/${id}` : null;
@@ -43,8 +44,25 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
       const stored = await cache.read('views', key, (value): value is SeasonRatings => isSeasonRatings(value) && value.entries.every(entry => ratingMatchesItem(entry.summary, byId.get(entry.id))));
       if (!current()) return;
       if (stored && complete(stored.data) && matches(stored.data, season, ids) && (!snapshot.value?.updatedAt || !stored.data.updatedAt || Date.parse(stored.data.updatedAt) >= Date.parse(snapshot.value.updatedAt))) { snapshot.value = stored.data; snapshotSignature = wanted; settle(); }
+      // After the first usable ranking only the final update can change the UI.
+      let finalOnly = false, delay = 0;
       while (current()) {
-        const response = await fetcher(`/api/catalog/ratings?season=${encodeURIComponent(season)}`, { signal: AbortSignal.any([active.signal, AbortSignal.timeout(15_000)]) });
+        if (delay) await new Promise<void>((resolve, reject) => {
+          const done = () => { active.signal.removeEventListener('abort', abort); resolve(); };
+          const timer = setTimeout(done, delay);
+          const abort = () => { clearTimeout(timer); reject(active.signal.reason); };
+          active.signal.addEventListener('abort', abort, { once: true });
+        });
+        if (!current()) return;
+        const response = await fetcher(`/api/catalog/ratings?season=${encodeURIComponent(season)}`, {
+          headers: finalOnly ? { Prefer: 'return=minimal' } : {},
+          signal: AbortSignal.any([active.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (!current()) return;
+        if (finalOnly && response.status === 204) {
+          delay = Math.min(5000, delay * 2);
+          continue;
+        }
         const value: unknown = await response.json();
         if (!current()) return;
         if (!response.ok) throw new Error((value as { error?: string }).error ?? '评分加载失败，请稍后再试');
@@ -64,12 +82,8 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           void cache.write('views', key, snapshot.value, null); settle();
         }
         if (value.status !== 'loading') { if (value.status === 'partial') error.value = '部分评分暂时没拿到，已先显示其余结果'; return; }
-        await new Promise<void>((resolve, reject) => {
-          const done = () => { active.signal.removeEventListener('abort', abort); resolve(); };
-          const timer = setTimeout(done, 1000);
-          const abort = () => { clearTimeout(timer); reject(active.signal.reason); };
-          active.signal.addEventListener('abort', abort, { once: true });
-        });
+        finalOnly = complete(value);
+        delay = 1000;
       }
     })().catch(reason => {
       if (round === version && active.signal.reason !== 'cancelled') error.value = active.signal.reason instanceof Error ? active.signal.reason.message : reason instanceof Error ? reason.message : '评分加载失败，请重试';

@@ -3,7 +3,7 @@ import type { AnimeService } from './service.js';
 import { basename } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
+import { catalogRevision, catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
 import { searchCatalog } from './catalog-search.js';
 import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search.js';
 import { PosterError } from './posters.js';
@@ -52,7 +52,11 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     catch { res.status(400).json({ error: '季度参数无效。' }); return; }
     const catalog = service.catalog();
     if (!catalog) { res.status(503).json({ error: '番剧数据还在准备中，请稍后再试。' }); return; }
-    try { res.json(service.seasonRatings.get(season, catalog.items.filter(item => item.season === season))); }
+    try {
+      const result = service.seasonRatings.get(season, catalog.items.filter(item => item.season === season), req.get('Prefer') === 'return=minimal');
+      if (result) res.json(result);
+      else res.status(204).end();
+    }
     catch { res.setHeader('Retry-After', '5'); res.status(503).json({ error: '评分请求较多，请稍后再试。' }); }
   });
   app.get('/media/posters/:id/:size', async (req, res) => {
@@ -79,10 +83,13 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     if (!snapshot) { res.status(503).json({ ...projectCatalog(null, service.status(null), scope, now), error: '番剧数据还在准备中，请稍后刷新。' }); return; }
     const epoch = `${service.epoch()}:${catalogTimeEpoch(snapshot, now)}`;
     if (epoch !== previousEpoch) { responses.clear(); previousEpoch = epoch; }
-    const key = scope.type === 'season' ? `${scope.key}:${service.adaptationVersion(scope.season)}` : scope.key;
+    // The watchlist already has this snapshot's diagnostics. Runtime warnings can change independently.
+    const knownWarnings = scope.type === 'items' && req.query.warningsRevision === catalogRevision(snapshot);
+    const key = scope.type === 'season' ? `${scope.key}:${service.adaptationVersion(scope.season)}` : knownWarnings ? `${scope.key}:compact` : scope.key;
     let cached = responses.get(key); res.setHeader('X-Cache', cached ? 'hit' : 'miss');
     if (!cached) {
-      const view = projectCatalog(snapshot, service.status(snapshot), scope, now);
+      const view = projectCatalog(snapshot, service.status(knownWarnings ? null : snapshot), scope, now);
+      if (knownWarnings && view.catalog) view.catalog.warnings = [];
       if (scope.type === 'season' && view.catalog) view.catalog.items = await service.withAdaptations(scope.season, view.catalog.items);
       const body = JSON.stringify(view);
       cached = { body, etag: `W/"${createHash('sha256').update(body).digest('hex')}"` };

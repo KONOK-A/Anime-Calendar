@@ -10,6 +10,17 @@ const summary: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-30T00
 ] };
 
 describe('跨页面评分展示', () => {
+  it('等待外站队列期间可显示先到的详情分，保留其他站点状态，不覆盖已确认无分', () => {
+    const url = 'https://bgm.tv/subject/1', rating = { score: 7.8, total: 20, rank: null };
+    const pending: RatingSummary = { score: null, count: 0, fetchedAt: null, revalidating: true, confirmAfterMs: 20_000,
+      sources: summary.sources.map(row => ({ ...row, score: null, votes: null, status: 'unavailable' })) };
+    const early = resolveRatingSummary(undefined, pending, rating, url, summary.fetchedAt);
+    expect(early).toMatchObject({ score: 7.8, count: 1, revalidating: true });
+    expect(early?.sources.slice(1)).toEqual(pending.sources.slice(1));
+    expect(resolveRatingSummary(undefined, pending, rating, 'https://bgm.tv/subject/2', summary.fetchedAt)?.score).toBeNull();
+    pending.sources[0]!.status = 'unrated';
+    expect(resolveRatingSummary(undefined, pending, rating, url, summary.fetchedAt)?.score).toBeNull();
+  });
   it('目录快照优先于后来到达的实时分，显式空快照也不能被旧分覆盖', () => {
     const live = { ...summary, score: 7.5 };
     expect(resolveRatingSummary(summary, live, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.3);

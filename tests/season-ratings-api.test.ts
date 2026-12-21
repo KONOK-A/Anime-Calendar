@@ -11,6 +11,30 @@ import { rawCatalog, rawCalendar } from './fixtures.js';
 let server: Server | undefined, directory: string | undefined, service: AnimeService | undefined;
 afterEach(async () => { if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); } await service?.drain(); if (directory) await rm(directory, { recursive: true, force: true }); });
 describe('按需评分接口', () => {
+  it('已有首份排序时允许只确认终态，不影响普通加载进度请求', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'season-poll-'));
+    const gate = Promise.withResolvers<void>();
+    service = new AnimeService({ directory, fetcher: async url => {
+      if (url.includes('/subjects/')) {
+        await gate.promise;
+        return Response.json({ id: Number(url.split('/').at(-1)), name: 'sample', rating: { score: 8, total: 10 } });
+      }
+      return Response.json(url.includes('/calendar') ? rawCalendar : rawCatalog);
+    } });
+    await service.initialize(); await service.refresh();
+    server = await listenTestServer(createServer(createApp(service, directory)));
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('port');
+    const url = `http://127.0.0.1:${address.port}/api/catalog/ratings?season=2026-4`;
+    const check = () => fetch(url, { headers: { Prefer: 'return=minimal' } });
+    try {
+      expect((await (await fetch(url)).json()).status).toBe('loading');
+      const pending = await check();
+      expect(pending.status).toBe(204); expect(await pending.text()).toBe('');
+      expect((await (await fetch(url)).json()).status).toBe('loading');
+    } finally { gate.resolve(); }
+    await service.drain();
+    expect(await (await check()).json()).toMatchObject({ status: 'ready', processed: 2 });
+  });
   it('普通目录不取整季评分；新接口复用缓存且不获取图片或CV', async () => {
     directory = await mkdtemp(join(tmpdir(), 'season-score-api-')); const requests: string[] = [];
     service = new AnimeService({ directory, fetcher: async url => { requests.push(url); return Response.json(url.includes('/subjects/') ? { id: Number(url.split('/').at(-1)), name: 'sample', summary: 'large summary', images: {}, rating: { score: 8, total: 10, rank: 1 } } : url.includes('/calendar') ? rawCalendar : rawCatalog); } });

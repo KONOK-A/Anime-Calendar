@@ -5,6 +5,15 @@ const filmarks = (body: unknown, canonical = 'https://filmarks.com/animes/4998/6
 const malPage = (body: string, canonical = 'https://myanimelist.net/anime/59787/Romelia_Senki') => `<html><head><title>Anime - MyAnimeList.net</title><link rel="canonical" href="${canonical}"></head><body>${body}</body></html>`;
 const malAggregate = (value: string, count: string) => `<div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating" class="spaceit_pad po-r js-statistics-info di-ib" data-id="info1"><span itemprop="ratingValue" class="score-label score-8">${value}</span><sup>1</sup> (scored by <span itemprop="ratingCount" style="display: none">${count}</span>users)</div>`;
 describe('评分来源解析', () => {
+  it('MAL 作品页标明 N/A 且人数未披露时识别为未评分，不将页面损坏或其他作品误认成无分', () => {
+    const na = '<div class="anime-detail-header-stats di-tc"><div class="stats-block"><div class="fl-l score" data-title="score" data-user="- users"><div class="score-label score-na">N/A</div></div></div></div>';
+    expect(parseMalPageRating(malPage(na), 59787)).toEqual({ score: null, votes: null });
+    expect(parseMalPageRating(malPage(na.replace('- users', '- user')), 59787)).toEqual({ score: null, votes: null });
+    expect(() => parseMalPageRating(malPage(na), 123)).toThrow();
+    expect(() => parseMalPageRating(malPage(na.replace('- users', '34 users')), 59787)).toThrow();
+    expect(() => parseMalPageRating(malPage(na.replace('anime-detail-header-stats', 'related')), 59787)).toThrow();
+    expect(() => parseMalPageRating(malPage('<div class="score-label score-na">N/A</div>'), 59787)).toThrow();
+  });
   it('只接受精确MAL作品ID及评分人数，未评分返回null', () => {
     expect(parseMalRating({ data: { mal_id: 123, score: 8.21, scored_by: 111 } }, 123, 'jikan')).toEqual({ score: 8.21, votes: 111 });
     expect(parseMalRating({ id: 123, mean: 8.21, num_scoring_users: 111 }, 123, 'official')).toEqual({ score: 8.21, votes: 111 });

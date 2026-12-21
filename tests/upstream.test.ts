@@ -4,6 +4,17 @@ import { UpstreamClient } from '../server/upstream.js';
 afterEach(() => vi.useRealTimers());
 const result = () => new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } });
 describe('共享上游调度', () => {
+  it('仅向 Bangumi API 发送开源项目标识，其他站点沿用既有请求头', async () => {
+    const seen: (string | null)[] = [];
+    const client = new UpstreamClient(async (_url, init) => {
+      seen.push(new Headers(init?.headers).get('user-agent'));
+      return result();
+    });
+    await client.request('https://api.bgm.tv/v0/subjects/1');
+    await client.request('https://example.com/data');
+    expect(seen).toEqual(['KONOK-A/Anime-Calendar/1.0.0 (https://github.com/KONOK-A/Anime-Calendar)', 'anime-calendar/1.0.0']);
+    client.close();
+  });
   it('GraphQL按POST正文去重，重试保留方法与正文，不把不同作品合并', async () => {
     const calls: { method: string | undefined; body: BodyInit | null | undefined }[] = [];
     const releases: (() => void)[] = [];

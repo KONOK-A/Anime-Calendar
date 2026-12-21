@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { AnimeService } from '../server/service.js';
 import { CacheStore } from '../server/cache.js';
 import { rawCatalog } from './fixtures.js';
-import { buildSchedule } from '../shared/schedule.js';
+import { buildSchedule, getAiringStatus } from '../shared/schedule.js';
 import { STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
 import type { CatalogSnapshot, Overrides } from '../shared/types.js';
 
@@ -27,6 +27,30 @@ async function setup(rules: unknown[], seed = false, events: unknown[] = []) {
 }
 
 describe('普通网络配信政策贯穿服务', () => {
+  it('复播有确定配信时刻时分段计算，间歇期不续排，未在名单内也保留单次复播公告', async () => {
+    const end = '2026-10-20T10:00:00Z', resumeAt = '2026-11-03T10:00:00Z';
+    const { service } = await setup([{ ...exclusion, kind: 'network', platform: '普通订阅', broadcast: normalPeriod, end, resumeDate: '2026-11-03', resumeAt }]);
+    const snapshot = service.catalog()!;
+    expect(getAiringStatus(snapshot.items[0]!, snapshot, '2026-11-03T08:00:00Z')).toBe('paused');
+    expect(getAiringStatus(snapshot.items[0]!, snapshot, '2026-11-03T10:01:00Z')).toBe('airing');
+    expect(buildSchedule(snapshot, { start: '2026-10-26T00:00:00Z', end: '2026-11-06T00:00:00Z' }).map(e => e.at)).toEqual(['2026-11-03T10:00:00.000Z']);
+    expect(buildSchedule({ ...snapshot, activeIds: [] }, { start: '2026-11-02T00:00:00Z', end: '2026-11-15T00:00:00Z' }).map(e => e.at)).toEqual(['2026-11-03T10:00:00.000Z']);
+  });
+
+  it.each([null, '2027-04'])('未公布准确复播档期（%s）不自动续排或误判完结', async resumeDate => {
+    const { service } = await setup([{ ...exclusion, kind: 'network', platform: '普通订阅', broadcast: normalPeriod, end: '2026-10-20T10:00:00Z', resumeDate }]);
+    const snapshot = service.catalog()!;
+    expect(getAiringStatus(snapshot.items[0]!, snapshot, '2026-12-25T08:00:00Z')).toBe('paused');
+    expect(getAiringStatus(snapshot.items[0]!, snapshot, '2027-04-15T08:00:00Z')).toBe(resumeDate ? 'unknown' : 'paused');
+    expect(buildSchedule(snapshot, { start: '2027-04-03T00:00:00Z', end: '2027-04-13T00:00:00Z' })).toEqual([]);
+  });
+
+  it('未进入上游在播名单时仅保留已确认的首场，绝不自动外推', async () => {
+    const { service } = await setup([{ ...exclusion, kind: 'network', platform: '普通订阅', broadcast: normalPeriod, begin: '2026-10-20T10:00:00Z' }]);
+    const snapshot = { ...service.catalog()!, activeIds: [] };
+    expect(buildSchedule(snapshot, { start: '2026-10-19T00:00:00Z', end: '2026-11-02T00:00:00Z' }).map(e => e.at)).toEqual(['2026-10-20T10:00:00.000Z']);
+  });
+
   it('启动读取人工排除信息后才规范化原始目录，刷新与重启不恢复抢先候选', async () => {
     const { service, directory, overridesPath } = await setup([exclusion]);
     expect(service.item('bgm:1')?.networkAiring?.sourceUrl).toBe(normal);

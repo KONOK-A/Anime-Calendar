@@ -3,6 +3,16 @@ import { normalizeCatalog, normalizeCalendar } from '../server/normalize.js';
 import { rawCatalog } from './fixtures.js';
 
 describe('上游目录标准化', () => {
+  it('腾讯视频片单保留合法的两段路径，其他站点仍编码整个编号', () => {
+    const input = { ...structuredClone(rawCatalog), siteMeta: { ...rawCatalog.siteMeta,
+      qq: { type: 'onair', title: '腾讯视频', urlTemplate: 'https://v.qq.com/detail/{{id}}.html', regions: ['CN'] },
+      alt: { type: 'onair', title: '其他', urlTemplate: 'https://example.org/watch/{{id}}' },
+    } };
+    input.items[0]!.sites.push({ site: 'qq', id: '5/53q0eh78q97e4d1' }, { site: 'alt', id: '5/53q0eh78q97e4d1' }, { site: 'qq', id: '5/5?x=1' });
+    expect(normalizeCatalog(input).items[0]!.platforms.slice(-3).map(item => item.url)).toEqual([
+      'https://v.qq.com/detail/5/53q0eh78q97e4d1.html', 'https://example.org/watch/5%2F53q0eh78q97e4d1', 'https://v.qq.com/detail/5%2F5%3Fx%3D1.html',
+    ]);
+  });
   it('有巴哈记录时展示台湾和港澳平台并保留具体链接、地区，未关联作品不添加', () => {
     const data = {
       ...structuredClone(rawCatalog),

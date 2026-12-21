@@ -13,6 +13,7 @@ import { SeasonRatingService } from './season-ratings.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { MultiRatingService, type BangumiRatingState } from './multi-ratings.js';
 import { summarizeRatings, type RatingSummary } from '../shared/scores.js';
+import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
 import { applyRatingLinks, normalizeRatingLinks, reviewedRatingLink, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
 import { applyStreamingSchedules, mergeStreamingRecords, normalizeStreamingData, normalizeStreamingSchedulePage, type StreamingScheduleRecord } from './streaming-sources.js';
@@ -50,6 +51,7 @@ function readOverrides(input: unknown): Overrides {
     safeUrl(entry.url) && Array.isArray(entry.regions) && entry.regions.every(region => typeof region === 'string')))) throw new Error('播放平台修正格式无效');
   for (const entry of input.events) {
     if (!isRecord(entry) || typeof entry.animeId !== 'string' || !instant(entry.at) || !['scheduled', 'cancelled'].includes(String(entry.status)) || !safeUrl(entry.sourceUrl) || (entry.originalAt !== undefined && !instant(entry.originalAt))) throw new Error('单次排期修正缺少有效时间或来源');
+    if (entry.basis !== undefined && (entry.basis !== 'estimated' || entry.status !== 'scheduled')) throw new Error('单次排期依据无效');
     if (entry.releaseKind !== undefined && entry.releaseKind !== 'regular' && entry.releaseKind !== 'member-advance') throw new Error('单次排期配信类别无效');
   }
   for (const entry of (input.rules ?? []) as unknown[]) {
@@ -62,9 +64,20 @@ function readOverrides(input: unknown): Overrides {
     if (entry.broadcasts !== undefined && (!Array.isArray(entry.broadcasts) || entry.broadcasts.length > 14 || !entry.broadcasts.every(value => typeof value === 'string' && instant(value.split('/')[1])))) throw new Error('补充网络周期无效');
     if (entry.begin !== undefined && entry.begin !== '' && !instant(entry.begin) && !(typeof entry.begin === 'string' && /^\d{4}-\d\d-\d\d$/.test(entry.begin))) throw new Error('网络首发日期无效');
     if (entry.end !== undefined && !instant(entry.end)) throw new Error('排期结束时间格式无效');
-    if (entry.resumeDate !== undefined && (typeof entry.resumeDate !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(entry.resumeDate)
-      || !instant(entry.end) || !Number.isFinite(Date.parse(entry.resumeDate)) || !new Date(entry.resumeDate).toISOString().startsWith(entry.resumeDate)
-      || entry.resumeDate <= dateKey(String(entry.end), 'Asia/Tokyo'))) throw new Error('复播日期须晚于本段排期结束日期');
+    if (entry.catalogBegin !== undefined && !instant(entry.catalogBegin)) throw new Error('原首播时间无效');
+    if (entry.resumeDate !== undefined) {
+      if (!instant(entry.end)) throw new Error('暂停前必须提供本段截止时间');
+      if (entry.resumeDate !== null) {
+        const date = String(entry.resumeDate);
+        const day = date.length === 7 ? date + '-01' : date;
+        if (typeof entry.resumeDate !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day))
+          || !new Date(day).toISOString().startsWith(day) || date <= dateKey(String(entry.end), 'Asia/Tokyo').slice(0, date.length))
+          throw new Error('复播日期须晚于本段排期结束日期');
+      }
+    }
+    if (entry.resumeAt !== undefined && (!instant(entry.resumeAt) || dateKey(String(entry.resumeAt), 'Asia/Tokyo') !== entry.resumeDate
+      || entry.kind !== 'network' || typeof entry.broadcast !== 'string' || !entry.broadcast.endsWith('/P7D') || entry.broadcasts))
+      throw new Error('复播分钟必须对应已确认的周播复播日');
   }
   return input as unknown as Overrides;
 }
@@ -79,6 +92,7 @@ export class AnimeService {
   private readonly ratingSources: MultiRatingService;
   private readonly ratingDetails = new Map<string, RatingDetail>();
   private readonly ratingMetadataPending = new Map<string, Promise<void>>();
+  private catalogFacts: ReturnType<typeof normalizeCatalogFacts> = new Map();
   private readonly ratingLinks = new Map<string, RatingLink>();
   private ratingLinkWarnings: string[] = [];
   private streamingRecords: StreamingScheduleRecord[] = [];
@@ -112,7 +126,7 @@ export class AnimeService {
     this.seasonRatings = new SeasonRatingService(id => this.detail(id, true), this.now, {
       summary: async (id, detail) => {
         const item = this.item(id); if (!item) return null;
-        return detail ? this.ratingSources.get(item, ratingState(detail, detail.revalidating === true)) : this.ratings(id);
+        return detail ? this.ratingSources.get(item, ratingState(detail, detail.revalidating === true), false, 0, true) : this.ratings(id);
       },
       revision: () => this.ratingSources.revision,
     });
@@ -131,6 +145,9 @@ export class AnimeService {
     if (calendar) { this.activeIds = calendar.data; this.sources.calendar.fetchedAt = calendar.fetchedAt; }
     for (const [key, value] of [['catalog', catalog], ['calendar', calendar]] as const) if (value) { this.sourceRaw.set(key, value.raw); if (value.validators) this.validators.set(key, value.validators); }
     const dataDirectory = dirname(this.options.overridesPath ?? join(dirname(this.options.directory), 'data', 'overrides.json'));
+    try {
+      this.catalogFacts = normalizeCatalogFacts(JSON.parse(await readFile(join(dataDirectory, 'catalog-facts.json'), 'utf8')));
+    } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) this.issues.set('facts', '部分作品的核对资料无法读取。'); }
     try {
       const links = normalizeRatingLinks(JSON.parse(await readFile(join(dataDirectory, 'rating-links.json'), 'utf8')));
       this.ratingLinks.clear(); for (const [id, link] of links) this.ratingLinks.set(id, link);
@@ -160,33 +177,50 @@ export class AnimeService {
       const additions = platforms.get(anime.id)?.filter(link => !anime.platforms.some(existing => existing.url === link.url ||
         existing.name === link.name && existing.regions.join() === link.regions.join()));
       if (additions?.length) anime = { ...anime, platforms: [...additions, ...anime.platforms] };
+      anime = applyCatalogFact(anime, this.catalogFacts.get(anime.id));
       const override = rules.get(anime.id);
       if (!override || isMemberAdvance(override) || !override.broadcast && !override.dateOnly && override.kind !== 'broadcast') return anime;
       const item: Anime = { ...anime, rule: { ...anime.rule }, broadcastRule: { ...anime.broadcastRule }, scheduleNote: override.note, scheduleSource: override.sourceUrl };
-      if (override.kind === 'broadcast') { item.rule = { anchor: null, frequency: 'unknown', raw: '', end: null }; delete item.networkAiring; }
+      if (override.catalogBegin) {
+        item.begin = override.catalogBegin;
+        item.season = seasonFrom(item.begin);
+        const original = item.broadcastRule;
+        const period = original.raw.split('/')[2];
+        item.broadcastRule = parseRule(period ? 'R/' + item.begin + '/' + period : '', item.begin, original.end ?? '');
+      }
+      if (override.resumeDate !== undefined) item.resumeDate = override.resumeDate;
+      if (override.kind === 'broadcast') { item.rule = { anchor: null, frequency: 'unknown', raw: '', end: instant(override.end) }; delete item.networkAiring; }
       if (typeof override.broadcast === 'string') {
         if (override.kind === 'network') {
           // A calibration anchor without a verified premiere is not a release delay.
           item.rule = override.begin !== undefined && !instant(override.begin)
             ? parseRule(override.broadcast, '', override.end ?? '')
             : parseNetworkRule(override.broadcast, override.begin ?? override.broadcast.split('/')[1], override.end ?? '', item.begin, item.broadcastRule);
-          if (override.resumeDate) item.resumeDate = override.resumeDate;
         }
         else { item.broadcastRule = parseRule(override.broadcast, item.begin, override.end ?? item.broadcastRule.end ?? ''); item.rule = { anchor: null, frequency: 'unknown', raw: '', end: null }; delete item.networkAiring; }
       }
       if (override.kind === 'network') {
-        const extra = override.broadcasts?.map(raw => parseNetworkRule(raw, raw.split('/')[1], override.end ?? '', item.begin, item.broadcastRule));
+        const extra = override.broadcasts?.filter(raw => raw !== override.broadcast).map(raw => parseNetworkRule(raw, raw.split('/')[1], override.end ?? '', item.begin, item.broadcastRule)) ?? [];
+        if (override.resumeAt) {
+          item.resumeAt = override.resumeAt;
+          extra.push(parseRule('R/' + override.resumeAt + '/P7D', '', ''));
+        }
+        // A single announced premiere must not displace a subsequently published weekly schedule.
+        if (item.rule.frequency === 'once' && !override.end && !extra.length && anime.networkAiring
+          && (anime.rule.frequency === 'weekly' || anime.rule.frequency === 'daily')) {
+          return { ...anime, networkAiring: { ...anime.networkAiring, begin: item.rule.anchor!, rules: [item.rule, ...(anime.networkAiring.rules ?? [anime.rule])] }, scheduleNote: override.note, scheduleSource: override.sourceUrl };
+        }
         const primary = item.rule, original = [primary, ...(extra ?? [])], eligible = original.filter(rule => isEligibleNetwork(anime.id, { rule, sourceUrl: override.sourceUrl, releaseKind: override.releaseKind }, this.overrides.rules));
         if (!eligible.length) return anime;
         item.rule = eligible[0]!;
-        const rules = extra ? eligible : undefined;
+        const rules = extra.length ? eligible : undefined;
         const knownPremiere = !!override.begin && eligible.some(rule => rule.frequency === 'once' && Date.parse(rule.anchor ?? '') === Date.parse(override.begin!));
         const declaredStart = instant(override.begin);
         const removedStart = declaredStart !== null && (original.some(rule => rule.anchor === declaredStart && !eligible.includes(rule)) || !isEligibleNetwork(anime.id, { sourceUrl: override.sourceUrl, releaseKind: override.releaseKind, rule: { anchor: declaredStart, frequency: 'once', raw: `R/${declaredStart}/P0D`, end: null } }, this.overrides.rules));
         const begin = (item.rule !== primary || removedStart) && !knownPremiere ? '' : override.begin ?? (rules ?? [item.rule]).flatMap(rule => rule.anchor ? [rule.anchor] : []).sort()[0] ?? '';
         item.networkAiring = { platform: override.platform!, regions: override.regions ?? [], begin, rule: item.rule, sourceUrl: override.sourceUrl, ...(override.releaseKind ? { releaseKind: override.releaseKind } : {}), ...(rules ? { rules } : {}) };
       }
-      if (override.dateOnly) { item.begin = /^\d{4}-\d\d-\d\d$/.test(item.begin) ? item.begin : dateKey(item.begin, 'Asia/Tokyo'); item.rule = { ...item.rule, anchor: null, frequency: 'unknown', raw: '' }; delete item.networkAiring; }
+      if (override.dateOnly) { item.begin = /^\d{4}-\d\d-\d\d$/.test(item.begin) ? item.begin : dateKey(item.begin, 'Asia/Tokyo'); item.rule = { ...item.rule, anchor: null, frequency: 'unknown', raw: '', end: instant(override.end) ?? item.rule.end }; delete item.networkAiring; }
       return item;
     });
     if (streamingBase) this.catalogWarnings = [...streamingBase.warnings, ...this.ratingLinkWarnings];
@@ -301,6 +335,8 @@ export class AnimeService {
   }
   async ratings(id: string, wait = false): Promise<RatingSummary | null> {
     const item = this.item(id); if (!item) return null;
+    // Leave shared work running. Holding an HTTP connection cannot move a rate-limited job forward.
+    const confirm = wait && this.ratingSources.confirmationDelay(item) <= 1000;
     const deadline = Date.now() + 15_000, metadata = this.ratingMetadata(id);
     let querying = true;
     let returned: RatingSummary | undefined;
@@ -317,10 +353,13 @@ export class AnimeService {
       });
       const hints = [known.retryAfterMs, returned?.retryAfterMs].filter((value): value is number => !!value);
       const retryAfterMs = sources.some(source => source.status === 'unavailable' || source.error) && hints.length ? Math.min(...hints) : undefined;
-      return { ...summarizeRatings(sources), revalidating: known.revalidating === true || pending || querying, ...(retryAfterMs ? { retryAfterMs } : {}) };
+      const revalidating = known.revalidating === true || pending || querying;
+      const delay = revalidating ? this.ratingSources.confirmationDelay(item) : 0;
+      return { ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
+        ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) };
     };
-    const scores = this.ratingSources.get(item, ratingState(this.ratingDetails.get(id), this.ratingMetadataPending.has(id)), wait, Math.max(0, deadline - Date.now())).then(value => { returned = value; return value; }).finally(() => { querying = false; });
-    const ready = wait ? Promise.all([metadata, scores]).then(snapshot) : scores.then(snapshot);
+    const scores = this.ratingSources.get(item, ratingState(this.ratingDetails.get(id), this.ratingMetadataPending.has(id)), confirm, Math.max(0, deadline - Date.now())).then(value => { returned = value; return value; }).finally(() => { querying = false; });
+    const ready = confirm ? Promise.all([metadata, scores]).then(snapshot) : scores.then(snapshot);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([ready, new Promise<RatingSummary>(resolve => { timer = setTimeout(() => resolve(snapshot()), Math.max(0, deadline - Date.now())); })]);
@@ -356,9 +395,9 @@ export class AnimeService {
 
   async withAdaptations(season: string, items: Anime[]): Promise<Anime[]> {
     let reading = this.readingAdaptations.get(season);
-    if (!reading && items.some(item => item.bangumiId && !this.adaptations.has(item.id))) {
+    if (!reading && items.some(item => item.bangumiId && item.adaptation === undefined && !this.adaptations.has(item.id))) {
       reading = (async () => {
-        const missing = items.filter(item => item.bangumiId && !this.adaptations.has(item.id));
+        const missing = items.filter(item => item.bangumiId && item.adaptation === undefined && !this.adaptations.has(item.id));
         for (let i = 0; i < missing.length; i += 4) {
           await Promise.all(missing.slice(i, i + 4).map(async item => {
             const cached = await this.store.read(detailCacheKey(item.id), raw => metadata(raw, item.bangumiId!).adaptation);
@@ -370,6 +409,7 @@ export class AnimeService {
     }
     await reading;
     return items.map(item => {
+      if (item.adaptation !== undefined) return item;
       const adaptation = this.adaptations.get(item.id);
       return adaptation ? { ...item, adaptation } : item;
     });
@@ -381,12 +421,19 @@ export class AnimeService {
   }
   private async loadDetail(id: string, wait: boolean): Promise<AnimeDetail | null> {
     const anime = this.item(id); if (!anime) return null;
-    const fallback: AnimeDetail = { ...anime, summary: '', image: null, episodes: null, tags: [], staff: [], rating: null, detailFetchedAt: null, detailError: null };
+    const fallback: AnimeDetail = { ...anime, summary: '', image: null, episodes: anime.reviewedEpisodes ?? null, tags: [], staff: [], rating: null, detailFetchedAt: null, detailError: null };
     if (!anime.bangumiId) return { ...fallback, detailError: '缺少 Bangumi 关联，仍可查看基础信息。' };
     const key = detailCacheKey(id);
     const result = await this.resources.get(key, `https://api.bgm.tv/v0/subjects/${anime.bangumiId}`, raw => metadata(raw, anime.bangumiId!), wait);
     const detail: AnimeDetail = { ...fallback, ...(result.data ?? {}), detailFetchedAt: result.fetchedAt, detailError: result.error, detailFetchFailed: result.errorSource === 'upstream', ...(result.revalidating ? { revalidating: true } : {}) };
-    if (result.data && this.adaptations.get(id) !== detail.adaptation) {
+    if (anime.reviewedEpisodes !== undefined) detail.episodes = anime.reviewedEpisodes;
+    if (anime.adaptation !== undefined) {
+      detail.adaptation = anime.adaptation;
+      detail.tags = detail.tags.filter(tag => {
+        const label = adaptationFromTags([tag]);
+        return !label || label === anime.adaptation;
+      });
+    } else if (result.data && this.adaptations.get(id) !== detail.adaptation) {
       this.adaptations.set(id, detail.adaptation);
       this.adaptationVersions.set(anime.season, this.adaptationVersion(anime.season) + 1);
     }

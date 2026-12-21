@@ -11,7 +11,7 @@ const busy = ref(false);
 void state.ensureWatchLibrary();
 const record = computed(() => state.watchlist.value.records.find(row => row.id === props.id) ?? defaultWatchRecord(props.id));
 const statusLabel = computed(() => record.value.status === 'completed' ? '已看完' : WATCH_STATUS_LABELS[record.value.status]);
-const total = computed(() => state.details.get(props.id)?.episodes ?? null);
+const total = computed(() => state.episodeCount(props.id));
 const fraction = computed(() => total.value ? Math.min((record.value.watched ?? 0) / total.value, 1) : 0);
 const canAdvance = computed(() => !record.value.archived && ['wanted', 'watching'].includes(record.value.status) && record.value.watched !== WATCH_LIMITS.watched);
 async function advance(event: MouseEvent) {

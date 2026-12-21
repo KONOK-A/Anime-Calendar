@@ -11,11 +11,14 @@ function index(snapshot: CatalogSnapshot) {
   for (const item of snapshot.items) {
     if (item.rule.end) ends.add(Date.parse(item.rule.end));
     if (item.broadcastRule.end) ends.add(Date.parse(item.broadcastRule.end));
-    if (item.resumeDate) ends.add(Date.parse(item.resumeDate + 'T00:00:00+09:00') - 1);
+    if (item.resumeAt) ends.add(Date.parse(item.resumeAt) - 1);
+    else if (item.resumeDate) ends.add(Date.parse(item.resumeDate + (item.resumeDate.length === 7 ? '-01' : '') + 'T00:00:00+09:00') - 1);
   }
   const value = { revision: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 24), seasons: [...bySeason].sort(([a], [b]) => b.localeCompare(a)).map(([season, items]) => ({ season, total: items.length })), bySeason, byId: new Map(snapshot.items.map(item => [item.id, item])), ends: [...ends].sort((a, b) => a - b) };
   indexes.set(snapshot, value); return value;
 }
+export function catalogRevision(snapshot: CatalogSnapshot): string { return index(snapshot).revision; }
+
 export function catalogTimeEpoch(snapshot: CatalogSnapshot, now: string): number {
   const ends = index(snapshot).ends, at = Date.parse(now); let low = 0, high = ends.length;
   while (low < high) { const mid = (low + high) >>> 1; if (ends[mid] < at) low = mid + 1; else high = mid; }
@@ -56,7 +59,13 @@ export function projectCatalog(snapshot: CatalogSnapshot | null, status: AppStat
   } else if (scope.type === 'season') ids = new Set(snapshot.items.filter(item => item.season === scope.season).map(item => item.id));
   else ids = new Set(scope.ids);
   const items = scope.type === 'season' ? bySeason.get(scope.season) ?? [] : scope.type === 'items' ? scope.ids.flatMap(id => { const item = byId.get(id); return item ? [item] : []; }) : snapshot.items.filter(item => ids.has(item.id));
-  const result: CatalogView = { schemaVersion: 1, scope, revision, status, seasons, catalog: { ...snapshot, items } };
+  // Active IDs and exceptions are needed across watchlist batches. Only the selected
+  // titles need their rule provenance, exclusions and extra platform links.
+  const overrides = { ...snapshot.overrides,
+    rules: snapshot.overrides.rules?.filter(row => ids.has(row.animeId)),
+    platforms: snapshot.overrides.platforms?.filter(row => ids.has(row.animeId)),
+  };
+  const result: CatalogView = { schemaVersion: 1, scope, revision, status, seasons, catalog: { ...snapshot, items, overrides } };
   if (scope.type === 'items') { const found = new Set(items.map(item => item.id)); result.missingIds = scope.ids.filter(id => !found.has(id)); }
   return result;
 }

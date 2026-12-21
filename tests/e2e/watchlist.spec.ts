@@ -53,6 +53,27 @@ test('旧收藏可以编辑进度和计划，刷新与另一标签页可读取�
   await expect(other.getByRole('dialog', { name: '编辑追番记录', exact: true }).getByLabel('计划观看日期', { exact: true })).toHaveValue('2026-10-30');
 });
 
+test('两页同时记录同一部作品会累加进度，过期的撤销不能覆盖另一页的新记录', async ({ page, context }) => {
+  const other = await context.newPage();
+  const tabs = [page, other];
+  const progress = (tab: Page) => tab.getByRole('group', { name: '我的观看进度' });
+  const advance = (tab: Page) => progress(tab).getByRole('button', { name: '+1 集', exact: true }).click();
+  await context.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1"]'));
+  for (const tab of tabs) {
+    await tab.clock.install({ time: now });
+    await tab.goto('/#/anime/bgm:1');
+    await expect(progress(tab)).toContainText('共 12 集');
+  }
+  await Promise.all(tabs.map(advance));
+  for (const tab of tabs) await expect(progress(tab)).toContainText('已看 2 / 12 集');
+  await advance(other);
+  await expect(progress(page)).toContainText('已看 3 / 12 集');
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(page.locator('.notice.error')).toContainText('记录已改变，无法撤销');
+  await page.reload();
+  await expect(progress(page)).toContainText('已看 3 / 12 集');
+});
+
 test('连续记录保持同一张卡片的位置，可撤销最后一次，编辑达到总集数或回退时状态同步', async ({ page }) => {
   await page.clock.install({ time: now });
   await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1","bgm:2"]'));

@@ -44,7 +44,11 @@ let disposed = false;
 const name = computed(() => props.title?.title || props.id);
 const longTitle = computed(() => props.title?.originalTitle && props.title.originalTitle !== name.value ? `${name.value} / ${props.title.originalTitle}` : name.value);
 const detail = computed(() => state.details.get(props.id));
-const episodeTotal = computed(() => detail.value ? detail.value.episodes : props.title?.episodes ?? null);
+const episodeTotal = computed(() => {
+  const count = state.episodeCount(props.id);
+  if (detail.value || state.watchCatalog.items.get(props.id)?.reviewedEpisodes !== undefined) return count;
+  return count ?? props.title?.episodes ?? null;
+});
 const measuredProgress = computed(() => {
   const total = episodeTotal.value;
   const watched = props.record.watched;
@@ -70,7 +74,7 @@ const nextDate = computed(() => {
 let observer: IntersectionObserver | undefined;
 onMounted(() => {
   observer = new IntersectionObserver(entries => {
-    visible.value = entries.some(entry => entry.isIntersecting);
+    visible.value = entries.at(-1)?.isIntersecting === true;
   }, { rootMargin: '120px' });
   if (element.value) observer.observe(element.value);
 });
@@ -81,8 +85,8 @@ onUnmounted(() => {
   stopMenuMotion();
   detachMenuListeners();
 });
-watch(() => visible.value && !!props.title && props.availability === undefined, shouldLoad => {
-  if (shouldLoad && !props.reference) void state.loadDetail(props.id);
+watch(() => visible.value && props.title && !props.reference && props.availability === undefined ? props.id : null, (id, _, cleanup) => {
+  if (id) cleanup(state.observeCard(id));
 });
 watch(() => state.appearance.reducedMotion.value, stopMenuMotion);
 watch(() => props.record.watched, count => {
@@ -102,7 +106,7 @@ async function increment(event: MouseEvent) {
     clearTimeout(feedbackTimer);
     recordedCount.value = null;
     emit('increment', props.id);
-    if (!await state.incrementWatch(props.id, detail.value?.episodes)) return;
+    if (!await state.incrementWatch(props.id, state.episodeCount(props.id))) return;
     await nextTick();
     if (disposed) return;
     if (fromKeyboard && props.record.status === 'completed') editButton.value?.focus({ preventScroll: true });

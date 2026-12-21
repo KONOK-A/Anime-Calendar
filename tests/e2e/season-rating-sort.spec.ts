@@ -113,3 +113,24 @@ test('季度评分：浅深主题及手机下拉与卡片不横向溢出，旧�
     await expect(page.getByRole('option', { name: '评分从高到低', exact: true })).toBeVisible(); await page.keyboard.press('Escape');
   }
 });
+test('筛掉的卡片停止后台确认，重新显示时补齐评分', async ({ page }) => {
+  const id = 'bgm:1000';
+  let calls = 0, restored = false;
+  await page.route(/\/api\/anime\/bgm(?:%3A|:)1000\/ratings(?:\?.*)?$/, route => {
+    calls++;
+    return route.fulfill({ json: { id, score: null, count: 0, sources: [], fetchedAt: null, revalidating: !restored, ...(!restored ? { confirmAfterMs: 5000 } : {}) } });
+  });
+  await page.goto('/#/season/2025/4');
+  const card = page.locator('.catalog-page [data-anime-id="bgm:1000"]');
+  await expect(card).toBeVisible();
+  await expect.poll(() => calls).toBe(1);
+  const search = page.getByRole('searchbox', { name: '搜索作品' });
+  await search.fill('历史分页样本25别名');
+  await expect(card).toHaveCount(0);
+  await page.clock.runFor(10_000);
+  expect(calls).toBe(1);
+  restored = true;
+  await search.fill('');
+  await expect(card).toBeVisible();
+  await expect.poll(() => calls).toBe(2);
+});

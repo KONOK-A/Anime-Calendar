@@ -5,9 +5,13 @@ export interface RatingSourceRow extends ProviderRating { name: string; scoreLab
 
 export function resolveRatingSummary(override: RatingSummary | null | undefined, live: RatingSummary | null | undefined, rating: AnimeRating | null | undefined, url: string, fetchedAt: string | null | undefined): RatingSummary | null {
   if (override !== undefined) return override;
-  if (live) return live;
-  if (!rating || !Number.isFinite(rating.score) || rating.score <= 0 || rating.score > 10) return null;
-  return { score: rating.score, count: 1, fetchedAt: fetchedAt ?? null, sources: [{ provider: 'bangumi', score: rating.score, maxScore: 10, votes: rating.total, url, fetchedAt: fetchedAt ?? null, status: 'ready' }] };
+  if (live && (!live.revalidating || live.count)) return live;
+  if (!rating || !Number.isFinite(rating.score) || rating.score <= 0 || rating.score > 10) return live ?? null;
+  const source: ProviderRating = { provider: 'bangumi', score: rating.score, maxScore: 10, votes: rating.total, url, fetchedAt: fetchedAt ?? null, status: 'ready' };
+  // The detail may arrive before a queued multi-site confirmation. Never override an explicit "unrated".
+  const pending = live?.sources.find(row => row.provider === 'bangumi' && row.url === url && row.status === 'unavailable');
+  if (live && !pending) return live;
+  return { ...live, score: rating.score, count: 1, fetchedAt: source.fetchedAt, sources: live ? live.sources.map(row => row === pending ? source : row) : [source] };
 }
 
 const providers = {

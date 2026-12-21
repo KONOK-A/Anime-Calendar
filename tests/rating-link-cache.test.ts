@@ -106,6 +106,37 @@ describe('评分关联变化后的页面缓存', () => {
 });
 
 describe('首页按需评分自动确认', () => {
+  it('共享卡片按队列时间确认，最后一张离开后停止，回到视野可继续', async () => {
+    vi.useFakeTimers(); let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/catalog/season')) return Response.json(view(true));
+      if (String(input).includes('/ratings')) return Response.json(++calls < 3 ? { ...waiting(), confirmAfterMs: 5000 } : summary(true));
+      return Response.json({ ...view(true).catalog!.items[0]!, summary: '', image: null, episodes: null, tags: [], staff: [], rating: null, detailFetchedAt: new Date().toISOString(), detailError: null });
+    }));
+    const { state } = setup(); await state.loadPage('#/season/2026/4');
+    const a = state.observeCard('bgm:1'), b = state.observeCard('bgm:1');
+    await vi.advanceTimersByTimeAsync(4999); expect(calls).toBe(1);
+    a(); await vi.advanceTimersByTimeAsync(2); expect(calls).toBe(2);
+    b(); await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toBe(2); expect(state.ratingsLoading.has('bgm:1')).toBe(false);
+    const release = state.observeCard('bgm:1'); await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(3); expect(state.ratingSummaries.get('bgm:1')?.count).toBe(3); release();
+  });
+  it('卡片移除后迟到的详情不会重启评分请求', async () => {
+    let finish!: (response: Response) => void, calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/catalog/season')) return Response.json(view(true));
+      if (String(input).includes('/ratings')) { calls++; return Response.json(waiting(60_000)); }
+      return new Promise<Response>(resolve => { finish = resolve; });
+    }));
+    const { state } = setup(); await state.loadPage('#/season/2026/4');
+    const release = state.observeCard('bgm:1');
+    await vi.waitFor(() => { expect(finish).toBeTypeOf('function'); expect(calls).toBe(1); });
+    release();
+    finish(Response.json({ ...view(true).catalog!.items[0]!, summary: '', image: null, episodes: null, tags: [], staff: [], rating: null, detailFetchedAt: new Date().toISOString(), detailError: null }));
+    await vi.waitFor(() => expect(state.detailLoading.has('bgm:1')).toBe(false));
+    expect(state.ratingsLoading.has('bgm:1')).toBe(false); expect(calls).toBe(1);
+  });
   const waiting = (retryAfterMs?: number) => ({ id: 'bgm:1', ...summarizeRatings(summary(true).sources.map(source => source.provider === 'bangumi' ? source : { ...source, score: null, votes: null, fetchedAt: null, status: 'unavailable' as const })), ...(retryAfterMs ? { retryAfterMs } : { revalidating: true }) });
   it('可见卡片触发详情时，评分不必等待元数据返回', async () => {
     let release!: (response: Response) => void;

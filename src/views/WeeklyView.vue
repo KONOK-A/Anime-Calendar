@@ -68,7 +68,8 @@ const todayPosters = computed(() => {
 });
 const pending = computed(() => {
   const snapshot = state.catalog.value;
-  return snapshot?.items.filter(item => (!onlyFavorites.value || saved.value.has(item.id)) &&
+  const listed = new Set(schedule.value.map(event => event.animeId));
+  return snapshot?.items.filter(item => !listed.has(item.id) && (!onlyFavorites.value || saved.value.has(item.id)) &&
     isPendingSchedule(item, snapshot, state.now.value, state.currentSeason.value)) ?? [];
 });
 

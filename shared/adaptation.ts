@@ -5,6 +5,11 @@ const labels: Record<string, Adaptation> = {
   原创: '原创', 原創: '原创', オリジナル: '原创',
   游戏改: '游戏改', 游戏改编: '游戏改', 遊戲改: '游戏改', 遊戲改編: '游戏改', galgame改: '游戏改',
 };
+/** An explicit null means that the original work is outside the supported categories. */
+export function resolveAdaptation(catalog: Adaptation | null | undefined, detail?: { adaptation?: Adaptation | null; tags?: string[] }) {
+  if (catalog !== undefined) return catalog;
+  return detail?.adaptation !== undefined ? detail.adaptation : adaptationFromTags(detail?.tags ?? []);
+}
 export function adaptationFromTags(tags: readonly (string | { name: string; count?: number })[]): Adaptation | null {
   const votes = new Map<Adaptation, number>();
   for (const tag of tags) {

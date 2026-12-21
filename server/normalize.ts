@@ -83,7 +83,11 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       const entry = meta[String(site.site)];
       if (!isRecord(entry) || entry.type !== 'onair') return [];
       const explicit = text(site.url);
-      const url = safeUrl(explicit || text(entry.urlTemplate).replaceAll('{{id}}', encodeURIComponent(text(site.id))));
+      const template = text(entry.urlTemplate), siteId = text(site.id);
+      // Tencent's identifier already includes the first-letter directory.
+      const path = site.site === 'qq' && template === 'https://v.qq.com/detail/{{id}}.html' && /^([a-z0-9])\/\1[a-z0-9]+$/i.test(siteId)
+        ? siteId : encodeURIComponent(siteId);
+      const url = safeUrl(explicit || template.replaceAll('{{id}}', path));
       if (!url) return [];
       const regions = Array.isArray(site.regions) ? site.regions : Array.isArray(entry.regions) ? entry.regions : [];
       const name = site.site === 'gamer' ? '巴哈姆特动画疯（台湾）' : site.site === 'gamer_hk' ? '巴哈姆特动画疯（港澳）' : text(entry.title) || text(site.site);

@@ -39,6 +39,30 @@ async function boot(available = true, overrides?: Overrides) {
 }
 
 describe('按页面读取目录', () => {
+  it('仅同版追番批次省略目录警告，保留运行警告且不混用完整响应缓存', async () => {
+    const { service, url } = await boot();
+    const path = url + '/api/catalog/items?ids=bgm:1';
+    const snapshot = service.catalog()!;
+    snapshot.warnings.push('跨批次共用的目录提示');
+    const first = await fetch(path);
+    const full = await first.json();
+    expect(full.catalog.warnings).toContain('跨批次共用的目录提示');
+    const previous = service.status.bind(service);
+    service.status = (value = snapshot) => {
+      const status = previous(value);
+      status.warnings.push('实时提示');
+      return status;
+    };
+    const compact = await fetch(path + '&warningsRevision=' + full.revision, { headers: { 'if-none-match': first.headers.get('etag')! } });
+    expect(compact.status).toBe(200);
+    expect(await compact.json()).toMatchObject({ catalog: { warnings: [], items: full.catalog.items }, status: { warnings: ['实时提示'] } });
+    for (const suffix of ['', '&warningsRevision=old']) {
+      const view = await (await fetch(path + suffix)).json();
+      expect(view.catalog.warnings).toEqual(full.catalog.warnings);
+      expect(view.status.warnings).toContain('跨批次共用的目录提示');
+    }
+    expect(service.catalog()!.warnings).toContain('跨批次共用的目录提示');
+  });
   it('季度原作筛选复用已缓存的作品标签，不额外抓取整季详情', async () => {
     const { calls, url } = await boot();
     const before = calls();

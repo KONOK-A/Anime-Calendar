@@ -2,8 +2,10 @@
 export interface RequestOptions { kind?: 'json' | 'image'; background?: boolean; timeoutMs?: number; maxBytes?: number; headers?: Record<string, string>; redirect?: RequestInit['redirect']; method?: 'GET' | 'POST'; body?: string }
 export interface UpstreamResponse { status: number; headers: Headers; bytes: Buffer }
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
+type UpstreamFailure = number | 'network' | 'timeout' | 'queue' | 'closed' | 'cooldown' | 'oversize';
 export class UpstreamError extends Error {
-  constructor(message: string, readonly statusCode = 502, readonly retryAt?: number) { super(message); }
+  // A numeric failure is the original HTTP status, independent of our public API status.
+  constructor(message: string, readonly statusCode = 502, readonly retryAt?: number, readonly failure: UpstreamFailure = 'network') { super(message); }
 }
 interface Task {
   key: string; url: string; options: RequestOptions; started: number; deadline: number; available: number; attempt: number;
@@ -19,20 +21,23 @@ export class UpstreamClient {
   private closed = false; private wake?: ReturnType<typeof setTimeout>;
   constructor(private readonly fetcher: Fetcher = fetch, private readonly observe: (event: Record<string, unknown>) => void = () => {}) {}
 
+  ratingIssue(url: string, issue: 'rating_parse_error' | 'rating_cooldown', retryMs?: number) {
+    this.observe({ event: issue, source: new URL(url).hostname, retryMs });
+  }
   request(url: string, options: RequestOptions = {}): Promise<UpstreamResponse> {
-    if (this.closed) return Promise.reject(new UpstreamError('上游服务正在关闭', 503));
+    if (this.closed) return Promise.reject(new UpstreamError('上游服务正在关闭', 503, undefined, 'closed'));
     const key = JSON.stringify([options.method ?? 'GET', url, options.headers ?? {}, options.body ?? null]);
     const pending = this.tasks.get(key);
     if (pending) { if (!options.background) { pending.options.background = false; this.pump(); } return pending.promise; }
     const now = Date.now(), retryAt = this.cooldowns.get(new URL(url).origin) ?? 0;
-    if (retryAt > now) return Promise.reject(new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt));
-    if (this.queue.length >= 128) return Promise.reject(new UpstreamError('请求队列繁忙，请稍后重试', 503));
+    if (retryAt > now) return Promise.reject(new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt, 'cooldown'));
+    if (this.queue.length >= 128) return Promise.reject(new UpstreamError('请求队列繁忙，请稍后重试', 503, undefined, 'queue'));
     let resolve!: Task['resolve'], reject!: Task['reject'];
     const promise = new Promise<UpstreamResponse>((yes, no) => { resolve = yes; reject = no; });
     const controller = new AbortController(), timeout = options.timeoutMs ?? (options.kind === 'image' ? 8000 : 12_000);
     const task: Task = { key, url, options: { ...options }, started: now, deadline: now + timeout, available: now, attempt: 0, controller, active: false, settled: false, resolve, reject, promise, timer: setTimeout(() => {
-      controller.abort(new UpstreamError('上游读取超时，请稍后重试', 504));
-      if (!task.active) this.finish(task, new UpstreamError('上游排队超时，请稍后重试', 504));
+      controller.abort(new UpstreamError('上游读取超时，请稍后重试', 504, undefined, 'timeout'));
+      if (!task.active) this.finish(task, new UpstreamError('上游排队超时，请稍后重试', 504, undefined, 'queue'));
     }, timeout) };
     this.tasks.set(key, task); this.queue.push(task); this.pump(); return promise;
   }
@@ -45,8 +50,9 @@ export class UpstreamClient {
   close() {
     this.closed = true; clearTimeout(this.wake);
     for (const task of [...this.tasks.values()]) {
-      task.controller.abort(new UpstreamError('上游服务已关闭', 503));
-      if (!task.active) this.finish(task, new UpstreamError('上游服务已关闭', 503));
+      const closed = new UpstreamError('上游服务已关闭', 503, undefined, 'closed');
+      task.controller.abort(closed);
+      if (!task.active) this.finish(task, closed);
     }
   }
   private pump() {
@@ -70,11 +76,14 @@ export class UpstreamClient {
     let retryDelay: number | undefined;
     try {
       task.controller.signal.throwIfAborted();
-      const retryAt = this.cooldowns.get(new URL(task.url).origin) ?? 0;
-      if (retryAt > Date.now()) throw new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt);
+      const origin = new URL(task.url).origin;
+      const retryAt = this.cooldowns.get(origin) ?? 0;
+      if (retryAt > Date.now()) throw new UpstreamError('上游限流冷却中，请稍后重试', 503, retryAt, 'cooldown');
       this.observe({ event: 'upstream_start', source: new URL(task.url).hostname, queueMs: Date.now() - task.started, kind: task.options.kind ?? 'json' });
       const operation = (async () => {
-        const response = await this.fetcher(task.url, { method: task.options.method ?? 'GET', ...(task.options.body === undefined ? {} : { body: task.options.body }), headers: { accept: task.options.kind === 'image' ? 'image/*' : 'application/json', 'user-agent': 'anime-calendar/1.0.0', ...task.options.headers }, signal: task.controller.signal, redirect: task.options.redirect });
+        const agent = origin === 'https://api.bgm.tv'
+          ? 'KONOK-A/Anime-Calendar/1.0.0 (https://github.com/KONOK-A/Anime-Calendar)' : 'anime-calendar/1.0.0';
+        const response = await this.fetcher(task.url, { method: task.options.method ?? 'GET', ...(task.options.body === undefined ? {} : { body: task.options.body }), headers: { accept: task.options.kind === 'image' ? 'image/*' : 'application/json', 'user-agent': agent, ...task.options.headers }, signal: task.controller.signal, redirect: task.options.redirect });
         if (task.controller.signal.aborted) { void response.body?.cancel(); task.controller.signal.throwIfAborted(); }
         if (!response.ok && response.status !== 304 && !(task.options.redirect === 'manual' && response.status >= 300 && response.status < 400)) {
           void response.body?.cancel();
@@ -84,13 +93,13 @@ export class UpstreamClient {
             const seconds = Number(raw), until = Number.isFinite(seconds) && seconds >= 0 ? Date.now() + seconds * 1000 : Date.parse(raw);
             if (Number.isFinite(until)) delay = Math.max(0, until - Date.now());
           }
-          if (response.status === 429 || response.status === 503 && raw) this.cooldowns.set(new URL(task.url).origin, Date.now() + Math.max(1000, delay));
-          const error = new UpstreamError(`上游返回 HTTP ${response.status}`, response.status === 429 ? 503 : 502, this.cooldowns.get(new URL(task.url).origin));
-          if ([429, 502, 503, 504].includes(response.status)) Object.assign(error, { retryDelay: delay });
+          if (response.status === 429 || response.status === 503 && raw) this.cooldowns.set(origin, Date.now() + Math.max(1000, delay));
+          const error = new UpstreamError(`上游返回 HTTP ${response.status}`, response.status === 429 ? 503 : 502, this.cooldowns.get(origin), response.status);
+          if ([429, 502, 503, 504].includes(response.status) && (error.retryAt ?? 0) <= Date.now() + delay) Object.assign(error, { retryDelay: delay });
           throw error;
         }
         const maxBytes = task.options.maxBytes ?? 2 * 1024 * 1024;
-        if (Number(response.headers.get('content-length')) > maxBytes) { void response.body?.cancel(); throw new UpstreamError('上游响应过大'); }
+        if (Number(response.headers.get('content-length')) > maxBytes) { void response.body?.cancel(); throw new UpstreamError('上游响应过大', 502, undefined, 'oversize'); }
         const chunks: Uint8Array[] = []; let size = 0;
         const reader = response.body?.getReader();
         const abort = () => { void reader?.cancel().catch(() => {}); };
@@ -99,7 +108,7 @@ export class UpstreamClient {
           if (reader) while (true) {
             task.controller.signal.throwIfAborted(); const item = await reader.read(); if (item.done) break;
             size += item.value.byteLength;
-            if (size > maxBytes) { void reader.cancel(); throw new UpstreamError('上游响应过大'); }
+            if (size > maxBytes) { void reader.cancel(); throw new UpstreamError('上游响应过大', 502, undefined, 'oversize'); }
             chunks.push(item.value);
           }
           task.controller.signal.throwIfAborted();
@@ -122,7 +131,9 @@ export class UpstreamClient {
     if (task.settled) return;
     task.settled = true; clearTimeout(task.timer); this.tasks.delete(task.key);
     const queued = this.queue.indexOf(task); if (queued >= 0) this.queue.splice(queued, 1);
-    this.observe({ event: 'upstream_end', source: new URL(task.url).hostname, durationMs: Date.now() - task.started, ok: !error });
+    const failure = error instanceof UpstreamError ? error.failure : error ? 'network' : undefined;
+    this.observe({ event: 'upstream_end', source: new URL(task.url).hostname, durationMs: Date.now() - task.started, ok: !error,
+      reason: typeof failure === 'number' ? 'http' : failure, status: typeof failure === 'number' ? failure : undefined, retries: task.attempt });
     if (error) task.reject(error); else task.resolve(result!);
     if (!this.tasks.size) this.idleWaiters.splice(0).forEach(resolve => resolve());
   }

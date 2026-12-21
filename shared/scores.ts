@@ -3,7 +3,12 @@ export interface ProviderRating {
   provider: RatingProvider; score: number | null; maxScore: 5 | 10 | 100; votes: number | null;
   url: string | null; fetchedAt: string | null; status: 'ready' | 'unrated' | 'unlinked' | 'unavailable' | 'disabled'; error?: string | null;
 }
-export interface RatingSummary { score: number | null; count: number; sources: ProviderRating[]; fetchedAt: string | null; revalidating?: boolean; retryAfterMs?: number }
+export interface RatingSummary {
+  score: number | null; count: number; sources: ProviderRating[]; fetchedAt: string | null;
+  revalidating?: boolean; retryAfterMs?: number;
+  /** Estimated time until queued work starts, independent of a failed provider's cooldown. */
+  confirmAfterMs?: number;
+}
 export const ratingProviders: RatingProvider[] = ['bangumi', 'mal', 'filmarks', 'anilist'];
 const scales = { bangumi: 10, mal: 10, filmarks: 5, anilist: 100 } as const;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -43,6 +48,7 @@ export function retainUnavailableRatings<T extends RatingSummary>(next: T, previ
 }
 export function validRatingSummary(value: unknown): value is RatingSummary {
   if (!record(value) || !Array.isArray(value.sources) || !value.sources.every(validProviderRating) || new Set(value.sources.map(source => source.provider)).size !== value.sources.length || !instant(value.fetchedAt) || value.revalidating !== undefined && typeof value.revalidating !== 'boolean' || value.retryAfterMs !== undefined && (typeof value.retryAfterMs !== 'number' || !Number.isSafeInteger(value.retryAfterMs) || value.retryAfterMs <= 0)) return false;
+  if (value.confirmAfterMs !== undefined && (typeof value.confirmAfterMs !== 'number' || !Number.isSafeInteger(value.confirmAfterMs) || value.confirmAfterMs <= 0)) return false;
   const expected = summarizeRatings(value.sources);
   return value.score === expected.score && value.count === expected.count;
 }

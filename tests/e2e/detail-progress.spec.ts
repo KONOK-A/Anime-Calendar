@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { useCatalogFixture } from '../support/catalog-view-fixture';
 
 test('收藏后能在详情看到进度、完成最后一集、撤销并恢复状态', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
@@ -61,4 +62,24 @@ test('目录 ID 变化后手动找回原记录和清单，已有记录不能被�
   await page.getByRole('button', { name: '我的清单', exact: true }).click();
   await page.locator('.watch-list-gallery').getByRole('button', { name: /夏天补看/ }).first().click();
   await expect(page.locator('.watch-entry[data-anime-id="bgm:1"]')).toContainText('已看 7 集');
+});
+
+test('新目录核准的正片数优先于旧详情，未知总数不能误判看完', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
+  const catalog = await (await page.request.get('/api/catalog')).json();
+  // The detail fixture still returns 12 for both items.
+  catalog.items.find((item: { id: string }) => item.id === 'bgm:1').reviewedEpisodes = 8;
+  catalog.items.find((item: { id: string }) => item.id === 'bgm:2').reviewedEpisodes = null;
+  await useCatalogFixture(page, catalog);
+  for (const id of [1, 2]) {
+    await page.goto('/#/anime/bgm:' + id);
+    await page.getByRole('button', { name: '加入追番', exact: true }).click();
+    await page.getByRole('button', { name: '编辑追番记录', exact: true }).click();
+    await page.getByLabel('已看集数', { exact: true }).fill(id === 1 ? '8' : '12');
+    await page.getByRole('button', { name: '保存记录', exact: true }).click();
+    const progress = page.getByRole('group', { name: '我的观看进度' });
+    await expect(progress).toContainText(id === 1 ? '已看完' : '在看');
+    await expect(progress).toContainText(id === 1 ? '8 / 8 集' : '已看 12 集');
+    await expect(progress).not.toContainText('/ 12 集');
+  }
 });

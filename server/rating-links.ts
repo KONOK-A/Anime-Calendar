@@ -3,6 +3,7 @@ import { isRecord } from './normalize.js';
 
 interface ExternalLink { id: number; sourceUrl: string }
 export interface RatingLink {
+  exclude?: { mal?: number; aniList?: number };
   filmarks?: { seriesId: number; seasonId: number };
   mal?: ExternalLink; aniList?: ExternalLink;
 }
@@ -27,7 +28,17 @@ export function normalizeRatingLinks(input: unknown): Map<string, RatingLink> {
       if (!isRecord(value) || !validId(value.id) || value.sourceUrl !== `${origin}${value.id}`) throw new Error('评分关联ID或来源不符');
       link[provider] = { id: value.id, sourceUrl: value.sourceUrl };
     }
-    if (!link.filmarks && !link.mal && !link.aniList) throw new Error('评分关联缺少来源');
+    if (entry.exclude !== undefined) {
+      const excluded = entry.exclude;
+      if (!isRecord(excluded) || !Object.keys(excluded).length || Object.keys(excluded).some(k => k !== 'mal' && k !== 'aniList')) throw new Error('无效的评分排除记录');
+      for (const provider of ['mal', 'aniList'] as const) {
+        const id = excluded[provider];
+        if (id === undefined) continue;
+        if (!validId(id) || id === link[provider]?.id) throw new Error('评分排除编号无效或与补齐编号相同');
+        (link.exclude ??= {})[provider] = id;
+      }
+    }
+    if (!link.exclude && !link.filmarks && !link.mal && !link.aniList) throw new Error('评分关联缺少来源');
     links.set(entry.animeId, link);
   }
   return links;
@@ -39,7 +50,7 @@ export function reviewedRatingLink(item: Pick<Anime, 'id' | 'externalIds'> & { t
   if (!link) return;
   for (const provider of ['mal', 'aniList'] as const) {
     const current = item.externalIds?.[provider], reviewed = link[provider]?.id;
-    if (current && reviewed && current !== reviewed) {
+    if (current && current !== link.exclude?.[provider] && reviewed && current !== reviewed) {
       warnings?.push(`评分关联冲突：${item.title ?? item.id}（${provider}），已保留基础目录的条目，暂不补齐其他评分关联。`);
       return;
     }
@@ -49,13 +60,19 @@ export function reviewedRatingLink(item: Pick<Anime, 'id' | 'externalIds'> & { t
 
 export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, RatingLink>, warnings: string[]): Anime[] {
   return items.map(item => {
-    const link = reviewedRatingLink(item, links, warnings); if (!link) return item;
-    let added = false;
+    const review = links.get(item.id);
+    if (!review) return item;
+    const link = reviewedRatingLink(item, links, warnings);
     const externalIds = { ...item.externalIds };
     for (const provider of ['mal', 'aniList'] as const) {
-      const id = link[provider]?.id; if (!id) continue;
-      if (!externalIds[provider]) { externalIds[provider] = id; added = true; }
+      if (review.exclude?.[provider] && externalIds[provider] === review.exclude[provider]) delete externalIds[provider];
+      const id = link?.[provider]?.id;
+      if (id && !externalIds[provider]) externalIds[provider] = id;
     }
-    return added ? { ...item, externalIds } : item;
+    const result = { ...item };
+    if (Object.keys(externalIds).length) result.externalIds = externalIds;
+    else delete result.externalIds;
+    if (link?.filmarks) result.filmarksUrl = `https://filmarks.com/animes/${link.filmarks.seriesId}/${link.filmarks.seasonId}`;
+    return result;
   });
 }

@@ -3,8 +3,32 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { shutdown } from '../server/shutdown.js';
 import { observeRuntime } from '../server/observability.js';
+import { UpstreamClient } from '../server/upstream.js';
 afterEach(() => vi.useRealTimers());
 describe('退出与运行观测', () => {
+  it('按窗口汇总上游错误分类、评分解析异常和冷却，日志不含路径、正文及底层错误信息', async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const monitor = observeRuntime(() => ({}), line => lines.push(line));
+    const client = new UpstreamClient(async url => {
+      if (url.includes('offline')) throw new Error('private diagnostic');
+      return new Response('private response', { status: 403 });
+    }, monitor.observe);
+    try {
+      await expect(client.request('https://example.com/private')).rejects.toThrow('403');
+      const offline = expect(client.request('https://example.com/offline', { timeoutMs: 100 })).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(100); await offline;
+      monitor.observe({ event: 'rating_parse_error', source: 'filmarks.com' });
+      monitor.observe({ event: 'rating_cooldown', source: 'filmarks.com', retryMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(lines.join('')).not.toMatch(/private|offline/);
+      expect(JSON.parse(lines[0]!)).toMatchObject({ event: 'upstream_end', source: 'example.com', ok: false, reason: 'http', status: 403 });
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ upstreamErrors: { http_403: 1, network: 1, parse: 1 }, ratingCooldowns: 1 });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(JSON.parse(lines.at(-1)!).upstreamErrors).toEqual({});
+      expect(JSON.parse(lines.at(-1)!).ratingCooldowns).toBe(0);
+    } finally { client.close(); monitor.stop(); }
+  });
   it('允许活动响应和缓存写入完成，再停止资源服务', async () => {
     let send!: () => void, written!: () => void;
     const server = createServer((_req, res) => { send = () => res.end('done'); });

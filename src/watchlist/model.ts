@@ -7,8 +7,8 @@ export const WATCH_STATUS_LABELS: Record<WatchStatus, string> = {
   wanted: '想看', watching: '在看', completed: '看完', paused: '搁置', dropped: '弃番',
 };
 
-export const WATCH_LIMITS = { watched: 99_999, note: 1000, listName: 60, listDescription: 300, titles: 60_000 } as const;
-const maxRecords = 30_000, maxLists = 500, maxMemberships = 150_000;
+export const WATCH_LIMITS = { watched: 99_999, note: 1000, listName: 60, listDescription: 300, records: 30_000, titles: 60_000 } as const;
+const maxLists = 500, maxMemberships = 150_000;
 const maxTitle = 500, maxAliases = 32;
 
 export interface WatchRecord {
@@ -93,7 +93,7 @@ function count(value: unknown, label: string, minimum = 0) {
   return value;
 }
 
-function checkedRecord(raw: unknown): WatchRecord {
+export function checkedRecord(raw: unknown): WatchRecord {
   const value = object(raw);
   if (!WATCH_STATUSES.includes(value.status as WatchStatus)) throw new Error('观看状态无效。');
   if (typeof value.archived !== 'boolean' || value.plannedDate === undefined) throw new Error('观看记录格式无效。');
@@ -179,7 +179,7 @@ export const watchMembershipKey = (value: WatchMembership) => `${value.listId}|$
 
 export function validateWatchSnapshot(raw: unknown): WatchSnapshot {
   const value = object(raw);
-  const records = rows(value.records, maxRecords, checkedRecord, row => row.id);
+  const records = rows(value.records, WATCH_LIMITS.records, checkedRecord, row => row.id);
   const lists = rows(value.lists, maxLists, checkedList, row => row.id);
   const titles = rows(value.titles, WATCH_LIMITS.titles, checkedTitle, row => row.id);
   const memberships = rows(value.memberships, maxMemberships, checkedMembership, watchMembershipKey);
@@ -189,7 +189,7 @@ export function validateWatchSnapshot(raw: unknown): WatchSnapshot {
 }
 
 function favoriteIds(value: unknown) {
-  if (!Array.isArray(value) || value.length > maxRecords || !value.every(validAnimeId)) throw new Error('备份中的追番 ID 无效或超出上限');
+  if (!Array.isArray(value) || value.length > WATCH_LIMITS.records || !value.every(validAnimeId)) throw new Error('备份中的追番 ID 无效或超出上限');
   return [...new Set(value)];
 }
 

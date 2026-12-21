@@ -13,17 +13,13 @@ export interface MultiRatingOptions {
 }
 interface Spec { provider: Exclude<RatingProvider, 'bangumi'>; url: string; link: string; maxScore: 5 | 10 | 100; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean }
-interface Queued { spec: Spec; run: () => Promise<ProviderRating>; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
+interface Queued { spec: Spec; key: string; cached: ProviderRating | null; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
 interface SourceResult { source: ProviderRating; revalidating: boolean; retryAfterMs?: number }
 const DAY = 24 * 3_600_000;
 const validId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
 const intervals = { mal: 1100, filmarks: 1500, anilist: 2100 };
-function providerFailure(error: unknown): boolean {
-  if (!(error instanceof UpstreamError)) return true;
-  if (/队列|排队|关闭/.test(error.message)) return false;
-  const http = /^上游返回 HTTP (\d{3})$/.exec(error.message), status = http ? Number(http[1]) : 0;
-  return error.statusCode === 504 || (error.retryAt ?? 0) > Date.now() || status === 429 || status >= 500;
-}
+const providers = ['mal', 'filmarks', 'anilist'] as const;
+const MAX_PENDING = 96, SEASON_PENDING = 24;
 export const ratingCacheKey = (provider: Spec['provider'], url: string) => `ratings-${provider}-${createHash('sha256').update(url).digest('hex').slice(0, 24)}`;
 
 /** Ratings own only their bounded background queue; HTTP retries/concurrency remain with UpstreamClient. */
@@ -35,6 +31,7 @@ export class MultiRatingService {
   private readonly queue: Queued[] = [];
   private readonly starts = new Map<Spec['provider'], number>();
   private readonly providerFailures = new Map<Spec['provider'], number>();
+  private readonly strikes = new Map<Spec['provider'], { since: number; keys: Set<string> }>();
   private active = false;
   private closed = false;
   private version = 0;
@@ -42,13 +39,32 @@ export class MultiRatingService {
   constructor(private readonly options: MultiRatingOptions) {}
 
   get revision(): number { return this.version; }
-  get(item: RatingItem, bangumi: BangumiRatingState, wait = false, budgetMs = 15_000): Promise<RatingSummary> {
-    const deadline = Date.now() + (Number.isFinite(budgetMs) ? Math.max(0, Math.min(15_000, budgetMs)) : 15_000);
-    return this.summary(item, bangumi, wait, true, deadline);
+  /** Earliest time all queued sources of this title can have started, ignoring network latency. */
+  confirmationDelay(item: RatingItem): number {
+    if (!this.queue.length) return 0;
+    const now = Date.now();
+    let delay = 0;
+    for (const provider of providers) {
+      if (this.cooling(provider)) continue;
+      const spec = this.describe(item, provider);
+      if (!('parse' in spec)) continue;
+      const step = intervals[provider];
+      let start = Math.max(now, (this.starts.get(provider) ?? -Infinity) + step);
+      for (const entry of this.queue) {
+        if (entry.spec.provider !== provider) continue;
+        if (entry.spec.link === spec.link) { delay = Math.max(delay, start - now); break; }
+        start += step;
+      }
+    }
+    return delay;
   }
-  peek(item: RatingItem, bangumi: BangumiRatingState): Promise<RatingSummary> { return this.summary(item, bangumi, false, false, 0); }
+  get(item: RatingItem, bangumi: BangumiRatingState, wait = false, budgetMs = 15_000, background = false): Promise<RatingSummary> {
+    const deadline = Date.now() + (Number.isFinite(budgetMs) ? Math.max(0, Math.min(15_000, budgetMs)) : 15_000);
+    return this.summary(item, bangumi, wait, background ? SEASON_PENDING : MAX_PENDING, deadline);
+  }
+  peek(item: RatingItem, bangumi: BangumiRatingState): Promise<RatingSummary> { return this.summary(item, bangumi, false, 0, 0); }
   peekKnown(item: RatingItem, bangumi: BangumiRatingState): RatingSummary {
-    const sources = (['mal', 'filmarks', 'anilist'] as const).map(provider => {
+    const sources = providers.map(provider => {
       const spec = this.describe(item, provider);
       if (!('parse' in spec)) return { source: spec, revalidating: false };
       const key = ratingCacheKey(provider, spec.body ? `${spec.url}|${spec.body}` : spec.url);
@@ -58,8 +74,8 @@ export class MultiRatingService {
     });
     return this.combine(item, bangumi, sources);
   }
-  private async summary(item: RatingItem, bangumi: BangumiRatingState, wait: boolean, refresh: boolean, deadline: number): Promise<RatingSummary> {
-    const sources = await Promise.all((['mal', 'filmarks', 'anilist'] as const).map(provider => this.source(item, provider, wait, refresh, deadline)));
+  private async summary(item: RatingItem, bangumi: BangumiRatingState, wait: boolean, limit: number, deadline: number): Promise<RatingSummary> {
+    const sources = await Promise.all(providers.map(provider => this.source(item, provider, wait, limit, deadline)));
     return this.combine(item, bangumi, sources);
   }
   private combine(item: RatingItem, bangumi: BangumiRatingState, sources: SourceResult[]): RatingSummary {
@@ -97,6 +113,33 @@ export class MultiRatingService {
     while (this.states.size > 256) { this.states.delete(this.states.keys().next().value!); this.version++; }
   }
   private cooling(provider: Spec['provider']): boolean { return (this.providerFailures.get(provider) ?? 0) > this.options.now().getTime(); }
+  private recordFailure(spec: Spec, key: string, error: unknown, received: boolean, retryMs: number) {
+    const { provider } = spec, now = this.options.now().getTime();
+    const failure = received ? 'parse' : error instanceof UpstreamError ? error.failure : 'network';
+    if (failure === 'queue' || failure === 'closed' || failure === 404 || failure === 410) return;
+    if (failure === 'parse') this.options.upstream.ratingIssue(spec.url, 'rating_parse_error');
+    // A single bad mapping or response must not block unrelated titles. Only
+    // repeated failures across distinct resources indicate a provider problem.
+    if (failure === 'parse' || failure === 'oversize' || typeof failure === 'number' && failure < 500 && failure !== 429) {
+      let streak = this.strikes.get(provider);
+      if (!streak || now - streak.since >= 60_000) {
+        streak = { since: now, keys: new Set() };
+        this.strikes.set(provider, streak);
+      }
+      streak.keys.add(key);
+      if (streak.keys.size < 3) return;
+    }
+    this.strikes.delete(provider);
+    this.providerFailures.set(provider, now + retryMs);
+    // Release waiters immediately, even when another provider is next in line.
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const entry = this.queue[i];
+      if (entry.spec.provider !== provider) continue;
+      this.queue.splice(i, 1);
+      entry.resolve(this.unavailable(entry.spec, entry.cached));
+    }
+    this.options.upstream.ratingIssue(spec.url, 'rating_cooldown', retryMs);
+  }
   private retryAfter(key: string, spec: Spec, source: ProviderRating, revalidating: boolean): number | undefined {
     if (this.closed || revalidating || source.status === 'unrated' && !source.error) return;
     const now = this.options.now().getTime();
@@ -106,7 +149,7 @@ export class MultiRatingService {
     if (Number.isSafeInteger(remaining) && remaining > 0) return remaining;
     // A full rating queue did not create a task for this resource. Keep that
     // distinct from revalidating, while allowing a bounded caller to try later.
-    if (source.status === 'unavailable' && this.pending.size >= 96) return 1000;
+    if (source.status === 'unavailable' && this.pending.size >= MAX_PENDING) return 1000;
   }
   private unavailable(spec: Spec, cached: ProviderRating | null): ProviderRating {
     return { ...(cached ?? { provider: spec.provider, score: null, maxScore: spec.maxScore, votes: null, url: spec.link, fetchedAt: null, status: 'unavailable' }), error: '评分更新失败，可稍后重试。' };
@@ -133,7 +176,7 @@ export class MultiRatingService {
     }
     return lookup;
   }
-  private async source(item: RatingItem, provider: Spec['provider'], wait: boolean, refresh: boolean, deadline: number): Promise<SourceResult> {
+  private async source(item: RatingItem, provider: Spec['provider'], wait: boolean, limit: number, deadline: number): Promise<SourceResult> {
     const described = this.describe(item, provider);
     if (!('parse' in described)) return { source: described, revalidating: false };
     const spec = described, key = ratingCacheKey(provider, spec.body ? `${spec.url}|${spec.body}` : spec.url);
@@ -145,9 +188,9 @@ export class MultiRatingService {
     let task = this.pending.get(key);
     const fresh = !this.states.get(key)?.needsRefresh && !!cached?.fetchedAt && this.options.now().getTime() - Date.parse(cached.fetchedAt) < DAY;
     if (!task && !fresh && this.cooling(provider)) { const source = this.unavailable(spec, cached); return { source, revalidating: false, retryAfterMs: this.retryAfter(key, spec, source, false) }; }
-    if (!task && !this.closed && refresh && !fresh && (this.states.get(key)?.retryUntil ?? 0) <= this.options.now().getTime()) {
-      if (this.pending.size >= 96) return { source: { ...fallback, error: '评分更新任务较多，请稍后重试。' }, revalidating: false, retryAfterMs: 1000 };
-      task = this.enqueue(spec, () => this.load(key, spec, cached)).catch(() => ({ ...fallback, error: '评分服务正在关闭。' })).finally(() => { this.pending.delete(key); this.version++; });
+    if (!task && !this.closed && limit > 0 && !fresh && (this.states.get(key)?.retryUntil ?? 0) <= this.options.now().getTime()) {
+      if (this.pending.size >= limit) return { source: { ...fallback, error: '评分更新任务较多，请稍后重试。' }, revalidating: false, retryAfterMs: 1000 };
+      task = this.enqueue(key, spec, cached).catch(() => ({ ...fallback, error: '评分服务正在关闭。' })).finally(() => { this.pending.delete(key); this.version++; });
       this.pending.set(key, task); this.version++;
     }
     if (task && wait) {
@@ -160,21 +203,20 @@ export class MultiRatingService {
     }
     return { source: fallback, revalidating: !!task, retryAfterMs: this.retryAfter(key, spec, fallback, !!task) };
   }
-  private enqueue(spec: Spec, run: Queued['run']): Promise<ProviderRating> {
-    return new Promise((resolve, reject) => { this.queue.push({ spec, run, resolve, reject }); this.pump(); });
+  private enqueue(key: string, spec: Spec, cached: ProviderRating | null): Promise<ProviderRating> {
+    return new Promise((resolve, reject) => { this.queue.push({ spec, key, cached, resolve, reject }); this.pump(); });
   }
   private pump() {
     clearTimeout(this.wake); this.wake = undefined;
     if (this.closed || this.active || !this.queue.length) return;
-    const delay = (entry: Queued) => this.cooling(entry.spec.provider) ? 0 : Math.max(0, (this.starts.get(entry.spec.provider) ?? -Infinity) + intervals[entry.spec.provider] - Date.now());
+    const delay = (entry: Queued) => Math.max(0, (this.starts.get(entry.spec.provider) ?? -Infinity) + intervals[entry.spec.provider] - Date.now());
     const index = this.queue.findIndex(entry => delay(entry) === 0);
     if (index < 0) { this.wake = setTimeout(() => this.pump(), Math.min(...this.queue.map(delay))); return; }
     const entry = this.queue.splice(index, 1)[0]; this.active = true;
-    if (!this.cooling(entry.spec.provider)) this.starts.set(entry.spec.provider, Date.now());
-    void entry.run().then(entry.resolve, entry.reject).finally(() => { this.active = false; this.version++; this.pump(); });
+    this.starts.set(entry.spec.provider, Date.now());
+    void this.load(entry).then(entry.resolve, entry.reject).finally(() => { this.active = false; this.version++; this.pump(); });
   }
-  private async load(key: string, spec: Spec, cached: ProviderRating | null): Promise<ProviderRating> {
-    if (this.cooling(spec.provider)) return this.unavailable(spec, cached);
+  private async load({ key, spec, cached }: Queued): Promise<ProviderRating> {
     const needsRefresh = this.states.get(key)?.needsRefresh;
     let received = false;
     try {
@@ -184,12 +226,13 @@ export class MultiRatingService {
       const source: ProviderRating = { provider: spec.provider, ...value, maxScore: spec.maxScore, url: spec.link, fetchedAt, status: value.score === null ? 'unrated' : 'ready' };
       if (!validProviderRating(source)) throw new Error('评分来源响应无效');
       try { await this.options.store.write(key, spec.provider === 'filmarks' ? { ...source, filmarksCountsVersion: 1 } : source, fetchedAt); } catch { source.error = '评分已更新，但缓存未保存。'; }
-      this.providerFailures.delete(spec.provider); this.remember(key, { source, retryUntil: 0 }); return source;
+      this.providerFailures.delete(spec.provider); this.strikes.delete(spec.provider);
+      this.remember(key, { source, retryUntil: 0 }); return source;
     } catch (error) {
       // Never surface upstream HTML/JSON (or credentials) in error messages.
       const source = this.unavailable(spec, cached);
       const retry = error instanceof UpstreamError && error.retryAt ? Math.max(60_000, error.retryAt - Date.now()) : 60_000;
-      if (!received && providerFailure(error)) this.providerFailures.set(spec.provider, this.options.now().getTime() + retry);
+      this.recordFailure(spec, key, error, received, retry);
       this.remember(key, { source, retryUntil: this.options.now().getTime() + retry, needsRefresh }); return source;
     }
   }
