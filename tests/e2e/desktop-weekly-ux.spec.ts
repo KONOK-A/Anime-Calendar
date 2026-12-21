@@ -87,6 +87,35 @@ test('竖列七天日期栏在长列表中对齐吸顶，今日片单保留全�
   expect(Math.max(...tops)).toBeLessThan(header!.height + 16);
 });
 
+test('今天较短时背景止于末张卡片，滚过短列后七天日期仍对齐吸顶', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const catalog: CatalogSnapshot = await (await page.request.get('/api/catalog')).json();
+  for (const [i, item] of catalog.items.slice(0, 9).entries()) {
+    const at = `2026-10-${i ? 30 : 29}T05:0${i}:00Z`;
+    item.rule = { anchor: at, frequency: 'once', raw: `R/${at}/P0D`, end: null };
+    delete item.networkAiring;
+  }
+  await useCatalogFixture(page, catalog);
+  await page.goto('/#/weekly');
+  const grid = page.locator('.weekly-grid'), today = grid.locator('.day-column.today');
+  await expect(today.locator('.anime-card')).toHaveCount(1);
+  await expect(grid.locator('[data-day="2026-10-30"] .anime-card')).toHaveCount(8);
+  const gap = await today.evaluate(column => {
+    const frame = getComputedStyle(column, '::before');
+    const bottom = frame.content === 'none' ? column.getBoundingClientRect().bottom
+      : column.getBoundingClientRect().top + parseFloat(frame.marginTop) + parseFloat(frame.height);
+    return bottom - column.querySelector('.anime-card')!.getBoundingClientRect().bottom;
+  });
+  expect(gap).toBeCloseTo(6, 0);
+  await grid.evaluate(el => scrollBy({ top: el.getBoundingClientRect().top + 450, behavior: 'instant' }));
+  const tops = await grid.locator('.day-heading').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().top));
+  expect(tops).toHaveLength(7);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  expect(Math.min(...tops)).toBeGreaterThan(0);
+});
+
 test('短桌面首屏能完整看到首条排期，长标题保留时间和操作', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
