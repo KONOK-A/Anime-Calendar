@@ -1,8 +1,16 @@
 import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView } from '../shared/types';
 import { STREAMING_ACCESS_POLICY } from '../shared/airing-policy';
+import { ratingProviders, type CardRating, type RatingProvider } from '../shared/scores';
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+// Discard an invalid optional badge without discarding the underlying catalog.
+export function validCardRating(value: unknown): value is CardRating {
+  return record(value) && (value.score === null || typeof value.score === 'number' && value.score > 0 && value.score <= 10)
+    && Number.isSafeInteger(value.refreshAt) && Number(value.refreshAt) >= 0
+    && (value.expiresAt === undefined || Number.isSafeInteger(value.expiresAt) && Number(value.expiresAt) > 0)
+    && (value.provider === undefined || ratingProviders.includes(value.provider as RatingProvider));
+}
 const instant = (value: unknown) => value === null || typeof value === 'string' && Number.isFinite(Date.parse(value));
 const source = (value: unknown) => record(value) && instant(value.fetchedAt) && (value.error === null || typeof value.error === 'string');
 const rule = (value: unknown) => record(value) && instant(value.anchor) && instant(value.end) && typeof value.raw === 'string' && ['once', 'daily', 'weekly', 'unsupported', 'unknown'].includes(String(value.frequency));

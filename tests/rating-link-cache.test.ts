@@ -73,6 +73,71 @@ describe('常规网络排期的页面缓存隔离', () => {
 });
 
 describe('评分关联变化后的页面缓存', () => {
+  it('季度精简分不进入详情缓存，截止后只为可见卡片取新分', async () => {
+    vi.useFakeTimers();
+    const { state } = setup(), expiresAt = Date.now() + 60_000;
+    const requests: string[] = [];
+    const badge = { score: 7, refreshAt: expiresAt + 3600_000, expiresAt };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://127.0.0.1');
+      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), cardRatings: {
+        'bgm:1': badge, 'bgm:2': badge, 'bgm:999': badge,
+      } });
+      requests.push(url.searchParams.get('ids')!);
+      return Response.json([summary(true)]);
+    }));
+    await state.loadPage('#/season/2026/4');
+    const stop = state.observeCard('bgm:1', false);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(state.seasonBadges.size).toBe(2);
+    expect(state.ratingSummaries.size).toBe(0);
+    expect(requests).toEqual([]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(state.seasonBadges.size).toBe(0);
+    expect(requests).toEqual(['bgm:1']);
+    expect(state.ratingSummaries.get('bgm:1')?.count).toBe(3);
+    stop();
+  });
+
+  it('损坏或过期的精简分不影响目录，离线缓存不会保留超期的综合分', async () => {
+    const { state, io } = setup(), cached = await io.open('anime-calendar:views:v1');
+    const data = { ...view(true), cardRatings: {
+      'bgm:1': { score: 7.5, refreshAt: Date.now() + 1000, expiresAt: Date.now() - 1 },
+      'bgm:2': { score: 21, refreshAt: '坏数据' },
+    } };
+    await cached.put(new Request('http://127.0.0.1/__anime_calendar_cache__/v1/views/season%3A2026-4'), Response.json({ schemaVersion: 1, savedAt: Date.now(), etag: null, data }));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+    await state.loadPage('#/season/2026/4');
+    await vi.waitFor(() => expect(state.viewError.value).toContain('连不上服务器'));
+    expect(state.catalog.value?.items).toHaveLength(2);
+    expect(state.seasonBadges.size).toBe(0);
+  });
+
+  it('季度重新校验后，已挂载卡片从新鲜分变为待补分时只更新可见作品', async () => {
+    const { state } = setup();
+    const fresh = Date.now() + 3600_000;
+    let refreshAt = fresh;
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://127.0.0.1');
+      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), cardRatings: {
+        'bgm:1': { score: 7, refreshAt }, 'bgm:2': { score: 8, refreshAt },
+      } });
+      requests.push(url.searchParams.get('ids')!);
+      return Response.json([summary(true)]);
+    }));
+    await state.loadPage('#/season/2026/4');
+    const stop = state.observeCard('bgm:1', false);
+    expect(state.seasonBadges.get('bgm:1')?.score).toBe(7);
+    expect(state.ratingsLoading.size).toBe(0);
+    refreshAt = 0;
+    await state.loadPage('#/season/2026/4', true);
+    await vi.waitFor(() => expect(state.ratingSummaries.get('bgm:1')?.count).toBe(3));
+    expect(state.seasonBadges.has('bgm:1')).toBe(false);
+    expect(requests).toEqual(['bgm:1']);
+    stop();
+  });
+
   it('同标签页原未关联评分不会在目录补齐ID后被24小时内存缓存锁住', async () => {
     let linked = false, calls = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).includes('/catalog/season') ? Response.json(view(linked)) : (calls++, Response.json(summary(linked)))));

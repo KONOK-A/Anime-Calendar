@@ -1,5 +1,8 @@
 import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
+import { createApp } from '../server/app.js';
+import { listenTestServer } from './support/listen.js';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -43,6 +46,45 @@ beforeEach(async () => {
 afterEach(async () => {
   await close();
   await rm(directory, { recursive: true, force: true });
+});
+
+it('季度响应只附卡片需要的评分，冷却不阻塞，过期或刷新后旧 ETag 不能复用', async () => {
+  const store = await seed();
+  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await writeFile(join(directory, 'rating-links.json'), JSON.stringify({ version: 1, links: [{
+    animeId: 'bgm:1', sourceUrl: 'https://filmarks.com/animes/11/22', filmarks: { seriesId: 11, seasonId: 22 },
+  }] }));
+  await open(); await close();
+  const cutoff = +now + 1000, retryAt = +now + 3600_000;
+  inspect(db => {
+    db.prepare("INSERT INTO ratings VALUES('filmarks','11/22',4,10,'ready',?,'filmarks')").run(new Date(cutoff - 7 * 86400_000).toISOString());
+    db.prepare("INSERT INTO sync_state(source,scope,checked_at,accepted_count,context_json) VALUES('filmarks','cooldown',?,0,?)").run(original, String(retryAt));
+  });
+  const upstream = vi.fn(async () => Response.json({ id: 1, name: '星旅', rating: { score: 8, total: 55 } }));
+  const app = await open(upstream);
+  const server = await listenTestServer(createServer(createApp(app, directory)));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('no port');
+    const base = 'http://127.0.0.1:' + address.port + '/api/catalog/';
+    const season = (etag?: string) => fetch(base + 'season?season=2026-4', { headers: etag ? { 'if-none-match': etag } : {} });
+    const first = await season(), etag = first.headers.get('etag')!;
+    const view = await first.json();
+    expect(view.cardRatings['bgm:1']).toEqual({ score: 7, expiresAt: cutoff, refreshAt: retryAt });
+    expect((await season(etag)).status).toBe(304);
+    expect(await (await fetch(base + 'items?ids=bgm:1')).json()).not.toHaveProperty('cardRatings');
+    now = new Date(cutoff);
+    const expired = await season(etag);
+    expect(expired.status).toBe(200);
+    expect((await expired.json()).cardRatings['bgm:1']).toEqual({ score: 6, provider: 'bangumi', refreshAt: retryAt });
+    expect(upstream).not.toHaveBeenCalled();
+    now = new Date(+now + 86400_000);
+    await app.detail('bgm:1', true);
+    const refreshed = await season(expired.headers.get('etag')!);
+    expect(refreshed.status).toBe(200);
+    expect((await refreshed.json()).cardRatings['bgm:1'].score).toBe(8);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
 it('切换评分排序时首个响应就带回整季 SQLite 评分，不等待外站确认或逐部详情', async () => {
@@ -223,9 +265,13 @@ it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有�
   await restored.refresh();
   expect(restored.item('bgm:1')?.title).toBe('更新标题');
   expect(restored.status().warnings.join()).toContain('历史资料');
+  expect(restored.catalogRatings(restored.catalog()!.items).ratings['bgm:2']).toEqual({
+    score: 8, refreshAt: +now + ARCHIVE_RATING_AGE, expiresAt: +now + ARCHIVE_RATING_AGE,
+  });
   expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 8 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', episodes: 12, rating: { score: 8 } });
   now = new Date(+now + ARCHIVE_RATING_AGE);
+  expect(restored.catalogRatings(restored.catalog()!.items).ratings['bgm:2']?.score).toBe(6);
   expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 6 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', rating: { score: 6 } });
 });

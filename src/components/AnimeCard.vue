@@ -33,7 +33,13 @@ async function copyTitle() {
 }
 const detail = computed(() => state.details.get(props.anime.id));
 const rating = computed(() => props.ratingOverride === undefined ? detail.value?.rating : props.ratingOverride);
-const ratingSummary = computed(() => resolveRatingSummary(props.summaryOverride, props.ratingOverride === undefined ? state.ratingSummaries.get(props.anime.id) : undefined, rating.value, props.anime.sourceUrl, detail.value?.detailFetchedAt));
+const ratingSummary = computed(() => {
+  if (props.summaryOverride === undefined && props.ratingOverride === undefined) {
+    const badge = state.seasonBadges.get(props.anime.id);
+    if (badge) return badge;
+  }
+  return resolveRatingSummary(props.summaryOverride, props.ratingOverride === undefined ? state.ratingSummaries.get(props.anime.id) : undefined, rating.value, props.anime.sourceUrl, detail.value?.detailFetchedAt);
+});
 const adaptation = computed(() => resolveAdaptation(props.anime.adaptation, detail.value));
 const saved = computed(() => state.favorites.value.includes(props.anime.id));
 const eventNote = computed(() => {

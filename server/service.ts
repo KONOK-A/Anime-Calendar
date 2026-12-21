@@ -23,7 +23,7 @@ import { PosterError, PosterStore } from './posters.js';
 import { SeasonRatingService } from './season-ratings.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { MultiRatingService, type BangumiRatingState } from './multi-ratings.js';
-import { expireFilmarks, summarizeRatings, type RatingSummary } from '../shared/scores.js';
+import { expireFilmarks, summarizeRatings, type CardRating, type RatingSummary } from '../shared/scores.js';
 import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
 import { normalizeRatingLinks, reviewedRatingLink, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
@@ -93,6 +93,7 @@ export class AnimeService {
   readonly seasonRatings: SeasonRatingService;
   private readonly ratingSources: MultiRatingService;
   private readonly ratingDetails = new Map<string, RatingDetail>();
+  private detailRatingVersion = 0;
   // A detail view may display a newer score without changing the age of its metadata.
   private readonly viewRatings = new WeakMap<AnimeDetail, RatingDetail>();
   private readonly previews = new Map<string, BangumiPreview & { at: number; imageAt: number }>();
@@ -658,6 +659,25 @@ export class AnimeService {
       || this.retryPublicationAt > 0 && this.retryPublicationAt <= this.now().getTime()
       || !!(this.base || this.published) && !this.supplementTask && this.annict.dueNow(this.now());
   }
+  get cardRatingVersion() { return this.detailRatingVersion + this.ratingSources.observationRevision; }
+  currentCardRatings(version: number, until: number) {
+    return version === this.cardRatingVersion && this.now().getTime() < until;
+  }
+
+  // Read the same local observations as the ranking. Never start a ranking
+  // job or fetch metadata for titles the visitor has not scrolled to.
+  catalogRatings(items: Anime[]) {
+    const ratings: Record<string, CardRating> = {};
+    let until = Infinity;
+    if (this.db) for (const { item, id, detail, summary } of this.cachedSeasonRatings(items)) {
+      const badge = this.ratingSources.cardRating(item, summary, detail?.archiveUntil);
+      if (!badge) continue;
+      ratings[id] = badge;
+      if (badge.expiresAt) until = Math.min(until, badge.expiresAt);
+    }
+    return { ratings, until };
+  }
+
   private cachedSeasonRatings(items: Anime[]) {
     const rows = [];
     // Collect each chunk before the next one can evict its provider keys
@@ -668,7 +688,7 @@ export class AnimeService {
       for (const item of group) {
         const detail = this.knownRating(item.id);
         const summary = this.ratingSources.peekKnown(item, ratingState(detail, !detail && !!item.bangumiId));
-        rows.push({ id: item.id, detail, summary });
+        rows.push({ id: item.id, item, detail, summary });
       }
     }
     return rows;
@@ -859,6 +879,9 @@ export class AnimeService {
     }
     const detail = this.composeDetail(anime, result);
     const observation = this.viewRatings.get(detail)!;
+    const previous = this.knownRating(id);
+    if (previous?.detailFetchedAt !== observation.detailFetchedAt || previous?.rating?.score !== observation.rating?.score
+        || previous?.detailError !== observation.detailError) this.detailRatingVersion++;
     this.rememberRatingDetail(id, observation);
     if (result.data && !result.revalidating && !failedDetail(observation)) this.seasonRatings.invalidate(id, observation);
     return detail;

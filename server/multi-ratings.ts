@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { AnimeRating } from '../shared/types.js';
-import { expireFilmarks, summarizeRatings, validProviderRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { CacheStore } from './cache.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type FilmarksLink, type ParsedRating } from './rating-providers.js';
@@ -43,6 +43,7 @@ export class MultiRatingService {
   private readonly active = new Set<Spec['provider']>();
   private closed = false;
   private version = 0;
+  private observations = 0;
   private wake?: ReturnType<typeof setTimeout>;
   private readonly sqlite?: ProviderRatings;
   constructor(private readonly options: MultiRatingOptions) {
@@ -81,6 +82,30 @@ export class MultiRatingService {
   }
 
   get revision(): number { return this.version; }
+  // Queue changes and eviction matter to a sorting job, but not to HTTP validators.
+  get observationRevision(): number { return this.observations; }
+
+  cardRating(item: RatingItem, summary: RatingSummary, archiveUntil?: number): CardRating | undefined {
+    let refreshAt = Infinity, expiresAt = archiveUntil ?? Infinity;
+    for (const source of summary.sources) {
+      if (source.status === 'unlinked' || source.status === 'disabled') continue;
+      const at = source.fetchedAt ? Date.parse(source.fetchedAt) : 0;
+      let due = at && !source.error ? at + DAY : 0;
+      if (source.provider === 'bangumi') {
+        if (archiveUntil) due = archiveUntil;
+      } else {
+        if (source.provider === 'filmarks' && at && source.status === 'ready') expiresAt = Math.min(expiresAt, at + FILMARKS_MAX_AGE);
+        const spec = this.describe(item, source.provider);
+        const state = 'parse' in spec ? this.states.get(keyFor(spec)) : undefined;
+        // An unavailable provider must not suppress a different site's refresh.
+        due = Math.max(state?.needsRefresh ? 0 : due, state?.retryUntil ?? 0, this.providerFailures.get(source.provider) ?? 0);
+      }
+      refreshAt = Math.min(refreshAt, due);
+    }
+    if (!Number.isFinite(refreshAt) || !refreshAt && !summary.count) return;
+    const provider = singleRatingProvider(summary);
+    return { score: summary.score, refreshAt, ...(provider && { provider }), ...(Number.isFinite(expiresAt) && { expiresAt }) };
+  }
   /** Earliest time all queued sources of this title can have started, ignoring network latency. */
   confirmationDelay(item: RatingItem): number {
     if (!this.queue.length) return 0;
@@ -302,7 +327,7 @@ export class MultiRatingService {
       this.active.add(provider);
       this.starts.delete(provider);
       void this.load(entry).then(entry.resolve, entry.reject).finally(() => {
-        this.active.delete(provider); this.version++; this.pump();
+        this.active.delete(provider); this.version++; this.observations++; this.pump();
       });
     }
     if (Number.isFinite(next)) this.wake = setTimeout(() => this.pump(), Math.max(1, next - Date.now()));

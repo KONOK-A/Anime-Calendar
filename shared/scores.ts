@@ -1,4 +1,11 @@
 export type RatingProvider = 'bangumi' | 'mal' | 'filmarks' | 'anilist';
+/** A catalog badge is not a detail response. Times are absolute Unix milliseconds. */
+export interface CardRating {
+  score: number | null;
+  provider?: RatingProvider;
+  refreshAt: number;
+  expiresAt?: number;
+}
 export interface ProviderRating {
   provider: RatingProvider; score: number | null; maxScore: 5 | 10 | 100; votes: number | null;
   url: string | null; fetchedAt: string | null; status: 'ready' | 'unrated' | 'unlinked' | 'unavailable' | 'disabled'; error?: string | null;
@@ -11,6 +18,11 @@ export interface RatingSummary {
   confirmAfterMs?: number;
 }
 export const ratingProviders: RatingProvider[] = ['bangumi', 'mal', 'filmarks', 'anilist'];
+export function singleRatingProvider(summary: RatingSummary) {
+  if (summary.count === 1 && (summary.sources.length < ratingProviders.length || summary.sources.some(source => source.status === 'unavailable'))) {
+    return summary.sources.find(row => row.status === 'ready')?.provider;
+  }
+}
 export const scales = { bangumi: 10, mal: 10, filmarks: 5, anilist: 100 } as const;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const instant = (value: unknown) => value === null || typeof value === 'string' && Number.isFinite(Date.parse(value));

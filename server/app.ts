@@ -16,7 +16,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   const app = express(); app.disable('x-powered-by');
   const publicOrigin = options.publicOrigin, publicHost = publicOrigin ? new URL(publicOrigin).host : undefined;
   let lastManualRefresh: number | undefined;
-  const responses = new Map<string, { body: string; etag: string }>(); let previousEpoch = '';
+  const responses = new Map<string, { body: string; etag: string; scores?: { version: number; until: number } }>(); let previousEpoch = '';
   app.use((req, res, next) => {
     const requestId = randomUUID(), started = performance.now(); res.setHeader('X-Request-ID', requestId);
     res.on('finish', () => options.observe?.({ event: 'http', requestId, method: req.method, route: String(req.route?.path ?? (req.path.startsWith('/api') ? '/api/unknown' : '/static')), status: res.statusCode, durationMs: Math.round((performance.now() - started) * 100) / 100, cache: res.getHeader('X-Cache') ?? null }));
@@ -95,13 +95,21 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     // The watchlist already has this snapshot's diagnostics. Runtime warnings can change independently.
     const knownWarnings = scope.type === 'items' && req.query.warningsRevision === catalogRevision(snapshot);
     const key = scope.type === 'season' ? `${scope.key}:${service.adaptationVersion(scope.season)}` : knownWarnings ? `${scope.key}:compact` : scope.key;
-    let cached = responses.get(key); res.setHeader('X-Cache', cached ? 'hit' : 'miss');
+    let cached = responses.get(key);
+    if (cached?.scores && !service.currentCardRatings(cached.scores.version, cached.scores.until)) cached = undefined;
+    res.setHeader('X-Cache', cached ? 'hit' : 'miss');
     if (!cached) {
       const view = projectCatalog(snapshot, service.status(knownWarnings ? null : snapshot), scope, now);
       if (knownWarnings && view.catalog) view.catalog.warnings = [];
-      if (scope.type === 'season' && view.catalog) view.catalog.items = await service.withAdaptations(scope.season, view.catalog.items);
+      let scores;
+      if (scope.type === 'season' && view.catalog) {
+        view.catalog.items = await service.withAdaptations(scope.season, view.catalog.items);
+        const { ratings, until } = service.catalogRatings(view.catalog.items);
+        if (Object.keys(ratings).length) view.cardRatings = ratings;
+        scores = { version: service.cardRatingVersion, until };
+      }
       const body = JSON.stringify(view);
-      cached = { body, etag: `W/"${createHash('sha256').update(body).digest('hex')}"` };
+      cached = { body, etag: `W/"${createHash('sha256').update(body).digest('hex')}"`, scores };
       if (epoch === previousEpoch) responses.set(key, cached); if (responses.size > 32) responses.delete(responses.keys().next().value!);
     }
     const { body, etag } = cached;

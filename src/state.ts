@@ -7,11 +7,11 @@ import { useTheme } from './theme';
 import { useBrowseState } from './browse';
 import type { CatalogColumns, WeeklyLayout } from './presentation';
 import { DataCache, type CachedData } from './data-cache';
-import { isAnimeDetail, isCatalogView, isCurrentCatalogView } from './data-validation';
+import { isAnimeDetail, isCatalogView, isCurrentCatalogView, validCardRating } from './data-validation';
 import { catalogRequests, type CatalogRequest } from './catalog-requests';
 import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from './season-ratings';
 import { createCardRatings } from './card-ratings';
-import { expireFilmarks, retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores';
+import { expireFilmarks, retainUnavailableRatings, validRatingSummary, type CardRating, type RatingSummary } from '../shared/scores';
 import { createWatchCatalog, watchReferenceEvents, watchWeekRequests } from './watchlist/catalog';
 import { useWatchLibrary } from './watchlist/library';
 import { watchTitle } from './watchlist/model';
@@ -55,6 +55,7 @@ export function createAppState() {
   const cache = new DataCache(text => { if (notice.value?.kind !== 'error') notify(text); });
   const seasonRatings = createSeasonRatings(cache);
   const cardRatings = createCardRatings(json);
+  const seasonBadges = shallowReactive(new Map<string, CardRating>());
   const retryAt = new Map<string, number>();
   onUnmounted(() => seasonRatings.cancel());
   const knownItems = shallowReactive(new Map<string, Anime>()), viewRequests = new Map<string, Promise<{ data: CatalogView; etag: string | null }>>();
@@ -72,6 +73,12 @@ export function createAppState() {
     for (const [id, summary] of ratingSummaries) {
       const current = expireFilmarks(summary, time);
       if (current !== summary) ratingSummaries.set(id, current);
+    }
+    for (const [id, badge] of seasonBadges) {
+      if (badge.expiresAt && time >= badge.expiresAt) {
+        seasonBadges.delete(id);
+        if (cardOwners.get(id) && /^#?\/season(?:\/|$)/.test(currentRoute)) void loadRatings(id);
+      }
     }
     seasonRatings.expire(time);
   }
@@ -230,6 +237,21 @@ export function createAppState() {
       if (missingDetails.delete(item.id)) detailErrors.delete(item.id);
     }
     catalog.value = { ...last.catalog, items: [...byId.values()] };
+    // The cached view may already be mounted when revalidation returns.
+    // A changed badge does not remount the card or retrigger IntersectionObserver.
+    const mounted = last.scope.type === 'season'
+      ? [...seasonBadges.keys()].filter(id => cardOwners.get(id) && byId.has(id)) : [];
+    seasonBadges.clear();
+    if (last.scope.type === 'season' && last.cardRatings) {
+      const time = Date.now();
+      for (const item of last.catalog.items) {
+        const badge = last.cardRatings[item.id];
+        if (!validCardRating(badge) || badge.expiresAt && badge.expiresAt <= time) continue;
+        if (!changedRatings.has(item.id) && ratingSummaries.get(item.id)?.count && (cached || badge.refreshAt <= time)) continue;
+        seasonBadges.set(item.id, badge);
+        if (badge.refreshAt > time && cardOwners.get(item.id)) pendingRatings.get(item.id)?.controller.abort('catalog-updated');
+      }
+    }
     // Only live status polling may finish an already-observed refresh.
     if (!cached || !status.value) {
       const next = structuredClone(last.status);
@@ -243,6 +265,7 @@ export function createAppState() {
       ratingSummaries.delete(id); ratingIdentities.delete(id); retryAt.delete(id);
       if (cardOwners.get(id) !== 0 || detailId === id) void loadRatings(id, true);
     }
+    for (const id of mounted) if (!changedRatings.has(id)) void loadRatings(id);
   }
   function fetchView(request: CatalogRequest, previous: CachedData<CatalogView> | undefined, force: boolean, signal?: AbortSignal) {
     const key = `${request.scope.key}|${force ? 'force' : previous?.etag ?? ''}`;
@@ -408,6 +431,7 @@ export function createAppState() {
     const known = stored && expireFilmarks(stored, Date.now());
     if (known && known !== stored) ratingSummaries.set(id, known);
     const batch = !!cardOwners.get(id) && detailId !== id && /^#?\/season(?:\/|$)/.test(currentRoute);
+    if (batch && (seasonBadges.get(id)?.refreshAt ?? 0) > Date.now()) return Promise.resolve();
     if (!force && batch && known && ratingIdentities.get(id) === identity && (retryAt.get(id) ?? 0) > Date.now()) return Promise.resolve();
     if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable' || source.error)) return Promise.resolve();
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
@@ -422,6 +446,7 @@ export function createAppState() {
       const data = retainUnavailableRatings(incoming, ratingSummaries.get(id));
       if (data !== incoming) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
+      if (data.count || !data.revalidating && !data.sources.some(row => row.status === 'unavailable')) seasonBadges.delete(id);
       if (!data.revalidating && data.retryAfterMs && data.retryAfterMs > QUEUE_RETRY_LIMIT_MS) retryAt.set(id, Date.now() + data.retryAfterMs);
       else retryAt.delete(id);
       // After the first response, individual sources show their own state.
@@ -614,7 +639,7 @@ export function createAppState() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
     const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');

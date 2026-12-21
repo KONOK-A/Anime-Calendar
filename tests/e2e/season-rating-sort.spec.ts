@@ -1,7 +1,70 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { SeasonRatings } from '../../shared/types';
 test.beforeEach(async ({ page }) => { await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') }); });
+// Other tests can warm this season in the shared server. Exercise cold and
+// pre-upgrade responses independently of which test ran first.
+async function withoutInlineScores(page: Page) {
+  await page.route('**/api/catalog/season?season=2025-4', async route => {
+    const view = await (await route.fetch()).json();
+    delete view.cardRatings;
+    return route.fulfill({ json: view });
+  });
+}
+
+test('真实季度接口带回已缓存的作品分，进入详情仍取得完整评分来源', async ({ page }) => {
+  await page.request.get('/api/anime/bgm:1000?wait=1');
+  const requests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/ratings') requests.push(...url.searchParams.get('ids')!.split(','));
+  });
+  const view = page.waitForResponse('**/api/catalog/season?season=2025-4');
+  await page.goto('/#/season/2025/4');
+  const catalog = await (await view).json();
+  expect(catalog.cardRatings['bgm:1000'].score).toBe(6.1);
+  const first = page.locator('.catalog-page .anime-card').first();
+  await expect(first.locator('.rating-badge-score')).toHaveText('6.1');
+  await page.clock.runFor(300);
+  expect(requests).not.toContain('bgm:1000');
+  await first.locator('.anime-link').click();
+  await expect(page.locator('.rating-panel [data-provider="bangumi"]')).toContainText('100 人评分');
+});
+
+test('季度卡片在海报和评分接口被阻塞时已显示目录分，仅后台补齐可见的旧分', async ({ page }) => {
+  const batches: string[][] = [], gate = Promise.withResolvers<void>();
+  const fetchedAt = '2026-10-29T04:00:00Z';
+  await page.route('**/api/catalog/season?season=2025-4', async route => {
+    const view = await (await route.fetch()).json();
+    view.cardRatings = Object.fromEntries(view.catalog.items.map(({ id }: { id: string }) => [id, {
+      score: id === 'bgm:1000' ? 8.6 : 7.1, refreshAt: id === 'bgm:1001' || id === 'bgm:1023' ? 0 : Date.parse(fetchedAt) + 86400_000,
+    }]));
+    return route.fulfill({ json: view });
+  });
+  await page.route('**/media/posters/**', async route => { await gate.promise; await route.continue().catch(() => {}); });
+  await page.route('**/api/ratings?ids=*', async route => {
+    const ids = new URL(route.request().url()).searchParams.get('ids')!.split(',');
+    batches.push(ids);
+    await gate.promise;
+    await route.fulfill({ json: ids.map(id => ({
+      id, score: 8.9, count: 1, fetchedAt,
+      sources: [{ provider: 'bangumi', score: 8.9, maxScore: 10, votes: 50, url: 'https://bgm.tv/subject/' + id.slice(4), fetchedAt, status: 'ready' }],
+    })) });
+  });
+  const cards = page.locator('.catalog-page .anime-card');
+  try {
+    await page.goto('/#/season/2025/4', { waitUntil: 'domcontentloaded' });
+    await expect(cards.first().locator('.rating-badge-score')).toHaveText('8.6', { timeout: 2000 });
+    await expect(cards.nth(1).locator('.rating-badge-score')).toHaveText('7.1');
+    await expect.poll(() => batches).toEqual([['bgm:1001']]);
+    await expect(cards.first().locator('img.poster-ready')).toHaveCount(0);
+  } finally { gate.resolve(); }
+  await expect(cards.nth(1).locator('.rating-badge-score')).toHaveText('8.9');
+  await expect(cards.first().locator('.rating-badge-score')).toHaveText('8.6');
+  expect(batches).toEqual([['bgm:1001']]);
+});
+
 test('季度首屏合并可见卡片请求，先显示缓存分，站点冷却期间不逐部轮询', async ({ page }) => {
+  await withoutInlineScores(page);
   const batches: string[][] = [], singles: string[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -139,6 +202,7 @@ test('季度评分：浅深主题及手机下拉与卡片不横向溢出，旧�
   }
 });
 test('筛掉的卡片停止后台确认，重新显示时补齐评分', async ({ page }) => {
+  await withoutInlineScores(page);
   const id = 'bgm:1000';
   let calls = 0, restored = false;
   await page.route('**/api/ratings?ids=*', route => {
