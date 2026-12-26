@@ -114,7 +114,7 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
   .copy-title-button{flex-basis:30px;width:30px;height:26px}
   .copy-title-button:after{content:'';position:absolute;inset:-9px -11px -9px -3px;border-radius:inherit}
 }
-.card-edge-glow{display:none;position:absolute;inset:0;pointer-events:none;border:1px solid transparent;border-radius:inherit;overflow:hidden;z-index:3;opacity:0;transition:opacity .18s,display .18s allow-discrete;mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0);mask-composite:exclude}
+.card-edge-glow{display:none;contain:strict;position:absolute;inset:0;pointer-events:none;border:1px solid transparent;border-radius:inherit;overflow:hidden;z-index:3;opacity:0;transition:opacity .18s,display .18s allow-discrete;mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0);mask-composite:exclude}
 .card-edge-glow:before{content:'';position:absolute;left:0;top:0;width:220px;height:220px;background:radial-gradient(circle,var(--frame-blue),var(--frame-violet) 25%,var(--frame-rose) 42%,transparent 65%);transform:translate(calc(var(--pointer-x,0px) - 110px),calc(var(--pointer-y,0px) - 110px))}
 [data-pointer='active']>.card-edge-glow{display:block;opacity:1}
 @starting-style{[data-pointer='active']>.card-edge-glow{opacity:0}}
@@ -124,7 +124,7 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 .anime-card.lightframe-poster{padding:var(--poster-inset,8px) var(--poster-inset,8px) 0;border-radius:20px;border:1px solid var(--line);background:linear-gradient(150deg,var(--surface),color-mix(in srgb,var(--surface) 92%,var(--accent)));box-shadow:0 10px 24px -15px color-mix(in srgb,var(--accent) 30%,transparent),inset 0 1px 0 var(--surface-glint);overflow:hidden;transition:transform .18s cubic-bezier(.22,1,.36,1),border-color .18s,box-shadow .18s}
 .lightframe-poster .anime-card-body{display:flex;flex-direction:column;height:100%}
 .lightframe-poster .poster-frame{border-radius:12px;overflow:hidden;position:relative;aspect-ratio:5/7;transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s cubic-bezier(.22,1,.36,1)}
-.lightframe-poster[data-pointer='active'] .poster-frame{transition:transform 70ms ease-out}
+.lightframe-poster[data-pointer='active'] .poster-frame{transition:none}
 .lightframe-poster .poster{width:100%;height:100%;object-fit:cover;border-radius:0;transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .2s}
 .lightframe-poster .poster-frame:after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(125deg,rgba(255,255,255,.14),transparent 35%,transparent 74%,rgba(255,255,255,.08));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent);pointer-events:none}
 .lightframe-poster .card-copy{padding:var(--poster-copy-padding,16px 9px 14px);display:flex;flex-direction:column;flex:1;position:relative}
@@ -135,21 +135,124 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 .lightframe-poster .save-card{right:calc(var(--poster-inset,8px) + 8px);top:calc(var(--poster-inset,8px) + 8px);width:36px;height:36px;border-radius:10px;background:color-mix(in srgb,var(--surface) 80%,transparent);backdrop-filter:blur(10px) saturate(1.35);border:1px solid color-mix(in srgb,var(--overlay-line) 90%,var(--line));color:var(--ink);box-shadow:0 4px 12px rgba(16,28,56,.13),inset 0 1px 0 var(--surface-glint)}
 .lightframe-poster .save-card.saved{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);backdrop-filter:none;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 32%,transparent)}
 .lightframe-poster .card-rating{left:8px;top:8px;background:color-mix(in srgb,var(--surface) 80%,transparent);backdrop-filter:blur(10px) saturate(1.35);padding:5px 7px;border:1px solid color-mix(in srgb,var(--overlay-line) 90%,var(--line));font-size:12px;border-radius:8px;box-shadow:0 4px 12px rgba(16,28,56,.11),inset 0 1px 0 var(--surface-glint)}
-.anime-card.lightframe-schedule{position:relative;min-width:0;margin:0;display:block;padding:var(--schedule-padding,12px);border:1px solid color-mix(in srgb,var(--accent) 10%,var(--line));border-radius:13px;background:linear-gradient(145deg,var(--surface) 70%,color-mix(in srgb,var(--surface) 96%,var(--accent)));box-shadow:0 7px 18px -12px color-mix(in srgb,var(--accent) 18%,transparent),inset 0 1px 0 var(--surface-glint);transition:transform .18s,border-color .18s,box-shadow .18s}
-.lightframe-schedule .event-time{display:grid;grid-template-columns:3px minmax(0,1fr) auto;align-items:center;gap:1px 5px;min-height:27px;margin-bottom:var(--schedule-time-gap,12px);padding-right:32px}
-.lightframe-schedule .event-time time{grid-column:2;grid-row:1;min-width:0;color:var(--accent);font-weight:650;letter-spacing:-.6px;font-size:var(--schedule-clock-size,20px);margin-right:0;line-height:1.65;white-space:nowrap}
-.lightframe-schedule .event-time:before{content:'';grid-column:1;grid-row:1;width:3px;height:14px;background:linear-gradient(var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose));border-radius:2px}
-.lightframe-schedule .event-time .compact-rating{grid-column:3;grid-row:1;justify-self:end;gap:3px;font-size:12px;line-height:1.4;color:var(--rating)}
-.lightframe-schedule .anime-card-body{display:flex;gap:9px;align-items:flex-start}
-.lightframe-schedule .poster-frame{width:var(--schedule-poster-size,48px);min-width:var(--schedule-poster-size,48px);flex:0 0 var(--schedule-poster-size,48px);border-radius:6px;overflow:hidden;background:var(--soft);box-shadow:0 3px 6px rgba(26,46,88,.09)}
-.lightframe-schedule .poster{width:var(--schedule-poster-size,48px);min-width:var(--schedule-poster-size,48px);aspect-ratio:5/7;border-radius:0}
-.lightframe-schedule .card-copy{flex:1;min-width:0}.lightframe-schedule .card-copy h3{font-size:13px;font-weight:550;line-height:1.6;margin:0;-webkit-line-clamp:3}
-.lightframe-schedule .card-tags{margin-top:5px;gap:4px;font-size:10px}
-.lightframe-schedule .basis{grid-column:2 / -1;grid-row:2;font-size:10px;line-height:1.6;color:var(--muted)}.lightframe-schedule .basis.official{color:var(--accent)}.lightframe-schedule .basis.hiatus{color:var(--error)}
-.lightframe-schedule .save-card{position:absolute;right:10px;top:11px;bottom:auto;left:auto;display:grid;place-items:center;width:26px;height:26px;margin:0;padding:0;border:0;border-radius:7px;background:var(--soft);color:var(--muted)}
-.lightframe-schedule .save-card svg{width:15px;height:15px}.lightframe-schedule .save-card.saved{background:var(--accent);color:var(--accent-ink);box-shadow:0 2px 6px color-mix(in srgb,var(--accent) 24%,transparent)}.lightframe-schedule .save-card.saved svg{fill:currentColor}
-.lightframe-schedule .event-footnote{font-size:11px;line-height:1.7;margin-top:9px;padding:0;color:var(--muted)}
-.lightframe-schedule:has(:focus-visible){border-color:var(--accent)}
+.anime-card.lightframe-schedule {
+  --save-size: 28px;
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--schedule-padding,12px);
+  border: 1px solid color-mix(in srgb,var(--line) 92%,var(--surface));
+  border-radius: 14px;
+  background: linear-gradient(150deg,var(--surface) 55%,color-mix(in srgb,var(--surface) 96%,var(--frame-blue)));
+  box-shadow: 0 2px 4px -3px rgb(21 32 61 / .11), 1px 8px 18px -15px rgb(23 39 75 / .22), inset 0 1px 0 var(--surface-glint);
+  transition: transform .16s cubic-bezier(.22,1,.36,1), border-color .16s, box-shadow .16s;
+}
+.lightframe-schedule .event-time {
+  display: grid;
+  grid-template-columns: 3px minmax(0,1fr) auto;
+  grid-template-rows: var(--save-size);
+  align-items: center;
+  column-gap: 5px;
+  padding-right: calc(var(--save-size) + 7px);
+  margin-bottom: var(--schedule-time-gap,10px);
+}
+.lightframe-schedule .event-time time {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--schedule-clock-size,20px);
+  line-height: 1.2;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.035em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.lightframe-schedule .event-time::before {
+  content: '';
+  grid-area: 1 / 1;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: linear-gradient(var(--frame-blue), var(--frame-violet) 52%, var(--frame-rose));
+}
+.lightframe-schedule .event-time .compact-rating {
+  grid-area: 1 / 3;
+  justify-self: end;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--rating);
+}
+.lightframe-schedule .anime-card-body { display: flex; flex: 1; gap: 9px; align-items: stretch; }
+.lightframe-schedule .poster-frame {
+  align-self: start;
+  position: relative;
+  flex: 0 0 var(--schedule-poster-size, 48px);
+  width: var(--schedule-poster-size, 48px);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--soft);
+  box-shadow: 0 1px 3px rgb(11 21 50 / .12), 1px 6px 12px -6px rgb(11 21 50 / .28);
+}
+.lightframe-schedule .poster-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgb(24 38 68 / .07), inset 1px 2px 1px -1px rgb(255 255 255 / .36);
+}
+.lightframe-schedule .poster { width: 100%; min-width: 0; aspect-ratio: 5 / 7; border-radius: 0; }
+.lightframe-schedule .card-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.lightframe-schedule .card-copy h3 { font-size: 13px; font-weight: 600; line-height: 1.52; margin: 0; -webkit-line-clamp: 3; text-wrap: pretty; }
+.lightframe-schedule .card-tags { margin-top: auto; padding-top: 5px; gap: 4px 6px; font-size: 11px; }
+.lightframe-schedule .card-tags > .card-type { color: var(--accent); font-weight: 600; }
+.lightframe-schedule .card-tags > .card-adaptation { padding-inline: 0; background: none; }
+.lightframe-schedule .card-tags > .continuing { padding-inline: 0; color: var(--muted); background: none; }
+@media (hover: hover) and (pointer: fine) {
+  .lightframe-schedule .copy-title-button { opacity: .6; }
+  .lightframe-schedule .save-card:not(.saved):hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+}
+.lightframe-schedule .basis {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.lightframe-schedule .basis.official { color: var(--accent); }
+.lightframe-schedule .basis.hiatus { color: var(--error); }
+.lightframe-schedule .save-card {
+  position: absolute;
+  inset: var(--schedule-padding,12px) var(--schedule-padding,12px) auto auto;
+  display: grid;
+  place-items: center;
+  width: var(--save-size);
+  height: var(--save-size);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--muted);
+}
+.lightframe-schedule .save-card svg { width: 16px; height: 16px; }
+.lightframe-schedule .save-card.saved { background: var(--accent); color: var(--accent-ink); box-shadow: 0 3px 8px color-mix(in srgb,var(--accent) 20%,transparent); }
+.lightframe-schedule .save-card.saved svg { fill: currentColor; }
+.lightframe-schedule .event-footnote { font-size: 11px; line-height: 1.65; margin-top: 8px; padding: 0; color: var(--muted); overflow-wrap: anywhere; }
+.lightframe-schedule:has(:focus-visible) { border-color: var(--accent); }
+@media (min-width: 1200px) and (max-width: 1320px) {
+  .anime-card.lightframe-schedule { --save-size: 26px; }
+  .lightframe-schedule .event-time { column-gap: 4px; padding-right: calc(var(--save-size) + 5px); }
+  .lightframe-schedule .event-time .compact-rating { font-size: 11px; gap: 2px; }
+  .lightframe-schedule .anime-card-body { gap: 7px; }
+  .lightframe-schedule .card-tags { font-size: 10px; gap: 3px; }
+}
 .anime-card.lightframe-collection{position:relative;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:19px;background:linear-gradient(140deg,var(--surface),color-mix(in srgb,var(--surface) 94%,var(--accent)));box-shadow:0 12px 28px -20px color-mix(in srgb,var(--accent) 32%,transparent),inset 0 1px 0 var(--surface-glint);transition:transform .18s,border-color .18s,box-shadow .18s}
 .lightframe-collection .anime-card-body{display:grid;grid-template-columns:96px minmax(0,1fr);gap:0 18px;align-items:center;padding:16px}
 .lightframe-collection .poster-frame{grid-column:1;grid-row:1 / span 2;position:relative;aspect-ratio:5/7;padding:4px;border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:0 5px 10px rgba(22,47,91,.09);overflow:hidden;align-self:center}
@@ -179,10 +282,10 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 @media(hover:hover) and (pointer:fine){
   .lightframe-schedule:has(>.anime-link:hover) h3{color:var(--accent)}
   .lightframe-schedule:has(>.anime-link:hover) .poster{filter:brightness(1.04)}
-  .anime-card.lightframe-poster:hover{transform:translateY(-4px);border-color:var(--accent);box-shadow:0 0 18px color-mix(in srgb,var(--accent) 17%,transparent),0 15px 28px -14px color-mix(in srgb,var(--accent) 34%,transparent)}
+  .anime-card.lightframe-poster:hover{transform:translateY(-4px);border-color:color-mix(in srgb,var(--accent) 54%,var(--line));box-shadow:0 3px 6px -4px rgb(17 31 70 / 14%),2px 17px 26px -15px rgb(18 31 68 / 31%),inset 0 1px 0 var(--surface-glint)}
   .lightframe-poster:hover .poster{transform:scale(1.025)}
   .lightframe-poster:hover h3{color:var(--accent)}
-  .lightframe-schedule:hover{border-color:var(--accent);transform:translateY(-2px)}
+  .lightframe-schedule:hover{border-color:color-mix(in srgb,var(--accent) 54%,var(--line));transform:translateY(-2px)}
 }
 @media(max-width:767px),(pointer:coarse){
   .lightframe-poster .save-card:after,.lightframe-collection .save-card:after{content:'';position:absolute;inset:-8px;border-radius:inherit}
@@ -190,7 +293,9 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 }
 @media(max-width:767px){
   .anime-card.lightframe-poster{--poster-inset:6px;padding:6px 6px 0;border-radius:15px}.lightframe-poster .poster-frame{border-radius:9px}.lightframe-poster .card-copy{padding:12px 5px}.lightframe-poster .card-copy h3{font-size:14px}.lightframe-poster .original-title{font-size:11px;margin:6px 0 10px}.lightframe-poster .card-tags{font-size:11px;gap:6px}.lightframe-poster .save-card{width:32px;height:32px}.lightframe-poster .card-rating{font-size:11px;padding:3px 5px}
-  .lightframe-schedule .poster-frame,.lightframe-schedule .poster{width:54px;min-width:54px;flex-basis:54px}.lightframe-schedule .event-time time{font-size:22px}.lightframe-schedule .save-card{width:28px;height:28px}.lightframe-schedule .anime-card-body{gap:12px}.lightframe-schedule .card-copy h3{font-size:14px;-webkit-line-clamp:2}.lightframe-schedule .card-tags{font-size:11px;margin-top:6px}
+  .anime-card.lightframe-schedule { --schedule-poster-size: 50px; --schedule-clock-size: 20px; --save-size: 30px; }
+  .lightframe-schedule .card-copy h3 { font-size: 15px; }
+  .lightframe-schedule .card-tags { gap: 5px 7px; }
 }
 @media(max-width:767px){
   .anime-card.lightframe-collection{border-radius:15px}

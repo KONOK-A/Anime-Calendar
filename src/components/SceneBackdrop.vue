@@ -18,15 +18,16 @@ const calendar = computed(() => {
 
 <template>
   <div ref="element" class="scene-backdrop" :data-variant="variant" :data-motion="active ? 'running' : 'paused'" aria-hidden="true">
-    <svg v-if="variant === 'detail'" class="broadcast-geometry" viewBox="0 0 380 360" fill="none">
+    <svg v-if="variant === 'detail'" class="broadcast-geometry" viewBox="0 0 320 300" fill="none">
       <defs><linearGradient :id="gradient" x1="0" y1="0" x2="1" y2="1"><stop class="frame-stop-blue" /><stop class="frame-stop-violet" offset=".52" /><stop class="frame-stop-rose" offset="1" /></linearGradient></defs>
       <g :stroke="`url(#${gradient})`">
-        <ellipse class="broadcast-orbit outer" cx="190" cy="180" rx="171" ry="145" transform="rotate(-22 190 180)" />
-        <circle class="broadcast-orbit" cx="190" cy="180" r="137" />
-        <path class="broadcast-arc" d="M58 256a152 152 0 0 1 69-215M322 104a152 152 0 0 1-69 215" />
-        <path class="broadcast-guide" d="M61 299h34M285 61h34" />
+        <ellipse class="broadcast-orbit outer" cx="160" cy="150" rx="144" ry="113" transform="rotate(-24 160 150)" />
+        <circle class="broadcast-orbit" cx="160" cy="150" r="119" />
+        <path class="broadcast-arc" d="M41 150a119 119 0 0 1 88.2-114.94M279 150a119 119 0 0 1-88.2 114.94" />
+        <path class="broadcast-guide" d="M50 228h23m174-156h23" />
       </g>
-      <circle class="broadcast-dot start" cx="127" cy="41" r="3" /><circle class="broadcast-dot end" cx="253" cy="319" r="3" />
+      <circle class="broadcast-dot start" cx="129.2" cy="35.06" r="2.8" />
+      <circle class="broadcast-dot end" cx="190.8" cy="264.94" r="2.8" />
     </svg>
     <div v-if="variant === 'feature'" class="broadcast-date">
       <strong class="frame-date-art"><svg class="frame-geometry" viewBox="0 0 420 300" fill="none">
@@ -38,6 +39,7 @@ const calendar = computed(() => {
           <path class="frame-date-rule" d="M4 234h38" />
         </g>
         <circle class="frame-date-dot start" cx="282" cy="4" r="2.5" />
+        <circle class="frame-date-tip" cx="147" cy="217" r="3" />
         <text class="frame-date-meta" x="4" y="94">{{ calendar.year }} / {{ calendar.month }}</text>
         <text class="frame-date-weekday" x="4" y="219">{{ calendar.weekday }}</text>
       </svg></strong>
@@ -48,8 +50,20 @@ const calendar = computed(() => {
     </div>
     <div v-else-if="mediaType" class="broadcast-edition">
       <svg class="broadcast-symbol" viewBox="0 0 108 88" fill="none" :stroke="`url(#${gradient})`" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <g v-if="mediaType === 'tv'"><rect x="17" y="20" width="74" height="49" rx="9" /><path d="m40 10 14 10 14-10M41 77h26M33 61h42" /><path class="broadcast-symbol-detail" d="M25 39v-9a2 2 0 0 1 2-2h12M83 49v9a3 3 0 0 1-3 3" /></g>
-        <g v-else><rect x="14" y="16" width="80" height="58" rx="9" /><path d="M14 33h80M29 48h50M29 58h31" /><circle cx="25" cy="25" r="1" /><circle cx="32" cy="25" r="1" /><circle cx="39" cy="25" r="1" /></g>
+        <g v-if="mediaType === 'tv'">
+          <path d="M39 6l15 12L73 3"/>
+          <rect x="13" y="18" width="82" height="53" rx="12"/>
+          <path d="M43 71l-4 9m26-9 4 9M35 80h38"/>
+          <path class="broadcast-symbol-detail" d="M21 46V35a9 9 0 0 1 9-9h17M61 63h16a10 10 0 0 0 10-10v-6"/>
+          <circle class="broadcast-dot end" cx="87" cy="29" r="2.5" stroke="none"/>
+        </g>
+        <g v-else>
+          <rect x="11" y="11" width="86" height="65" rx="10"/>
+          <path d="M11 29h86M21 20h1m6 0h1m6 0h1"/>
+          <circle cx="54" cy="52" r="15"/>
+          <path class="broadcast-symbol-detail" d="M39 52h30M54 37c-9 7-9 23 0 30m0-30c9 7 9 23 0 30"/>
+          <circle class="broadcast-dot end" cx="89" cy="20" r="2.5" stroke="none"/>
+        </g>
       </svg>
       <strong>{{ mediaType.toUpperCase() }}</strong><span v-if="season">{{ seasonLabel(season) }}</span>
     </div>

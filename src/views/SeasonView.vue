@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { getAiringStatus, seasonLabel } from '../../shared/schedule';
 import { createCatalogMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
 import AnimeCard from '../components/AnimeCard.vue';
+import SeasonImprint from '../components/SeasonImprint.vue';
 import CompactPagination from '../components/CompactPagination.vue';
 import Icon from '../components/Icon.vue';
 import { sortSeasonAnime } from '../season-sort';
@@ -20,16 +21,14 @@ const filtersOpen = ref(false);
 const filterButton = ref<HTMLButtonElement>();
 const airingChoices = { '': '全部', upcoming: '未开播', airing: '连载中', paused: '暂停', ended: '已完结', unknown: '待定' } as const;
 const adaptations = ['', '原创', '漫改', '小说改', '游戏改'] as const;
-const rangeGradient = `season-range-${useId()}`;
 const columnOptions: { count: CatalogColumns; label: string; columns: number; rows: number }[] = [
   { count: 4, label: '舒展布局', columns: 2, rows: 2 },
   { count: 5, label: '标准布局', columns: 3, rows: 2 },
   { count: 6, label: '紧凑布局', columns: 3, rows: 3 },
 ];
 const season = computed(() => props.season ?? state.currentSeason.value);
-const year = computed(() => season.value.split('-')[0]), quarter = computed(() => season.value.split('-')[1]);
-const monthRange = computed(() => [String((Number(quarter.value) - 1) * 3 + 1).padStart(2, '0'), String(Number(quarter.value) * 3).padStart(2, '0')]);
-const years = computed(() => [...new Set([year.value!, String(new Date(state.now.value).getUTCFullYear()), String(new Date(state.now.value).getUTCFullYear() + 1), ...state.seasons.value.map(x => x.season.split('-')[0]!).filter(x => /^\d{4}$/.test(x))])].sort((a, b) => Number(b) - Number(a)));
+const year = computed(() => season.value.split('-')[0]!), quarter = computed(() => Number(season.value.split('-')[1]));
+const years = computed(() => [...new Set([year.value, String(new Date(state.now.value).getUTCFullYear()), String(new Date(state.now.value).getUTCFullYear() + 1), ...state.seasons.value.map(x => x.season.split('-')[0]!).filter(x => /^\d{4}$/.test(x))])].sort((a, b) => Number(b) - Number(a)));
 watch(season, value => { state.browse.seasons[value] ??= { query: '', type: '', page: 1 }; }, { immediate: true });
 const view = computed(() => state.browse.seasons[season.value]!);
 const query = computed({ get: () => view.value.query, set: value => { view.value.query = value; } });
@@ -57,8 +56,12 @@ watch([sort, season, seasonRatingIdentity, () => state.loading.value], () => {
 }, { immediate: true });
 onUnmounted(() => ratings.cancel(ratingOwner));
 const searchTerm = computed(() => normalizeSearchTitle(query.value) ? query.value.trim() : '');
-const extraCount = computed(() => [view.value.airing, view.value.adaptation, view.value.hideSaved].filter(Boolean).length);
-const hasFilters = computed(() => Boolean(searchTerm.value || type.value || extraCount.value));
+const activeFilters = computed(() => [
+  view.value.airing && airingChoices[view.value.airing],
+  view.value.adaptation,
+  view.value.hideSaved && '隐藏已收藏',
+].filter(Boolean));
+const hasFilters = computed(() => Boolean(searchTerm.value || type.value || activeFilters.value.length));
 const names = computed(() => new Map(seasonItems.value.map(item =>
   [item.id, [item.title, item.originalTitle, ...item.aliases].map(normalizeSearchTitle)])));
 const adaptationById = computed(() => new Map(seasonItems.value.map(item => {
@@ -131,15 +134,19 @@ async function changePage(value: number) {
 </script>
 <template>
   <section class="catalog-page">
-    <div class="view-heading catalog-heading"><div><h1>季度目录<span class="heading-dot">.</span></h1></div>
-      <div class="season-imprint" aria-hidden="true"><span>{{ year }}</span>
-        <svg class="season-range" viewBox="0 0 244 84" width="244" height="84" fill="none">
-          <defs><linearGradient :id="rangeGradient" x1="0" y1="0" x2="244" y2="0" gradientUnits="userSpaceOnUse"><stop class="frame-stop-blue" /><stop class="frame-stop-violet" offset=".52" /><stop class="frame-stop-rose" offset="1" /></linearGradient></defs>
-          <g :stroke="`url(#${rangeGradient})`"><text x="1" y="72" textLength="82" lengthAdjust="spacingAndGlyphs">{{ monthRange[0] }}</text><path class="season-range-divider" d="M97 46h48v4H97Z" /><text x="159" y="72" textLength="82" lengthAdjust="spacingAndGlyphs">{{ monthRange[1] }}</text></g>
-        </svg>
+    <header class="view-heading catalog-heading" :data-quarter="quarter">
+      <div class="season-title">
+        <h1>季度目录<span class="heading-dot">.</span></h1>
+        <span class="season-count"><strong>{{ seasonItems.length }}</strong> 部作品</span>
       </div>
-      <div class="season-rail" aria-hidden="true"><span v-for="index in 4" :key="index" :class="{ active: Number(quarter) === index }"><i /><small>{{ (index - 1) * 3 + 1 }}月</small></span></div><span class="season-count">{{ seasonItems.length }} <small>部作品</small></span>
-    </div>
+      <nav class="season-rail" aria-label="同年季度">
+        <a v-for="index in 4" :key="index" :href="`#/season/${year}/${index}`"
+          :aria-label="`${seasonLabel(`${year}-${index}`)}，${(index - 1) * 3 + 1}月`" :aria-current="quarter === index ? 'page' : undefined">
+          <i aria-hidden="true" />{{ (index - 1) * 3 + 1 }}月
+        </a>
+      </nav>
+      <SeasonImprint :year="year" :quarter="quarter" />
+    </header>
     <div class="season-toolbar">
       <div class="season-switch">
         <select class="catalog-picker year-picker" aria-label="年份" :value="year" @change="changeYear"><option v-for="value in years" :key="value" :value="value">{{ value }} 年</option></select>
@@ -165,16 +172,17 @@ async function changePage(value: number) {
       <div class="section-heading" :class="{ 'has-pager': pages > 1 }">
         <h2 id="season-results" ref="resultsHeading" tabindex="-1">{{ seasonLabel(season) }}</h2>
         <button ref="filterButton" type="button" class="catalog-filter-toggle" aria-label="更多筛选" aria-controls="season-filters"
-          :aria-expanded="filtersOpen" :class="{ applied: extraCount }" @click="filtersOpen = !filtersOpen" @keydown.esc="collapseFilters">
+          :aria-expanded="filtersOpen" :class="{ applied: activeFilters.length }" @click="filtersOpen = !filtersOpen" @keydown.esc="collapseFilters">
           <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true">
             <path d="M2 6h3m4 0h9M2 14h9m4 0h3"/><circle cx="7" cy="6" r="2"/><circle cx="13" cy="14" r="2"/>
           </svg>
-          <span>筛选</span><strong v-if="extraCount">{{ extraCount }}</strong>
+          <span>筛选</span><strong v-if="activeFilters.length">{{ activeFilters.length }}</strong>
         </button>
         <div class="catalog-result-tools">
           <p class="catalog-result-meta">
             <span aria-live="polite">{{ hasFilters && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
-            <span>{{ displayedSort === 'rating' ? '评分从高到低' : sort === 'rating' && matching.length ? (ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序') : '首播顺序' }}</span>
+            <span v-if="activeFilters.length && !filtersOpen">{{ activeFilters.join(' · ') }}</span>
+            <span v-if="sort === 'rating' && matching.length">{{ displayedSort === 'rating' ? '评分从高到低' : ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序' }}</span>
           </p>
           <div class="rating-status">
             <span aria-live="polite">{{ ratingStatus }}</span>
@@ -195,7 +203,7 @@ async function changePage(value: number) {
         <div class="season-filter-actions">
           <label class="checkbox-label"><input type="checkbox" v-model="view.hideSaved" />隐藏已收藏</label>
           <small v-if="unclassified">还有 {{ unclassified }} 部未识别原作类型</small>
-          <button type="button" :disabled="!extraCount" @click="clearExtraFilters">重置</button>
+          <button type="button" :disabled="!activeFilters.length" @click="clearExtraFilters">重置</button>
           <button type="button" @click="collapseFilters">收起</button>
         </div>
       </div>

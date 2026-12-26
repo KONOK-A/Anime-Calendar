@@ -6,6 +6,7 @@ import { useAppState } from '../state';
 import AnimeCard from '../components/AnimeCard.vue';
 import Icon from '../components/Icon.vue';
 import FeaturedHero from '../components/FeaturedHero.vue';
+import TodayPosters from '../components/TodayPosters.vue';
 import { markDisclosureInput, useListMotion } from '../motion';
 import '../calendar.css';
 
@@ -148,19 +149,49 @@ onBeforeUnmount(() => {
 <template>
   <section class="weekly-page" aria-label="本周番表">
     <FeaturedHero :events="todayEntries" />
-    <div class="view-heading weekly-heading"><div><h1>本周番表<span class="heading-dot">.</span></h1><p>{{ days[0]?.short }} — {{ days[6]?.short }}</p></div><div class="weekly-controls"><div class="weekly-layout-switch" role="group" aria-label="番表布局"><button aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button><button aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button></div><label class="checkbox-label"><input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />只看追番</label></div></div>
-    <div class="week-meta"><span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span><details ref="scheduleHelp" class="schedule-help"><summary @click="markDisclosureInput"><Icon name="info" :size="14" />排期说明</summary><p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线。<span class="date-hint">日期上的圆点表示当天有追番排期。</span>还没确认网络时间的作品放在下方「排期待定」。</p></details></div>
+    <div class="view-heading weekly-heading">
+      <div class="week-meta">
+        <h1>本周番表<span class="heading-dot">.</span></h1>
+        <div class="week-summary">
+          <span>{{ days[0]?.short }} – {{ days[6]?.short }}</span>
+          <span class="weekly-count" aria-live="polite" aria-atomic="true">{{ events.length }} 条排期</span>
+        </div>
+      </div>
+      <div class="weekly-controls">
+        <div class="weekly-layout-switch" role="group" aria-label="番表布局">
+          <button type="button" aria-label="竖列番表" :aria-pressed="state.weeklyLayout.value === 'columns'" @click="state.setWeeklyLayout('columns')"><Icon name="columns" :size="16" /><span>竖列</span></button>
+          <button type="button" aria-label="横排番表" :aria-pressed="state.weeklyLayout.value === 'rows'" @click="state.setWeeklyLayout('rows')"><Icon name="rows" :size="16" /><span>横排</span></button>
+        </div>
+        <label class="weekly-filter">
+          <input ref="favoritesFilter" v-model="onlyFavorites" type="checkbox" />
+          <Icon name="bookmark" :size="16" />只看追番
+        </label>
+        <details ref="scheduleHelp" class="schedule-help">
+          <summary @click="markDisclosureInput"><Icon name="info" :size="15" />排期说明</summary>
+          <p>按常规网络配信时间整理，跨季续播的作品也包括在内。时间按周推算，到点不一定已上线。<span class="date-hint">日期上的圆点表示当天有追番排期。</span>还没确认网络时间的作品放在下方「排期待定」。</p>
+        </details>
+      </div>
+    </div>
     <div v-if="events.length" class="day-tabs" role="group" aria-label="选择日期">
       <button v-for="day in grouped" :key="day.key" :aria-label="`${day.name} ${day.short}`"
         :aria-description="`${day.entries.length} 条排期，追番 ${day.tracked} 条`"
         :aria-pressed="selectedDay === day.key" :aria-current="today === day.key ? 'date' : undefined"
         :class="{ selected: selectedDay === day.key, today: today === day.key, tracked: day.tracked }" @click="selectDay(day.key)">
-        <span>{{ day.name.slice(2) }}</span><strong>{{ day.day }}</strong>
+        <span>{{ day.name.replace('星期', '周') }}</span><strong>{{ day.day }}</strong>
       </button>
     </div>
     <div v-if="events.length" ref="calendarElement" class="weekly-grid" :data-layout="state.weeklyLayout.value">
       <section v-for="day in grouped" :key="day.key" class="day-column" :class="{ today: day.key === today, 'mobile-selected': day.key === selectedDay }" :data-day="day.key" :aria-label="day.name">
-        <header class="day-heading"><div class="day-heading-date"><time :datetime="day.key"><strong>{{ day.day }}</strong><span class="day-month">{{ Number(day.key.slice(5, 7)) }}月</span></time><span>{{ day.name.replace('星期', '周') }}</span></div><div class="day-heading-meta"><span>{{ day.entries.length }} 条</span><small v-if="day.key === today">今天</small></div></header>
+        <header class="day-heading">
+          <div class="day-heading-date">
+            <time :datetime="day.key"><span class="day-month">{{ Number(day.key.slice(5, 7)) }}月</span><strong>{{ day.key.slice(-2) }}</strong></time>
+            <span class="day-weekday">{{ day.name.replace('星期', '周') }}</span>
+          </div>
+          <div class="day-heading-meta">
+            <small v-if="day.key === today">今天</small>
+            <span>{{ day.entries.length }} 条</span>
+          </div>
+        </header>
         <div class="day-entries" @scroll.passive="horizontalScrolled" @pointerdown.passive="cancelHorizontalRestore" @touchstart.passive="cancelHorizontalRestore"><AnimeCard v-for="event in day.entries" :key="`${event.animeId}-${event.at}`" :anime="items.get(event.animeId)!" :event="event" compact lightframe /><div v-if="!day.entries.length" class="day-empty"><span>—</span><p>{{ onlyFavorites ? '这天没有追番排期' : '这天没有排期' }}</p></div></div>
       </section>
     </div>
@@ -170,25 +201,6 @@ onBeforeUnmount(() => {
       <button v-if="onlyFavorites" class="button" type="button" @click="showAllEvents">查看全部排期</button>
     </div>
     <section v-if="pending.length" class="pending-section"><div class="section-heading"><h2>排期待定 <span>{{ pending.length }}</span></h2></div><div class="pending-links"><a v-for="anime in pending" :key="anime.id" :href="`#/anime/${anime.id}`">{{ anime.title }}<Icon name="chevron" :size="14" /></a></div></section>
-    <section v-if="todayPosters.length" class="today-posters" aria-label="今日片单">
-      <div class="section-heading"><h2>今日片单</h2><span>{{ todayPosters.length }} 部 · {{ days.find(day => day.key === today)?.short }}</span></div>
-      <div class="poster-grid"><AnimeCard v-for="anime in todayPosters" :key="anime.id" :anime="anime" showcase /></div>
-    </section>
+    <TodayPosters v-if="todayPosters.length" :items="todayPosters" :date="days.find(day => day.key === today)?.short" />
   </section>
 </template>
-
-<style scoped>
-.today-posters{margin-top:42px;padding:28px 0 0;border-top:1px solid var(--line)}
-.today-posters>.section-heading{display:flex;justify-content:space-between;align-items:center;flex-direction:row}
-.today-posters h2{font:24px/1.5 WenKai,serif;letter-spacing:1px}.today-posters>.section-heading>span{font-size:12px;color:var(--muted)}
-.today-posters>.poster-grid{
-  --poster-inset:6px;--poster-title-size:14px;--poster-copy-padding:10px 6px 12px;
-  display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:clamp(164px,16vw,216px);
-  gap:16px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;
-  padding:6px 2px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent
-}
-.today-posters :deep(.anime-card){scroll-snap-align:start}
-.today-posters :deep(.original-title),.today-posters :deep(.card-tags){display:none}
-.weekly-page .weekly-heading{margin-bottom:10px}.weekly-page .week-meta{margin-bottom:16px}
-@media(max-width:767px){.today-posters{margin-top:30px;padding-top:22px}.today-posters>.poster-grid{grid-auto-columns:min(44%,180px);gap:12px}.today-posters h2{font-size:23px}.weekly-page .week-meta{margin-bottom:8px}.weekly-page .weekly-heading{gap:8px;margin-bottom:8px}.weekly-page .day-tabs{margin-bottom:12px}.weekly-heading>div:first-child{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}.weekly-heading>div:first-child p{margin-top:0}}
-</style>

@@ -152,7 +152,7 @@ onUnmounted(() => {
             <label class="watch-record-field watch-record-wide"><span>备注</span><textarea v-model="note" rows="3" :maxlength="WATCH_LIMITS.note" placeholder="感想、在哪看、看到哪……" /></label>
             <div v-if="state.watchlist.value.lists.length" class="watch-record-wide watch-record-memberships" role="group" aria-label="所属清单">
               <span>所属清单</span>
-              <div class="watch-record-list-options"><label v-for="list in state.watchlist.value.lists" :key="list.id"><input v-model="membership" type="checkbox" :value="list.id" /><span>{{ list.name }}</span></label></div>
+              <div class="watch-record-list-options"><label v-for="list in state.watchlist.value.lists" :key="list.id"><input v-model="membership" class="watch-checkbox" type="checkbox" :value="list.id" /><span>{{ list.name }}</span></label></div>
             </div>
           </fieldset>
         </div>
@@ -180,7 +180,7 @@ onUnmounted(() => {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 21px;
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 22px 68px #0c14294a;
@@ -216,9 +216,9 @@ onUnmounted(() => {
   gap: 12px;
   padding: 15px var(--watch-dialog-gutter);
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(104deg, var(--record-selected), var(--surface) 71%);
+  background: var(--watch-wash);
 }
-.watch-record-cover { display: grid; place-items: center; width: 39px; height: 53px; overflow: hidden; border: 1px solid var(--record-control-line); border-radius: 7px; color: var(--record-focus); background: var(--surface); }
+.watch-record-cover { box-shadow: 0 4px 9px -4px rgb(18 30 66 / .28); display: grid; place-items: center; width: 39px; height: 53px; overflow: hidden; border: 1px solid var(--record-control-line); border-radius: 7px; color: var(--record-focus); background: var(--surface); }
 .watch-record-cover .poster { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
 .watch-record-caption { min-width: 0; }
 .watch-record-head h2 { color: var(--muted); font-size: 12px; font-weight: 650; line-height: 1.4; outline: 0; }
@@ -236,25 +236,25 @@ onUnmounted(() => {
 .watch-record-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .watch-record-field > span, .watch-record-field > label, .watch-record-memberships > span, .watch-record-status legend { font-size: 13px; font-weight: 650; }
 .watch-record-dialog button:focus-visible { outline: 1px solid var(--record-focus); outline-offset: 2px; box-shadow: 0 0 0 3px var(--record-focus-halo); }
-.watch-record-fields input:not([type='checkbox'], [type='radio']), .watch-record-fields textarea { font: inherit; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--record-control-line); border-radius: 8px; color: var(--ink); background: var(--record-control-surface); }
+.watch-record-fields input:not([type='checkbox'], [type='radio']), .watch-record-fields textarea { font: inherit; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--record-control-line); border-radius: 11px; color: var(--ink); background: var(--record-control-surface); }
 .watch-record-fields textarea { resize: vertical; min-height: 64px; }
 .watch-record-fields input:not([type='checkbox'], [type='radio']):focus, .watch-record-fields textarea:focus { outline: none; border-color: var(--record-focus); background: var(--surface); box-shadow: 0 0 0 2px var(--record-focus-halo); }
 .watch-record-status { min-width: 0; margin: 0; padding: 0; border: 0; }
 .watch-record-status legend { margin-bottom: 5px; padding: 0; }
 .watch-record-status-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-.watch-record-status-options label { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 44px; padding: 3px 2px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: var(--record-control-surface); cursor: pointer; font-size: 13px; white-space: nowrap; }
+.watch-record-status-options label { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 44px; padding: 3px 2px; border: 1px solid transparent; border-radius: 10px; color: var(--muted); background: var(--record-control-surface); cursor: pointer; font-size: 13px; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .watch-record-status-options label:hover { border-color: var(--record-control-line); color: var(--ink); }
 }
 .watch-record-status-options label:has(input:not(:disabled)):active { border-color: var(--record-control-line); color: var(--ink); }
-.watch-record-status-options label:has(input:checked) { border-color: var(--record-control-line); color: var(--ink); background: var(--record-selected); font-weight: 650; }
+.watch-record-status-options label:has(input:checked) { border-color: var(--record-control-line); color: var(--accent); background: var(--soft); font-weight: 650; }
 .watch-record-status-options input { appearance: none; display: grid; place-items: center; flex: 0 0 11px; width: 11px; height: 11px; margin: 0; border: 1px solid var(--muted); border-radius: 50%; cursor: inherit; }
-.watch-record-status-options input:checked { border-color: var(--record-focus); }
-.watch-record-status-options input:checked::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--record-focus); }
+.watch-record-status-options input:checked { border-color: var(--accent); }
+.watch-record-status-options input:checked::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .watch-record-status-options input:focus-visible, .watch-record-list-options input:focus-visible { outline: none; }
 .watch-record-status-options label:has(input:focus-visible), .watch-record-list-options label:has(input:focus-visible) { outline: 1px solid var(--record-focus); outline-offset: 1px; box-shadow: 0 0 0 2px var(--record-focus-halo); }
 .watch-record-progress { display: grid; grid-template-columns: minmax(0, 1fr) minmax(128px, 172px); align-items: center; gap: 10px; padding: 5px 0 9px; border-bottom: 1px solid var(--line); }
-.watch-record-stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 1px; padding: 1px; border: 1px solid var(--record-control-line); border-radius: 8px; background: var(--record-control-surface); }
+.watch-record-stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 1px; padding: 1px; border: 1px solid var(--record-control-line); border-radius: 11px; background: var(--record-control-surface); }
 .watch-record-stepper button { border-radius: 6px; font-size: 18px; line-height: 1; }
 .watch-record-stepper button[aria-disabled='true'] { opacity: .56; cursor: default; }
 .watch-record-fields .watch-record-stepper input[type='number'] { padding-inline: 1px; border: 0; appearance: textfield; text-align: center; font-variant-numeric: tabular-nums; }
@@ -266,9 +266,9 @@ onUnmounted(() => {
 .watch-record-date-control { display: flex; gap: 5px; }
 .watch-record-date-control input { flex: 1; }
 .watch-record-list-options { display: flex; flex-wrap: wrap; gap: 5px; max-height: 132px; margin-top: 5px; padding: 4px; overflow: auto; overscroll-behavior: contain; }
-.watch-record-list-options label { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; gap: 6px; padding: 4px 9px; border: 1px solid var(--record-control-line); border-radius: 8px; cursor: pointer; }
+.watch-record-list-options label { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; gap: 6px; padding: 4px 9px; border: 1px solid var(--record-control-line); border-radius: 10px; cursor: pointer; }
 .watch-record-list-options label:has(input:checked) { background: var(--record-selected); color: var(--ink); }
-.watch-record-list-options input { flex: 0 0 auto; margin: 0; accent-color: var(--record-focus); }
+.watch-record-list-options input { flex: 0 0 auto; margin: 0; }
 .watch-record-list-options span { overflow-wrap: anywhere; }
 .watch-record-actions { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 8px; padding: 12px var(--watch-dialog-gutter); border-top: 1px solid var(--line); background: var(--surface); }
 .watch-record-error { grid-column: 1/-1; color: var(--error); font-size: 13px; }

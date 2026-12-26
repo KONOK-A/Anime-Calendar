@@ -226,7 +226,7 @@ onBeforeUnmount(removeListeners);
   min-height: 44px;
   padding: 6px 10px;
   border: 1px solid var(--watch-control-line, var(--line));
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--watch-control-surface, var(--surface));
   color: var(--ink);
   font: inherit;

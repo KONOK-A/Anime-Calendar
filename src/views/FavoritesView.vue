@@ -9,6 +9,7 @@ import { markDisclosureInput, useListMotion } from '../motion';
 import { dateKey, seasonLabel } from '../../shared/schedule';
 import { createCatalogMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
 import WatchEntry from '../watchlist/WatchEntry.vue';
+import WatchImprint from '../watchlist/WatchImprint.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
 import { watchDisplayDays } from '../watchlist/catalog';
 import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchStatus } from '../watchlist/model';
@@ -49,6 +50,19 @@ function title(id: string) { return titles.get(id); }
 function name(id: string) { return title(id)?.title ?? id; }
 function availability(id: string) { return missing.has(id) ? 'missing' : failed.has(id) ? 'failed' : undefined; }
 function listMembers(id: string) { return members.value.activeByList.get(id) ?? []; }
+
+// Reuse the exact image that loaded, including any successful retry or quality upgrade.
+function coverLoaded(event: Event) {
+  const image = event.target;
+  const print = event.currentTarget;
+  if (!(image instanceof HTMLImageElement) || !(print instanceof HTMLElement)) return;
+  const url = new URL(image.currentSrc || image.src, location.href);
+  if (url.origin === location.origin && url.pathname.startsWith('/media/posters/')) {
+    print.style.setProperty('--watch-art', `url("${url.href}")`);
+  } else {
+    print.style.removeProperty('--watch-art');
+  }
+}
 
 const detached = computed(() => [...new Set([...records.value.keys(), ...members.value.assigned])].filter(id => !savedIds.value.has(id)));
 const active = computed(() => state.favorites.value.filter(id => !record(id).archived));
@@ -395,10 +409,11 @@ function clearQuery() {
 <template>
   <section class="favorites-page watchlist-page" aria-labelledby="watchlist-heading">
     <header class="view-heading collection-heading watchlist-heading">
-      <div>
+      <div class="watch-title">
         <h1 id="watchlist-heading" ref="heading" tabindex="-1">我的追番<span class="heading-dot">.</span></h1>
-        <p><span>共追 {{ state.favorites.value.length }} 部</span><span class="watch-header-divider" aria-hidden="true" /><span>在看 {{ watchingCount }} 部</span></p>
+        <p><span>共追 <strong>{{ state.favorites.value.length }}</strong> 部</span><span>在看 <strong>{{ watchingCount }}</strong> 部</span></p>
       </div>
+      <WatchImprint v-if="savedIds.size || browse.section !== 'plan'" />
       <div class="backup-buttons watch-backup">
         <label class="button import-label" title="导入备份"><Icon name="upload" :size="16" /><span class="watch-backup-label">导入备份</span><input ref="fileInput" type="file" accept=".json,application/json" aria-label="导入追番备份" @change="importFile" /></label>
         <button class="button" type="button" aria-label="导出备份" title="导出备份" @click="state.downloadWatchBackup"><Icon name="download" :size="16" /><span class="watch-backup-label">导出备份</span></button>
@@ -421,7 +436,7 @@ function clearQuery() {
         <div class="watch-side-lists">
           <div class="watch-side-label"><span>自定义清单</span><button type="button" aria-label="新建自定义清单" title="新建清单" :disabled="!localEditable" @click="open({ kind: 'list' }, $event)">+</button></div>
           <button v-for="list in lists.slice(0, 12)" :key="list.id" class="watch-side-list" type="button" :aria-current="browse.section === 'lists' && browse.listId === list.id ? 'page' : undefined" @click="show('lists', list.id)">
-            <Icon :name="list.pinned ? 'star' : 'bookmark'" :size="14" /><span :title="list.name">{{ list.name }}</span><small>{{ listMembers(list.id).length }}</small>
+            <Icon :name="list.pinned ? 'star' : 'bookmark'" :class="{ 'watch-pin': list.pinned }" :size="14" /><span :title="list.name">{{ list.name }}</span><small>{{ listMembers(list.id).length }}</small>
           </button>
           <p v-if="!lists.length">还没有清单</p>
           <button v-if="lists.length > 12" type="button" class="text-button" @click="show('lists')">查看全部清单</button>
@@ -442,13 +457,17 @@ function clearQuery() {
             </header>
             <div v-if="state.watchReferenceError.value" class="watch-notice" role="status"><span>{{ state.watchReferenceError.value }}</span><button type="button" class="text-button" @click="state.retryWatchCatalog">重试</button></div>
             <p v-else-if="state.watchReferenceLoading.value && !reference.length" class="watch-notice" role="status"><Icon name="refresh" :size="16" class="spinning" />正在加载排期…</p>
-            <div v-else-if="!reference.length" class="watch-blank">
-              <span class="watch-blank-icon"><Icon name="calendar" :size="23" /></span>
+            <div v-else-if="!reference.length" class="watch-blank watch-plan-empty">
+              <span v-if="savedIds.size" class="watch-blank-icon"><Icon name="calendar" :size="23" /></span>
+              <WatchImprint v-else />
               <h3>{{ savedIds.size ? '未来 7 天没有追番排期' : '还没有追番' }}</h3>
               <p v-if="pendingSchedule">部分作品的更新时间尚未确定</p>
-              <p v-if="!savedIds.size"><a href="#/season" class="text-button">去季度目录看看</a></p>
+              <template v-if="!savedIds.size">
+                <p>在番表或季度目录点一下书签，就能在这里查看排期。</p>
+                <a href="#/season" class="button primary">去季度目录看看<Icon name="chevron" :size="15" /></a>
+              </template>
             </div>
-            <section v-for="[day, ids] in referenceGroups" :key="day" class="watch-plan-day">
+            <section v-for="[day, ids] in referenceGroups" :key="day" class="watch-plan-day" :class="{ 'is-today': day === referenceDays[0] }">
               <h3><time :datetime="day">{{ dateLabel(day) }}</time><span>{{ day === referenceDays[0] ? '今天' : weekday(day) }}</span></h3>
               <div class="watch-record-grid watch-reference-grid">
                 <WatchEntry v-for="id in ids" :key="id" :id="id" :title="title(id)" :record="record(id)" :next="state.watchReference.value.get(id)" saved reference />
@@ -462,9 +481,14 @@ function clearQuery() {
               <article v-for="list in lists" :key="list.id" class="watch-list-tile">
                 <button type="button" class="watch-list-open" :aria-label="`${list.name}，${listMembers(list.id).length} 部作品${list.pinned ? '，已置顶' : ''}`" @click="show('lists', list.id)">
                   <span class="watch-list-cover" :data-count="listMembers(list.id).slice(0, 3).length">
-                    <template v-if="listMembers(list.id).length"><Poster v-for="id in listMembers(list.id).slice(0, 3)" :key="id" :id="title(id) ? id : undefined" :title="name(id)" size="thumb" :theme="state.appearance.theme.value" /></template>
-                    <Icon v-else name="bookmark" :size="36" />
-                    <span v-if="list.pinned" class="watch-list-pin"><Icon name="star" :size="12" />已置顶</span>
+                    <template v-if="listMembers(list.id).length">
+                      <!-- A card image already covers these small prints at high pixel densities. -->
+                      <span v-for="id in listMembers(list.id).slice(0, 3)" :key="id" class="watch-list-print" @load.capture="coverLoaded">
+                        <Poster :id="title(id) ? id : undefined" :title="name(id)" size="card" :use-srcset="false" :theme="state.appearance.theme.value" />
+                      </span>
+                    </template>
+                    <WatchImprint v-else empty />
+                    <span v-if="list.pinned" class="watch-list-pin"><Icon name="star" :size="12" /><span>已置顶</span></span>
                   </span>
                   <span class="watch-list-caption">
                     <span class="watch-list-name" :title="list.name">{{ list.name }}</span>
@@ -494,7 +518,7 @@ function clearQuery() {
                 <WatchSelect :model-value="browse.sort" :options="sortChoices" label="追番排序" icon="rows" @update:model-value="changeSort" />
               </div>
               <div class="watch-status-filters" role="group" aria-label="筛选观看状态">
-                <button type="button" :aria-pressed="browse.status === ''" @click="browse.status = ''">全部状态</button>
+                <button type="button" aria-label="全部状态" :aria-pressed="browse.status === ''" @click="browse.status = ''">全部<span>状态</span></button>
                 <button v-for="status in WATCH_STATUSES" :key="status" type="button" :aria-pressed="browse.status === status" @click="browse.status = status">{{ WATCH_STATUS_LABELS[status] }}</button>
               </div>
             </div>
@@ -578,7 +602,7 @@ function clearQuery() {
               <p v-if="action.ids?.length">新建清单并加入 {{ action.ids.length }} 部作品。</p>
               <label>清单名称<input v-model="listName" type="text" required :maxlength="WATCH_LIMITS.listName" placeholder="例如：秋天补番" /></label>
               <label>简介<textarea v-model="listDescription" rows="3" :maxlength="WATCH_LIMITS.listDescription" placeholder="选填" /></label>
-              <label class="checkbox-label watch-list-pin-choice"><input v-model="listPinned" type="checkbox" /><span>置顶清单</span></label>
+              <label class="checkbox-label watch-list-pin-choice"><input v-model="listPinned" class="watch-checkbox" type="checkbox" /><span>置顶清单</span></label>
             </template>
             <p v-else-if="action.kind === 'delete-list'">删除「{{ action.list.name }}」后，作品及其观看记录仍会保留。</p>
             <p v-else-if="action.kind === 'clear'">将永久清除「{{ name(action.id) }}」的观看状态、进度、计划日期、评分、备注和清单归属。{{ savedIds.has(action.id) ? '作品仍保留在追番列表里。' : '作品已取消追番，清除后也会从归档中移除。' }}</p>

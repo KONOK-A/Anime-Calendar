@@ -95,6 +95,31 @@ test('已有评分时站点冷却不显示更新中，不空等或自动轮询�
   expect(requests).toBe(2);
 });
 
+test('周表卡片再次出现时遵守评分冷却，到期重新可见后可补齐', async ({ page }) => {
+  const { card } = await prepare(page);
+  let requests = 0;
+  await page.route(ratingPath, route => route.fulfill({ json: ++requests === 1
+    ? { ...partial('unavailable'), revalidating: false, retryAfterMs: 60_000 }
+    : complete() }));
+  await page.goto('/#/weekly');
+  const filter = page.getByRole('checkbox', { name: '只看追番' });
+  const badge = card.locator('.rating-badge');
+  await expect(badge).toContainText('8.0');
+  await filter.check();
+  await expect(card).toHaveCount(0);
+  await filter.uncheck();
+  await expect(card).toBeInViewport();
+  await page.clock.runFor(1500);
+  await expect(badge).toContainText('8.0');
+  expect(requests).toBe(1);
+  await filter.check();
+  await expect(card).toHaveCount(0);
+  await page.clock.fastForward(61_000);
+  await filter.uncheck();
+  await expect(badge).toContainText('8.3');
+  expect(requests).toBe(2);
+});
+
 test('首页真正未关联的来源保留未关联结果，不反复取分', async ({ page }) => {
   const { card } = await prepare(page, false); let requests = 0;
   await page.route(ratingPath, route => { requests++; return route.fulfill({ json: partial('unlinked') }); });

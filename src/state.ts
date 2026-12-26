@@ -430,9 +430,11 @@ export function createAppState() {
     const stored = ratingSummaries.get(id);
     const known = stored && expireFilmarks(stored, Date.now());
     if (known && known !== stored) ratingSummaries.set(id, known);
-    const batch = !!cardOwners.get(id) && detailId !== id && /^#?\/season(?:\/|$)/.test(currentRoute);
+    const card = !!cardOwners.get(id) && detailId !== id;
+    const batch = card && /^#?\/season(?:\/|$)/.test(currentRoute);
     if (batch && (seasonBadges.get(id)?.refreshAt ?? 0) > Date.now()) return Promise.resolve();
-    if (!force && batch && known && ratingIdentities.get(id) === identity && (retryAt.get(id) ?? 0) > Date.now()) return Promise.resolve();
+    // Scrolling a card back into view must not bypass a provider cooldown.
+    if (!force && card && known && ratingIdentities.get(id) === identity && (retryAt.get(id) ?? 0) > Date.now()) return Promise.resolve();
     if (!force && known && ratingIdentities.get(id) === identity && !known.revalidating && !known.retryAfterMs && known.fetchedAt && Date.now() - Date.parse(known.fetchedAt) < 24 * 3_600_000 && !known.sources.some(source => source.status === 'unavailable' || source.error)) return Promise.resolve();
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
     if (force || !ratingSummaries.get(id)?.count) ratingsLoading.add(id);

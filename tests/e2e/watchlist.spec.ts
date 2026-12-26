@@ -12,7 +12,7 @@ async function openBackup(page: Page, value: unknown) {
 }
 
 test('旧收藏可以编辑进度和计划，刷新与另一标签页可读取同一份记录', async ({ page, context }) => {
-  await page.clock.install({ time: now });
+  await context.clock.install({ time: now });
   await page.goto('/#/weekly');
   await page.evaluate(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1"]'));
   await page.goto('/#/anime/bgm:1');
@@ -28,7 +28,6 @@ test('旧收藏可以编辑进度和计划，刷新与另一标签页可读取�
   await expect(open).toBeFocused();
 
   const other = await context.newPage();
-  await other.clock.install({ time: now });
   await other.goto('/#/favorites');
   await expect(other.getByRole('heading', { name: '近期排期', exact: true })).toBeVisible();
   await nav(other).getByRole('button', { name: '全部作品', exact: true }).click();
@@ -54,13 +53,15 @@ test('旧收藏可以编辑进度和计划，刷新与另一标签页可读取�
 });
 
 test('两页同时记录同一部作品会累加进度，过期的撤销不能覆盖另一页的新记录', async ({ page, context }) => {
+  // Pages share one clock. Reinstalling it can backdate a click before Vue
+  // registered its listener in the first tab, so that click is ignored.
+  await context.clock.install({ time: now });
   const other = await context.newPage();
   const tabs = [page, other];
   const progress = (tab: Page) => tab.getByRole('group', { name: '我的观看进度' });
   const advance = (tab: Page) => progress(tab).getByRole('button', { name: '+1 集', exact: true }).click();
   await context.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1"]'));
   for (const tab of tabs) {
-    await tab.clock.install({ time: now });
     await tab.goto('/#/anime/bgm:1');
     await expect(progress(tab)).toContainText('共 12 集');
   }

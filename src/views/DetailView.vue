@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, toRef, watch } from 'vue';
 import { useAppState } from '../state';
 import { buildSchedule, dateKey, formatClock, getAiringStatus, premiereDate, seasonLabel } from '../../shared/schedule';
 import { splitSynopsis } from '../../shared/synopsis';
@@ -9,12 +9,16 @@ import Poster from '../components/Poster.vue';
 import { posterSource } from '../poster-source';
 import Icon from '../components/Icon.vue';
 import SceneBackdrop from '../components/SceneBackdrop.vue';
-import { animateSaved, markDisclosureInput } from '../motion';
+import { animateSaved, markDisclosureInput, useMotionScope } from '../motion';
+import { useCoverLight } from '../lightframe/useCoverLight';
 import { resolveRatingSummary } from '../rating-display';
 import RatingBadge from '../components/RatingBadge.vue';
 import RatingPanel from '../components/RatingPanel.vue';
 import '../detail-credits.css';
 const props = defineProps<{ id: string }>(), state = useAppState();
+const hero = ref<HTMLElement>();
+const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } =
+  useCoverLight(hero, toRef(props, 'id'), useMotionScope(hero), 'detail');
 const anime = computed(() => state.catalog.value?.items.find(x => x.id === props.id));
 const detail = computed(() => state.details.get(props.id));
 const episodeCount = computed(() => state.episodeCount(props.id));
@@ -24,7 +28,7 @@ const synopsis = computed(() => splitSynopsis(detail.value?.summary ?? ''));
 const credits = computed(() => state.credits.get(props.id));
 const staff = computed(() => credits.value?.staff ?? detail.value?.staff ?? []);
 const cast = computed(() => credits.value?.cast ?? []);
-const creditsError = computed(() => state.creditsErrors.get(props.id) || Object.values(credits.value?.sources ?? {}).map(source => source.error).filter(Boolean).join(' '));
+const creditsError = computed(() => state.creditsErrors.get(props.id) || [...new Set(Object.values(credits.value?.sources ?? {}).map(source => source.error).filter(Boolean))].join(' '));
 const saved = computed(() => state.favorites.value.includes(props.id));
 const backLabel = computed(() => state.browse.detailFrom.startsWith('#/season') ? '返回季度目录' : state.browse.detailFrom === '#/search' ? '返回搜索结果' : state.browse.detailFrom === '#/favorites' ? '返回我的追番' : '返回番表');
 const allCharacters = ref(false);
@@ -114,8 +118,31 @@ function expandCharacters(event: Event) {
 <template>
   <section class="detail-page"><a :href="state.browse.detailFrom" class="back-link"><Icon name="back" :size="16" />{{ backLabel }}</a>
     <div v-if="anime && entryReady" class="detail-layout">
-      <header class="detail-hero"><div class="detail-image-wash" aria-hidden="true"><img v-if="detail?.image" :key="`${id}:${detail.image}`" :src="posterSource(id, 'hero', detail.image, detail.detailFetchedAt) ?? undefined" alt="" @error="hideWash" /></div><SceneBackdrop variant="detail" :media-type="anime.type" :season="anime.season" /><div class="detail-cover"><Poster :id="id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /></div>
-        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="episodeCount">{{ episodeCount }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p><div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div><p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
+      <header ref="hero" class="detail-hero" :data-lit="lit" :data-motion="running ? 'running' : 'paused'"
+        @load.capture="onImageEvent" @error.capture="onImageEvent">
+        <div class="detail-image-wash" aria-hidden="true">
+          <img v-if="detail?.image" :key="`${id}:${detail.image}`" :data-anime-id="id"
+            :src="posterSource(id, 'hero', detail.image, detail.detailFetchedAt) ?? undefined" alt="" @error="hideWash" />
+        </div>
+        <div v-if="enabled" ref="layer" class="cover-light" aria-hidden="true">
+          <div :key="id" class="cover-exposure" :class="{ ready: lit }">
+            <canvas ref="shade" />
+            <canvas ref="sun" class="cover-sun" />
+          </div>
+        </div>
+        <SceneBackdrop variant="detail" :media-type="anime.type" :season="anime.season" />
+        <div class="detail-cover">
+          <div :key="id" class="detail-print">
+            <Poster :data-anime-id="id" :id="id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image"
+              :title="anime.title" :theme="state.appearance.theme.value" priority />
+            <span v-if="enabled" class="frame-image-sheen" aria-hidden="true"><canvas ref="coating" /></span>
+          </div>
+        </div>
+        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="episodeCount">{{ episodeCount }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p>
+          <div class="detail-metrics">
+            <div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div>
+            <p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
+          </div>
           <DetailProgress v-if="saved" :id="id" :key="id" />
           <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
           <div class="detail-tags"><span v-for="tag in (detail?.tags ?? [])" :key="tag">{{ tag }}</span></div>
@@ -166,37 +193,111 @@ function expandCharacters(event: Event) {
 .detail-hero :deep(.scene-backdrop){z-index:1;opacity:1;background:transparent;pointer-events:none;mask-image:linear-gradient(90deg,transparent 48%,#000 76%)}
 .detail-cover{position:relative;z-index:1;width:184px;padding:7px;border:1px solid color-mix(in srgb,var(--surface) 85%,var(--line));border-radius:13px;transform:rotate(-2deg);box-shadow:0 15px 24px -10px color-mix(in srgb,var(--ink) 27%,transparent);background:var(--surface)}
 .detail-cover :deep(.poster){border-radius:7px}
+.detail-print{position:relative;overflow:hidden;border-radius:7px}
+.detail-print .frame-image-sheen{display:none}
+.detail-hero[data-lit="true"] .frame-image-sheen{display:block;border-radius:inherit;box-shadow:inset 1px 1px 1px #ffffff38}
+.detail-hero .cover-light{z-index:0}
+.detail-hero[data-lit="true"]::after{content:none}
+.detail-hero[data-lit="true"] .detail-cover{
+  background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--surface) 89%,var(--frame-blue)));
+  box-shadow:inset 1px 1px var(--surface-glint),0 2px 4px -2px #101c3533,2px 10px 16px -12px #111e3b59;
+}
+.detail-metrics{display:contents}
 .detail-heading{position:relative;z-index:1;max-width:850px}.detail-heading h1{font-size:34px;line-height:1.45;letter-spacing:.2px}
 .detail-kicker{font-size:12px;gap:12px}.detail-kicker .type-badge{padding:2px 7px;border-radius:5px;background:var(--surface);border:1px solid var(--line)}
 .detail-original{font-size:13px;overflow-wrap:anywhere}.detail-rating-row{margin-top:13px}.detail-rating strong{font-size:26px}.detail-airing-summary{margin-top:15px}.detail-airing-summary small{color:var(--muted);font-size:12px}.detail-progress+.detail-actions{margin-top:12px}
 .detail-actions{gap:9px;margin-top:18px}.detail-actions .button{border-radius:10px;min-height:44px;background:var(--glass)}.detail-actions .primary{background:var(--accent);box-shadow:0 6px 16px -6px color-mix(in srgb,var(--accent) 40%,transparent),inset 0 1px 0 rgba(255,255,255,.22)}
 .detail-tags{min-height:24px;gap:6px;margin-top:14px}.detail-tags>span{max-width:100%;overflow-wrap:anywhere;font-size:11px;line-height:1.65;padding:2px 7px;border-radius:5px;background:var(--glass)}
-.detail-section h2{display:flex;align-items:center;gap:8px}.detail-section h2:before{content:'';width:3px;height:17px;flex-shrink:0;border-radius:2px;background:linear-gradient(180deg,var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose))}
-.synopsis{font-size:15px;line-height:2.05}.detail-facts{font-size:13px;gap:14px}.detail-facts>div{grid-template-columns:108px minmax(0,1fr)}
+.detail-section h2{display:flex;align-items:center;gap:10px;margin-bottom:15px}
+.detail-section h2:before{content:'';width:3px;height:18px;flex-shrink:0;border-radius:2px;background:linear-gradient(180deg,var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose))}
+.detail-section .heading-count{font:500 13px/1.5 system-ui;color:var(--muted);font-variant-numeric:tabular-nums}
+.synopsis{font-size:15px;line-height:2;max-width:46em;overflow-wrap:anywhere;text-wrap:pretty}
+.detail-facts{font-size:14px;gap:0;line-height:1.7}
+.detail-facts>div{grid-template-columns:100px minmax(0,1fr);padding-block:9px;border-bottom:1px solid color-mix(in srgb,var(--line) 56%,transparent)}
+.detail-facts>div:first-child{padding-top:0}
+.detail-facts>div:last-child{border-bottom:0}
+.detail-facts dd{font-variant-numeric:tabular-nums}
+.schedule-basis{margin-top:7px}
+.detail-section :is(.schedule-basis,.more-cast,.synopsis-original)>summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--accent);width:fit-content;
+}
+.detail-section summary::-webkit-details-marker{display:none}
+.detail-section summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.detail-section details[open]>summary::after{transform:translateY(2px) rotate(225deg)}
+.platform-list {grid-template-columns:repeat(auto-fit,minmax(min(182px,100%),1fr));gap:10px}
+.platform-list a>span {min-width:0}
+.platform-list a>svg {flex:none}
+.platform-list small {overflow-wrap:anywhere}
+.detail-page .inline-error {
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:7px 13px;line-height:1.7;
+  border-color:color-mix(in srgb,var(--error) 17%,transparent);border-radius:10px;
+  background:color-mix(in srgb,var(--error) 5%,var(--surface));font-size:12px;
+}
+.inline-error p{min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
+.detail-page .inline-error button {margin:0}
 .platforms-heading{position:relative;isolation:isolate}
 .platform-arrival{position:absolute;inset-block:-4px;inset-inline-start:-5px;inline-size:min(100%,180px);z-index:-1;border-radius:9px;background:color-mix(in srgb,var(--accent) 12%,transparent);opacity:0;pointer-events:none}
-.platform-list a{border-radius:11px;padding:13px;background:var(--surface);box-shadow:0 5px 13px -12px var(--accent),inset 0 1px 0 var(--surface-glint);transition:border-color .16s,transform .16s,box-shadow .16s}
+.platform-list a{border-radius:12px;padding:12px 15px;background:color-mix(in srgb,var(--surface) 86%,transparent);box-shadow:0 4px 12px -10px #23347138,inset 0 1px var(--surface-glint);transition:border-color .16s,transform .16s,box-shadow .16s}
 .platform-list a :deep(svg){transition:transform .18s cubic-bezier(.22,1,.36,1),color .16s}
 @media(hover:hover) and (pointer:fine){.platform-list a:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 10px 22px -16px color-mix(in srgb,var(--accent) 42%,transparent)}.platform-list a:hover :deep(svg){color:var(--accent);transform:translate(2px,-2px)}}
 @media(pointer:coarse){.platform-list a:active{background:var(--soft);border-color:var(--accent)}}
-.platform-list strong{font-size:13px;font-weight:550}.platform-list small{font-size:11px;line-height:1.75}
+.platform-list strong{font-size:14px;font-weight:600}.platform-list small{font-size:12px;line-height:1.6}
 .synopsis-original,.more-cast{border-radius:11px}.synopsis-original[open][data-pointer-open]>.synopsis,.more-cast[open][data-pointer-open]>.cast-list{animation:detail-reveal 180ms cubic-bezier(.22,1,.36,1)}
 @keyframes detail-reveal{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @media(min-width:768px){
  .detail-hero :deep(.scene-backdrop){z-index:0;mask-image:linear-gradient(90deg,transparent 58%,#000 100%)}
  .detail-heading{min-width:0}.detail-heading h1{text-wrap:balance}
 }
+@media(min-width:1024px) {
+  .detail-hero {
+    container-type: inline-size;
+    --edition-width: clamp(232px,26cqi,350px);
+    --cover-width: 184px;
+    --column-gap: 34px;
+    gap: var(--column-gap);
+  }
+  .detail-cover { width:var(--cover-width); }
+  .detail-hero :deep(.broadcast-geometry), .detail-hero :deep(.broadcast-edition) {
+    width:var(--edition-width);
+    right:clamp(5px,1.8cqi,30px);
+  }
+  .detail-hero :deep(.broadcast-edition) { display:grid; }
+  .detail-hero :deep(.scene-backdrop) { mask-image:linear-gradient(90deg, transparent 50%, #000 69%); }
+  .detail-heading {
+    width:calc(100cqi - var(--cover-width) - var(--column-gap) - var(--edition-width) - 20px);
+    max-width:890px;
+  }
+  .detail-heading h1 { font-size:clamp(29px,2.7cqi,36px); line-height:1.36; letter-spacing:.015em; }
+  .detail-original { margin-top:7px; line-height:1.6; }
+  .detail-kicker { margin-bottom:13px; }
+  .detail-metrics { display:flex; gap:10px 18px; flex-wrap:wrap; align-items:center; margin-top:17px; }
+  .detail-rating-row { flex:none; display:flex; align-items:center; gap:17px; margin:0; }
+  .detail-rating-row::after { content:""; height:18px; width:1px; background:color-mix(in srgb,var(--muted) 26%,transparent); }
+  .detail-rating-row :deep(.rating-badge-detail) { gap:6px; font-size:28px; }
+  .detail-rating-row :deep(.rating-badge-label) { margin-left:3px; }
+  .detail-airing-summary { margin:0; min-width:0; line-height:1.65; }
+  .detail-airing-summary small { overflow-wrap:anywhere; }
+  .detail-tags { gap:6px; margin-top:16px; }
+  .detail-tags>span { background:color-mix(in srgb,var(--surface) 56%,transparent); border-color:color-mix(in srgb,var(--line) 76%,transparent); }
+}
+@media(min-width:1024px) and (max-width:1199px){
+  .detail-hero{--cover-width:162px;--column-gap:26px}
+}
 @media(max-width:1199px){.detail-hero{padding:26px 28px;gap:26px}.detail-cover{width:162px}.detail-heading h1{font-size:29px}}
-@media(min-width:768px) and (max-width:1199px){.detail-hero :deep(.scene-backdrop){opacity:.55}}
+@media(max-width:1023px){
+  .detail-hero :deep(.scene-backdrop){opacity:.45}
+  .detail-hero :deep(.broadcast-edition){display:none}
+  .detail-hero :deep(.broadcast-geometry){width:min(27%,210px);right:0;top:0;transform:none}
+}
 @media(max-width:767px){
+ .detail-heading h1,.detail-original{text-wrap:balance}
  .detail-entry-loading{grid-template-columns:92px minmax(0,1fr);gap:16px;min-height:230px;padding:20px 17px;border-radius:18px}.entry-cover{width:92px}
- .detail-hero :deep(.scene-backdrop){z-index:0;opacity:.55}.detail-hero :deep(.broadcast-edition){display:none}
- .detail-hero{display:grid;grid-template-columns:92px minmax(0,1fr);padding:20px 17px;gap:6px 16px;min-height:0;align-items:start;border-radius:18px}.detail-cover{grid-column:1;grid-row:1 / span 4;width:92px;padding:4px;margin-top:0;border-radius:10px}.detail-cover :deep(.poster){border-radius:5px}
- .detail-heading{display:contents}.detail-heading>*{position:relative;z-index:1}.detail-kicker{grid-column:2;grid-row:1}.detail-heading h1{grid-column:2;grid-row:2}.detail-original{grid-column:2;grid-row:3}.detail-rating-row{grid-column:2;grid-row:4}.detail-airing-summary{grid-column:1 / -1;grid-row:5}.detail-progress,.detail-actions,.detail-tags{grid-column:1 / -1}
+ .detail-hero{display:grid;grid-template-columns:92px minmax(0,1fr);padding:20px 17px;gap:6px 16px;min-height:0;align-items:start;border-radius:18px}.detail-cover{grid-column:1;grid-row:1 / span 4;width:92px;padding:4px;margin-top:0;border-radius:10px}.detail-print,.detail-cover :deep(.poster){border-radius:5px}
+ .detail-heading{display:contents}.detail-heading>*,.detail-metrics>*{position:relative;z-index:1}.detail-kicker{grid-column:2;grid-row:1}.detail-heading h1{grid-column:2;grid-row:2}.detail-original{grid-column:2;grid-row:3}.detail-rating-row{grid-column:2;grid-row:4}.detail-airing-summary{grid-column:1 / -1;grid-row:5}.detail-progress,.detail-actions,.detail-tags{grid-column:1 / -1}
  .detail-heading h1{font-size:23px;line-height:1.5}.detail-kicker{font-size:10px;gap:6px;margin-bottom:8px}.detail-original{font-size:11px}.detail-rating-row{margin-top:8px}.detail-rating strong{font-size:23px}.detail-airing-summary{font-size:11px;margin-top:12px;gap:5px}
  .detail-actions{margin-top:14px;gap:7px}.detail-actions .button{min-height:44px;padding:7px 10px;font-size:11px;gap:5px}.detail-tags{gap:5px;min-height:24px;margin-top:12px}.detail-tags>span{font-size:10px;padding:1px 5px}
  .detail-kicker,.detail-original,.detail-rating-row{margin:0}.detail-airing-summary{margin-top:4px}.detail-airing-summary>svg{display:block}.detail-actions{margin-top:6px}.detail-tags{margin-top:2px}
- .detail-section h2{font-size:23px}.synopsis{font-size:14px;line-height:2}.detail-facts>div{grid-template-columns:102px minmax(0,1fr)}.platform-list a{padding:11px;gap:6px}.platform-list strong{font-size:12px}
+ .detail-section h2{font-size:23px}.synopsis{font-size:14px;line-height:2}.detail-facts{font-size:13px}.detail-facts>div{grid-template-columns:90px minmax(0,1fr)}.platform-list{grid-template-columns:repeat(2,minmax(0,1fr))}.platform-list a{padding:11px;gap:6px}.platform-list strong{font-size:13px}.platform-list small{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){.platform-list a:hover{transform:none}.synopsis-original[open]>.synopsis,.more-cast[open]>.cast-list{animation:none}}
 </style>

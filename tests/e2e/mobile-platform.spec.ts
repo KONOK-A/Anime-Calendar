@@ -92,6 +92,11 @@ test('触控平板与手机满足热区、无横向溢出、封面加载中不�
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#/season/2026/4');
-  const searchLinkHeight = await page.locator('.catalog-search-link').evaluate(el => el.getBoundingClientRect().height);
+  // Check the layout hit area immediately. A fractional page translation can
+  // round the two edges of the visual rectangle in opposite directions.
+  const searchLink = page.locator('.catalog-search-link');
+  expect(await searchLink.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+  await expect(page.locator('.page-view:has(.catalog-page)')).not.toHaveClass(/page-enter/);
+  const searchLinkHeight = await searchLink.evaluate(el => el.getBoundingClientRect().height);
   expect(searchLinkHeight).toBeGreaterThanOrEqual(44);
 });

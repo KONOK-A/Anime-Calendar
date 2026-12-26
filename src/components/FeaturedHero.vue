@@ -5,7 +5,8 @@ import type { AiringEvent } from '../../shared/types';
 import { featuredEvents, initialFeatured } from '../presentation';
 import { useAppState } from '../state';
 import { resolveRatingSummary } from '../rating-display';
-import { animateSaved, useMotionScope, usePointerLight } from '../motion';
+import { animateSaved, useMotionScope } from '../motion';
+import { useCoverLight } from '../lightframe/useCoverLight';
 import SceneBackdrop from './SceneBackdrop.vue';
 import Poster from './Poster.vue';
 import { posterSource } from '../poster-source';
@@ -13,9 +14,10 @@ import Icon from './Icon.vue';
 import RatingBadge from './RatingBadge.vue';
 
 const props = defineProps<{ events: AiringEvent[] }>();
-const state = useAppState(), selected = ref(''), element = ref<HTMLElement>(), saveButton = ref<HTMLElement>(), posterImage = ref<HTMLElement>();
+const state = useAppState(), selected = ref(''), element = ref<HTMLElement>(), saveButton = ref<HTMLElement>();
 const inView = ref(false);
-const active = useMotionScope(element, inView), pointer = usePointerLight(element, () => active.value, { tilt: posterImage });
+const active = useMotionScope(element, { inView });
+const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } = useCoverLight(element, selected, active);
 const direction = ref(1);
 const todayKey = computed(() => `${state.timezone.value}:${dateKey(state.now.value, state.timezone.value)}`);
 const candidates = computed(() => featuredEvents(props.events, state.favorites.value, state.now.value, state.timezone.value));
@@ -54,15 +56,22 @@ async function toggleSaved() {
   if (id === selected.value && previous !== saved.value) { feedback?.cancel(); feedback = animateSaved(saveButton.value, state.appearance.reducedMotion.value); }
 }
 watch(() => state.appearance.reducedMotion.value, reduced => { if (reduced) feedback?.cancel(); });
-watch(active, running => { if (!running) pointer.reset(); });
 onUnmounted(() => feedback?.cancel());
 const date = computed(() => new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date(state.now.value)));
 const transitionDuration = computed(() => state.appearance.reducedMotion.value ? 0 : { enter: 420, leave: 180 });
 const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : { enter: 240, leave: 0 });
 </script>
 <template>
-  <section ref="element" class="featured-hero frame-hero" :class="{ 'is-empty': !anime }" :data-motion="active ? 'running' : 'paused'" :data-direction="direction" aria-label="今日作品" @pointermove="pointer.move" @pointerleave="pointer.reset">
+  <section ref="element" :data-lit="lit" class="featured-hero frame-hero" :class="{ 'is-empty': !anime }" :data-motion="running ? 'running' : 'paused'" :data-direction="direction" aria-label="今日作品" @load.capture="onImageEvent" @error.capture="onImageEvent">
     <div class="frame-wash-window" aria-hidden="true"><Transition name="frame-wash" :duration="transitionDuration" @before-leave="leave" @before-enter="enter"><div v-if="anime" :key="anime.id" class="frame-wash"><img v-if="washSource && !imageFailed" :src="washSource" :data-anime-id="anime.id" alt="" @error="washImageFailed" /></div></Transition></div>
+    <div v-if="enabled && anime" ref="layer" class="cover-light" aria-hidden="true">
+      <Transition name="exposure">
+        <div :key="anime.id" class="cover-exposure" :class="{ ready: lit }">
+          <canvas ref="shade" />
+          <canvas ref="sun" class="cover-sun" />
+        </div>
+      </Transition>
+    </div>
     <div class="frame-copy">
       <p class="frame-eyebrow"><span class="frame-airing-mark" /><span>今日放送</span><i />{{ date }}</p>
       <div class="frame-title-stage">
@@ -80,7 +89,7 @@ const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : 
     </div>
     <div class="frame-visual-stage">
       <SceneBackdrop animate />
-      <div class="frame-poster-stage"><Transition name="frame-poster" appear :duration="transitionDuration" @before-leave="leave" @before-enter="enter"><a v-if="anime" :key="anime.id" class="hero-poster" :href="`#/anime/${anime.id}`" :aria-label="`打开${anime.title}作品页`"><div ref="posterImage" class="frame-poster-image"><Poster :id="anime.id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /><span class="frame-image-sheen" /></div><span class="frame-poster-caption"><span>{{ anime.type.toUpperCase() }}</span><span v-if="saved">已追番</span></span></a></Transition></div>
+      <div class="frame-poster-stage"><Transition name="frame-poster" appear :duration="transitionDuration" @before-leave="leave" @before-enter="enter"><a v-if="anime" :key="anime.id" class="hero-poster" :href="`#/anime/${anime.id}`" :aria-label="`打开${anime.title}作品页`"><div class="frame-poster-image"><Poster :data-anime-id="anime.id" :id="anime.id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /><span class="frame-image-sheen" aria-hidden="true"><canvas v-if="enabled" ref="coating" /></span></div><span class="frame-poster-caption"><span>{{ anime.type.toUpperCase() }}</span><span v-if="saved">已追番</span></span></a></Transition></div>
       <div v-if="candidates.length > 1" class="hero-pagination" role="group" :aria-label="`切换今日作品：第${index + 1}部，共${candidates.length}部`"><button aria-label="上一部今日作品" @click="change(-1)"><Icon name="back" :size="16" /></button><span class="hero-slide-track" aria-hidden="true" :style="{ '--hero-slide': (index + 1) / candidates.length }" /><button aria-label="下一部今日作品" @click="change(1)"><Icon name="chevron" :size="16" /></button></div>
     </div>
     <span class="frame-edge-light" aria-hidden="true" />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { posterSource, type PosterSize } from '../poster-source';
-const props = withDefaults(defineProps<{ id?: string; image?: string | null; revision?: string | null; size?: PosterSize; title: string; theme?: 'light' | 'dark'; priority?: boolean; active?: boolean }>(), { active: true });
+const props = withDefaults(defineProps<{ id?: string; image?: string | null; revision?: string | null; size?: PosterSize; title: string; theme?: 'light' | 'dark'; priority?: boolean; active?: boolean; useSrcset?: boolean }>(), { active: true, useSrcset: true });
 const failed = ref(false), loaded = ref(false), attempts = ref(0);
 const quality = ref<'initial' | 'small' | 'upgrade' | 'restored'>('initial');
 const revision = ref(props.revision);
@@ -46,7 +46,7 @@ function candidate(url: string) {
 const source = computed(() => remote.value && !failed.value ? candidate(remote.value) : placeholder.value);
 const placeholder = computed(() => props.theme === 'dark' ? '/poster-placeholder-dark.svg' : '/poster-placeholder.svg');
 const highDensity = computed(() => {
-  if (failed.value || props.size === 'hero' || !remote.value?.startsWith('/media/')) return undefined;
+  if (failed.value || props.size === 'hero' || !props.useSrcset || !remote.value?.startsWith('/media/')) return undefined;
   const high = posterSource(props.id, props.size === 'thumb' ? 'card' : 'hero', props.image, revision.value)!;
   return `${source.value} 1x, ${candidate(high)} 2x`;
 });

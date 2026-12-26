@@ -4,12 +4,12 @@
 .frame-stop-blue{stop-color:var(--frame-blue)}.frame-stop-violet{stop-color:var(--frame-violet)}.frame-stop-rose{stop-color:var(--frame-rose)}
 .scene-backdrop{--visual-plane:#e9edf9;--visual-stroke:#849bbf;position:absolute;inset:0;z-index:-1;overflow:hidden;background:var(--surface)}
 [data-theme='dark'] .scene-backdrop{--visual-plane:#253752;--visual-stroke:#7494bf}
-.broadcast-geometry{position:absolute;right:2.2%;top:50%;width:380px;height:360px;transform:translateY(-50%)}
-.broadcast-orbit{stroke-width:1;opacity:.28}.broadcast-orbit.outer{opacity:.18}
-.broadcast-arc{stroke-width:2;stroke-linecap:round;opacity:.85}.broadcast-guide{stroke-width:1;opacity:.5}
+.broadcast-geometry{position:absolute;right:2.2%;top:50%;width:330px;height:auto;transform:translateY(-50%)}
+.broadcast-orbit{stroke-width:1;opacity:.34}.broadcast-orbit.outer{opacity:.23}
+.broadcast-arc{stroke-width:1.65;stroke-linecap:round;opacity:.92}.broadcast-guide{stroke-width:1;opacity:.5}
 .broadcast-dot.start{fill:var(--frame-blue)}.broadcast-dot.end{fill:var(--frame-rose)}
 .broadcast-edition{position:absolute;right:2.2%;top:50%;width:380px;transform:translateY(-50%);display:grid;justify-items:center;color:var(--visual-ink);opacity:1}
-.broadcast-symbol{display:block;width:88px;height:72px;margin-bottom:8px}.broadcast-symbol-detail{opacity:.45}
+.broadcast-symbol{display:block;width:clamp(62px,7cqi,85px);height:auto;margin-bottom:8px}.broadcast-symbol-detail{opacity:.62}
 .broadcast-edition>strong{font:550 15px/1.5 'SF Pro Display','Segoe UI',system-ui,sans-serif;letter-spacing:4px;margin-left:4px}
 .broadcast-edition>span{display:flex;align-items:center;gap:10px;font-size:12px;line-height:1.5;letter-spacing:2px;margin-top:10px;color:var(--muted)}
 .broadcast-edition>span:before,.broadcast-edition>span:after{content:'';width:17px;height:1px;background:var(--frame-gradient);opacity:.65}
@@ -19,7 +19,8 @@
 [data-theme='dark'] .scene-backdrop[data-variant='detail']{--visual-ink:#d0c9ef}
 .detail-hero .broadcast-geometry{opacity:1}
 .detail-hero .broadcast-edition{isolation:isolate}
-.detail-hero .broadcast-edition:before{content:'';position:absolute;z-index:-1;left:50%;top:50%;width:228px;height:228px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,color-mix(in srgb,var(--surface) 74%,transparent) 0%,color-mix(in srgb,var(--surface) 42%,transparent) 54%,transparent 76%);pointer-events:none}
+.detail-hero .broadcast-edition:before{content:'';position:absolute;z-index:-1;left:50%;top:50%;width:85%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(closest-side,color-mix(in srgb,var(--surface) 56%,transparent),transparent);pointer-events:none}
+.detail-hero[data-lit="true"] .broadcast-edition::before{content:none}
 .detail-hero .broadcast-edge{height:24px;top:35px;width:2px}
 
 /* A shared light stage aligns the date, poster, and controls over the work's colors. */
@@ -30,7 +31,7 @@
 .frame-hero .scene-backdrop{z-index:0;background:transparent;pointer-events:none}
 .frame-hero .broadcast-edge{display:none}
 .frame-hero:before{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,var(--surface) 5%,color-mix(in srgb,var(--surface) 97%,transparent) 33%,color-mix(in srgb,var(--surface) 70%,transparent) 50%,transparent 69%)}
-.frame-wash-window{position:absolute;inset:0;z-index:0;overflow:hidden;mask-image:linear-gradient(90deg,transparent 22%,rgba(0,0,0,.62) 50%,#000 72%)}
+.frame-wash-window{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;mask-image:linear-gradient(90deg,transparent 22%,rgba(0,0,0,.62) 50%,#000 72%)}
 .frame-wash{position:absolute;inset:-24px -24px -24px 30%;background:linear-gradient(125deg,#aec8ff,#f0c6d5);opacity:.56}
 .frame-wash img{width:100%;height:100%;object-fit:cover;object-position:center 35%;filter:blur(4.5px) saturate(1.12);opacity:.88;transform:scale(1.09)}
 .frame-wash:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--surface) 78%,transparent),transparent 46%,rgba(30,47,91,.14))}
@@ -63,12 +64,11 @@
 .frame-actions>.button:active{transform:scale(.97)}
 .frame-hero .hero-save{display:flex;align-items:center;gap:7px;min-height:44px;padding:9px 10px;color:var(--accent);background:transparent;border-radius:10px;font-size:13px;white-space:nowrap}
 .frame-hero .hero-save.saved svg{fill:currentColor}
-.frame-poster-stage{position:absolute;z-index:2;right:16px;top:0;width:var(--hero-poster-width);perspective:800px}
+.frame-poster-stage{position:absolute;z-index:2;right:16px;top:0;width:var(--hero-poster-width)}
 .frame-hero .hero-poster{display:block;position:relative;isolation:isolate;left:auto;right:auto;top:auto;width:100%;padding:0;border:1px solid transparent;border-radius:13px;background:linear-gradient(var(--glass),var(--glass)) padding-box,linear-gradient(145deg,color-mix(in srgb,var(--frame-blue) 55%,var(--surface)),color-mix(in srgb,var(--frame-violet) 35%,var(--surface)) 52%,color-mix(in srgb,var(--frame-rose) 65%,var(--surface))) border-box;transform:rotate(-3deg);box-shadow:0 16px 28px -13px color-mix(in srgb,var(--ink) 38%,transparent);transition:transform .3s cubic-bezier(.22,1,.36,1)}
 .frame-hero .hero-poster:before,.frame-hero .hero-poster:after{content:'';position:absolute;inset:0;z-index:-1;border:1px solid color-mix(in srgb,var(--frame-violet) 30%,var(--surface));border-radius:inherit;background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 70%,transparent),color-mix(in srgb,var(--frame-rose) 16%,transparent));transform:translate(7px,3px) rotate(4.5deg);opacity:.65;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1)}
 .frame-hero .hero-poster:after{z-index:-2;transform:translate(12px,6px) rotate(7deg);opacity:.28}
-.frame-poster-image{position:relative;overflow:hidden;border-radius:11px;aspect-ratio:5/7;transform:rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s cubic-bezier(.22,1,.36,1)}
-.frame-hero[data-pointer='active'] .frame-poster-image{transition:transform 70ms ease-out}
+.frame-poster-image{position:relative;overflow:hidden;border-radius:11px;aspect-ratio:5/7}
 .frame-hero .hero-poster .poster{height:100%;width:100%;border-radius:0;object-fit:cover}
 .frame-image-sheen{position:absolute;inset:0;background:linear-gradient(120deg,rgba(255,255,255,.23),transparent 38%,transparent 80%,rgba(255,255,255,.09));pointer-events:none}
 .frame-hero .frame-poster-caption{position:absolute;left:9px;right:9px;bottom:9px;display:flex;gap:8px;align-items:center;font-size:10px;line-height:14px;letter-spacing:0;color:var(--accent);pointer-events:none}
@@ -109,7 +109,10 @@
 [data-theme='dark'] .detail-page .detail-image-wash{opacity:.24}
 [data-theme='dark'] .detail-page .broadcast-edition:before{background:radial-gradient(circle,color-mix(in srgb,#1b2540 76%,transparent) 0%,color-mix(in srgb,#1b2540 44%,transparent) 54%,transparent 76%)}
 [data-theme='dark'] .detail-page .detail-actions .primary:not(.followed){color:#0e1830;background:linear-gradient(135deg,#b5cdff,#8eaaf0);box-shadow:0 8px 20px -6px rgba(138,174,255,.34),inset 0 1px 0 rgba(255,255,255,.45)}
-@media(hover:hover) and (pointer:fine){.frame-hero .hero-poster:hover{transform:translateY(-4px) rotate(-1.5deg)}.frame-hero .hero-poster:hover:before{transform:translate(9px,4px) rotate(5deg)}.frame-hero .hero-poster:hover:after{transform:translate(14px,7px) rotate(8deg)}}
+@media(hover:hover) and (pointer:fine){
+  .frame-hero .hero-poster:hover { border-color: var(--surface); }
+  .frame-hero .hero-poster:hover .frame-poster-image { box-shadow: 0 2px 9px -3px #11172f55; }
+}
 @media(hover:hover) and (pointer:fine){.frame-hero .hero-save:hover,.frame-hero .hero-pagination button:hover{background:var(--soft);color:var(--accent)}}
 @media(pointer:coarse){.frame-hero .hero-save:active,.frame-hero .hero-pagination button:active{background:var(--soft);color:var(--accent)}}
 @media(min-width:768px) and (max-width:1199px){
@@ -148,5 +151,97 @@
   .frame-hero.is-empty .frame-copy{width:100%;padding-right:20px}.frame-hero.is-empty .frame-title-stage{min-height:95px}.frame-hero.is-empty .broadcast-date{opacity:.18}.detail-hero .broadcast-geometry{opacity:.34}
 }
 @media(max-width:359px){.frame-hero{--hero-poster-right:12px}.frame-copy{padding-left:15px}.frame-hero .hero-work h2{font-size:20px}.frame-visual-stage{width:104px}.frame-poster-stage{right:8px}.frame-hero .hero-save span{display:none}.frame-hero .hero-save{min-width:34px;justify-content:center}.frame-eyebrow{font-size:9px}.frame-airing{font-size:9px;gap:6px}.frame-airing>span{padding-left:6px}}
-@media(prefers-reduced-motion:reduce){.frame-hero *, .frame-hero *:before,.frame-hero *:after{animation:none!important;transition:none!important}.frame-poster-image{transform:none}.frame-hero .hero-poster:hover{transform:rotate(-3deg)}.frame-hero .hero-poster:hover:before{transform:translate(7px,3px) rotate(4.5deg)}.frame-hero .hero-poster:hover:after{transform:translate(12px,6px) rotate(7deg)}}
-@media(max-width:767px) and (prefers-reduced-motion:reduce){.frame-hero .hero-poster:hover:before{transform:translate(4px,2px) rotate(4deg)}}
+@media(prefers-reduced-motion:reduce){.frame-hero *, .frame-hero *:before,.frame-hero *:after{animation:none!important;transition:none!important}}
+
+
+/* Keep the full-resolution ink, controls and print above the lighting surface. */
+.cover-light {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.cover-exposure, .cover-light canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cover-exposure { opacity: 0; transition: opacity .42s cubic-bezier(.22,1,.36,1); }
+.cover-exposure.ready { opacity: 1; }
+.cover-exposure.exposure-leave-to { opacity: 0; transition-duration: .28s; }
+.frame-date-tip { display: none; }
+/* Only the light level changes. The artwork, focal plane and shadows stay registered. */
+@keyframes window-light {
+  0%, 100% { opacity: .68; }
+  11% { opacity: .97; }
+  31% { opacity: .24; }
+  41% { opacity: .40; }
+  58% { opacity: .88; }
+  68% { opacity: .79; }
+  86% { opacity: .13; }
+}
+.cover-exposure.ready .cover-sun,
+:is(.frame-hero,.detail-hero)[data-lit="true"] .frame-image-sheen {
+  animation: window-light 32s ease-in-out infinite;
+}
+:is(.frame-hero,.detail-hero)[data-motion="paused"] :is(.cover-sun,.frame-image-sheen) { animation-play-state: paused; }
+.frame-hero[data-lit="true"] .frame-date-tip {
+  display: block;
+  fill: var(--warm);
+  stroke: var(--surface);
+  stroke-width: 1.2;
+}
+.frame-hero[data-lit="true"] .frame-mini-geometry text { fill: var(--ink); }
+.frame-hero[data-lit="true"] .frame-date-orbit { opacity: .15; }
+.frame-hero[data-lit="true"] .frame-date-number { stroke-linejoin: round; }
+.frame-image-sheen canvas { display: none; }
+:is(.frame-hero,.detail-hero)[data-lit="true"] .frame-image-sheen { background: none; }
+:is(.frame-hero,.detail-hero)[data-lit="true"] .frame-image-sheen canvas { display: block; width: 100%; height: 100%; }
+/* Two thin sheets catch the nearby cover colour. The cast shadow is on the backdrop. */
+.frame-hero[data-lit="true"] .hero-poster {
+  border-color: color-mix(in srgb, var(--surface) 55%, transparent);
+  border-top-color: #ffffffad;
+  border-left-color: #ffffff7a;
+  box-shadow: 0 1px 3px #111c371a, 2px 11px 20px -13px #11172f35;
+}
+.frame-hero[data-lit="true"] .hero-poster::before,
+.frame-hero[data-lit="true"] .hero-poster::after {
+  background: linear-gradient(145deg, var(--surface), color-mix(in srgb, var(--surface) 86%, var(--muted)));
+  border-color: color-mix(in srgb, var(--surface) 80%, var(--muted));
+  box-shadow: 1px 3px 7px -3px #1e2b4840, inset 0 1px var(--surface-glint);
+  opacity: .52;
+}
+.frame-hero[data-lit="true"] .hero-poster::after { opacity: .29; }
+.frame-hero[data-lit="true"] .frame-edge-light { opacity: .5; }
+
+/* Moving the page beneath a stationary pointer should not animate every passing card. */
+@media (hover: hover) and (pointer: fine) {
+  :root[data-scrolling] :is(.lightframe-schedule, .lightframe-poster, .anime-card .copy-title-button) {
+    transition-duration: 0s !important;
+  }
+}
+:root[data-switching-theme] :is(.anime-card, .anime-card *) {
+  transition-property: opacity, transform, translate, visibility !important;
+}
+
+/* Borrow the cover's colours without competing with its line art or the date. */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .frame-wash-window {
+    mask-image: linear-gradient(105deg, transparent 35%, #0003 54%, #000b 76%, #000 91%);
+  }
+  .frame-wash { opacity: .6; }
+  .frame-wash img, .detail-hero .detail-image-wash img {
+    object-position: 50% 36%;
+    filter: blur(22px) saturate(1.16);
+    transform: scale(1.13);
+  }
+  .frame-visual-stage::before { content: none; }
+  .frame-wash::after { background: linear-gradient(153deg, #fff9 5%, transparent 53%, #27387010); }
+  .frame-hero .hero-poster, .detail-page .detail-cover { box-shadow: 0 4px 8px -4px #25315645, 6px 20px 30px -13px #26325157; }
+  .frame-date-meta, .frame-date-weekday { fill: color-mix(in srgb, var(--ink) 35%, var(--muted)); }
+  .frame-date-number { stroke-width: 1.5; }
+  .frame-edge-light { height: 1px; }
+  .detail-page .detail-image-wash { opacity: .32; }
+
+  [data-theme='dark'] .frame-wash { opacity: .42; }
+  [data-theme='dark'] .frame-wash::after { background: linear-gradient(158deg, #1a2540a6 25%, transparent 60%, #070f3159); }
+  [data-theme='dark'] .frame-hero .hero-poster,
+  [data-theme='dark'] .detail-page .detail-cover { box-shadow: 1px 5px 9px -4px #03081973, 8px 23px 35px -13px #02081999; }
+  [data-theme='dark'] .detail-page .detail-image-wash { opacity: .28; }
+}

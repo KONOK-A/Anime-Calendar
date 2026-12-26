@@ -8,8 +8,16 @@ export function useTheme(notify: (text: string) => void) {
   const theme = computed(() => resolveTheme(preference.value, systemDark.value));
   const updateSystem = () => { systemDark.value = media.matches; }, updateMotion = () => { reducedMotion.value = reduced.matches; };
   media.addEventListener('change', updateSystem); reduced.addEventListener('change', updateMotion);
-  watch(theme, value => {
-    document.documentElement.dataset.theme = value;
+  watch(theme, (value, old, cleanup) => {
+    const root = document.documentElement;
+    if (old && !reducedMotion.value) {
+      // Apply the palette in one paint instead of starting hundreds of per-card transitions.
+      root.toggleAttribute('data-switching-theme', true);
+      const restore = () => root.removeAttribute('data-switching-theme');
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore); });
+      cleanup(() => { cancelAnimationFrame(frame); restore(); });
+    }
+    root.dataset.theme = value;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'dark' ? '#11182B' : '#F4F6FD');
   }, { immediate: true, flush: 'sync' });
   function setTheme(value: ThemePreference) {

@@ -8,10 +8,7 @@ import Icon from './Icon.vue';
 const props = defineProps<{ page: string }>();
 const state = useAppState(), navigation = ref<HTMLElement>(), sentinel = ref<HTMLElement>(), scrolled = ref(false);
 const links = computed(() => [{ id: 'weekly', name: '本周番表', icon: 'calendar', href: '#/weekly' }, { id: 'season', name: '季度目录', icon: 'grid', href: state.browse.lastSeason }, { id: 'favorites', name: '我的追番', icon: 'bookmark', href: '#/favorites' }]);
-const activePage = computed(() => {
-  const page = props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page;
-  return page === 'search' ? (state.browse.searchFrom?.split('/')[1] || 'season') : page;
-});
+const activePage = computed(() => props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page);
 const shortcut = navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K';
 function prepareSearch(event?: MouseEvent) {
   if (event && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) return;
@@ -68,11 +65,18 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
 <template>
   <span ref="sentinel" class="header-sentinel" aria-hidden="true" />
   <header class="site-header lightframe-header" :class="{ 'is-scrolled': scrolled }"><div class="header-inner">
-    <a class="brand" href="#/weekly" aria-label="番时记首页"><span class="brand-mark"><Icon name="calendar" :size="23" /><i /></span><span>番时记<small>日本新番日历</small></span></a>
+    <a class="brand" href="#/weekly" aria-label="番时记首页"><span class="brand-mark">
+        <svg class="calendar-sign" aria-hidden="true" viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M27 15V9.5A3.5 3.5 0 0 0 23.5 6h-15A3.5 3.5 0 0 0 5 9.5v14A3.5 3.5 0 0 0 8.5 27H12M10 3v6m12-6v6M5 12h22"/>
+          <path d="M10 17h2m5 0h2m-9 5h2" stroke-width="2.3"/>
+          <path d="M12 27c8 0 15-4.2 15-12" stroke="var(--frame-violet)"/>
+          <circle cx="23.83" cy="22.59" r="2.25" fill="var(--warm)" stroke="none"/>
+        </svg>
+      </span><span>番时记<small>日本新番日历</small></span></a>
     <nav ref="navigation" class="main-nav" aria-label="主导航"><span class="nav-indicator" aria-hidden="true" /><a v-for="link in links" :key="link.id" :href="link.href" :aria-label="link.name" :class="{ active: activePage === link.id }" :aria-current="activePage === link.id ? 'page' : undefined"><Icon :name="link.icon" :size="19" /><span>{{ link.name }}</span><span v-if="link.id === 'favorites' && state.favorites.value.length" class="nav-count">{{ state.favorites.value.length }}</span></a></nav>
     <div class="toolbar-controls">
       <a href="#/search" class="global-search" aria-label="搜索全站作品" :title="`全站搜索（${shortcut}）`"
-        aria-keyshortcuts="Control+k Meta+k" :aria-current="page === 'search' ? 'page' : undefined" @click="prepareSearch">
+        aria-keyshortcuts="Control+k Meta+k" :aria-current="activePage === 'search' ? 'page' : undefined" @click="prepareSearch">
         <Icon name="search" :size="18" /><span>搜索</span><kbd>{{ shortcut }}</kbd>
       </a>
       <label class="timezone-control"><Icon name="clock" :size="16" /><select aria-label="显示时区" :value="state.timezone.value" @change="timezoneChanged"><option value="Asia/Shanghai">北京 UTC+8</option><option value="Asia/Tokyo">日本 UTC+9</option></select></label><label class="theme-control"><Icon :name="state.appearance.theme.value === 'dark' ? 'moon' : 'sun'" :size="17" /><select aria-label="页面主题" :value="state.appearance.preference.value" @change="themeChanged"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><button class="button refresh-button" aria-label="刷新数据" :disabled="state.status.value?.refreshing" @click="state.refresh"><Icon name="refresh" :size="17" :class="{ spinning: state.status.value?.refreshing }" /><span>{{ state.status.value?.refreshing ? '更新中' : '刷新数据' }}</span></button></div>
@@ -86,9 +90,12 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
 .header-inner{min-height:76px;height:76px;gap:32px;max-width:1600px;padding:0 max(40px,calc(var(--safe-area-right) + 8px)) 0 max(40px,calc(var(--safe-area-left) + 8px))}
 .brand{gap:11px}
 .brand-mark{position:relative;width:39px;height:43px;border-radius:12px;border-color:color-mix(in srgb,var(--accent) 45%,var(--surface));background:linear-gradient(145deg,var(--surface),var(--soft));box-shadow:inset 0 1px 0 var(--surface-glint),0 4px 10px color-mix(in srgb,var(--accent) 9%,transparent);transform:rotate(-7deg)}
-.brand-mark i{position:absolute;right:-3px;top:-3px;width:7px;height:7px;border:2px solid var(--surface);border-radius:50%;background:var(--warm)}
+.calendar-sign{width:80%;height:auto;max-width:30px}
 .brand>span:last-child{font-size:29px;letter-spacing:3px}.brand small{font-size:10px;letter-spacing:1.5px;margin-top:5px}
 .main-nav{--indicator-inset:12;position:relative;display:flex;gap:4px;height:76px;min-height:0;padding:0;align-self:stretch;background:transparent;border:0}
+/* While the bottom bar switches to a desktop row, the old indicator position
+   can outlive its layout by one frame. Leave room for keyboard focus rings. */
+@media(min-width:901px){.main-nav{overflow:clip;overflow-clip-margin:6px}}
 .main-nav>a{z-index:1;gap:7px;padding:0 13px;min-height:0;font-size:14px;font-weight:550;transition:color .16s}
 .main-nav>a.active:after{display:none}
 @media(hover:hover) and (pointer:fine){.main-nav>a:hover{color:var(--accent)}}
@@ -99,7 +106,8 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
 @media(min-width:901px) and (max-width:1199px){.header-inner{padding:0 max(28px,calc(var(--safe-area-right) + 8px)) 0 max(28px,calc(var(--safe-area-left) + 8px));gap:16px}.main-nav>a{padding:0 9px;font-size:13px}.toolbar-controls{gap:5px}.toolbar-controls .refresh-button span{display:none}.toolbar-controls .refresh-button{padding:6px 10px}}
 @media(max-width:900px){
   .lightframe-header{backdrop-filter:none;background:color-mix(in srgb,var(--surface) 96%,transparent)}
-  .lightframe-header.is-scrolled{background:var(--surface)}
+  /* With no backdrop blur, cover passing titles as soon as scrolling starts. */
+  .lightframe-header.is-scrolled{background:var(--surface);transition-property:box-shadow}
   .header-inner{padding:0 max(28px,calc(var(--safe-area-right) + 8px)) 0 max(28px,calc(var(--safe-area-left) + 8px));gap:12px}.main-nav{--indicator-inset:6;position:fixed;left:max(12px,calc(var(--safe-area-left) + 8px));right:max(12px,calc(var(--safe-area-right) + 8px));bottom:calc(10px + var(--safe-area-bottom));top:auto;width:auto;height:64px;min-height:64px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px;gap:0;border:1px solid var(--line);border-radius:20px;background:var(--glass);backdrop-filter:blur(18px);box-shadow:0 8px 32px color-mix(in srgb,var(--ink) 12%,transparent);z-index:40}
   .main-nav>a{min-height:50px;padding:4px;flex-direction:column;justify-content:center;gap:2px;font-size:12px}.main-nav svg{width:18px;height:18px}.nav-count{position:absolute;top:3px;left:calc(50% + 10px)}
   .nav-indicator{width:var(--indicator-width,0px);height:50px;bottom:6px;border-radius:13px;background:var(--soft);box-shadow:inset 0 1px 0 var(--overlay-line);transform:translateX(var(--indicator-x,0px))}

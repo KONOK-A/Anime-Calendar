@@ -106,6 +106,8 @@ test('卡片呈现改编标签与休播说明，旧缓存冲突标签不推测�
   await page.goto('/#/season/2026/4');
   await expect(page.locator('.catalog-page [data-anime-id="bgm:1"] .card-adaptation')).toHaveCount(0);
   await expect(page.locator('.catalog-page [data-anime-id="bgm:2"] .card-adaptation')).toHaveText('漫改');
+  // A visible card may still be decoding its intercepted detail when the assertions finish.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('缺少可信网络时刻仍能查看原放送参考', async ({ page }) => {

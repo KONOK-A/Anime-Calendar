@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, useId, watch } from 'vue';
 import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import { seasonLabel } from '../../shared/schedule';
 import CompactPagination from '../components/CompactPagination.vue';
@@ -9,6 +9,7 @@ import { useAppState } from '../state';
 
 const state = useAppState();
 const search = state.browse.search;
+const ink = `search-ink-${useId()}`;
 const input = ref<HTMLInputElement>();
 const back = computed(() => state.browse.searchFrom || state.browse.lastSeason);
 const backLabel = computed(() => back.value === '#/weekly' ? '返回本周番表' : back.value === '#/favorites' ? '返回我的追番' : '返回季度目录');
@@ -87,8 +88,29 @@ function changePage(value: number) {
 
 <template>
   <section class="catalog-search-page">
-    <a class="back-link" :href="back"><Icon name="back" :size="16" />{{ backLabel }}</a>
-    <h1>全站搜索<span class="heading-dot">.</span></h1>
+    <header class="search-heading">
+      <div>
+        <a class="back-link" :href="back"><Icon name="back" :size="16" />{{ backLabel }}</a>
+        <h1>全站搜索<span class="heading-dot">.</span></h1>
+      </div>
+      <svg class="search-imprint" aria-hidden="true" viewBox="0 0 156 104" fill="none" stroke-linecap="round">
+        <defs>
+          <linearGradient :id="ink" x1="43" y1="21" x2="109" y2="83" gradientUnits="userSpaceOnUse">
+            <stop class="frame-stop-blue" /><stop class="frame-stop-violet" offset=".5" /><stop class="frame-stop-rose" offset="1" />
+          </linearGradient>
+        </defs>
+        <g :stroke="`url(#${ink})`">
+          <ellipse cx="78" cy="52" rx="65" ry="31" transform="rotate(-22 78 52)" opacity=".38" />
+          <circle cx="78" cy="52" r="43" opacity=".26" />
+          <path d="M35 52A43 43 0 0 1 63 11.7M121 52A43 43 0 0 1 93 92.3" stroke-width="1.4" />
+          <circle cx="73" cy="47" r="19" stroke-width="2" fill="var(--surface)" fill-opacity=".64" />
+          <path d="M87 61l14 14" stroke-width="3.5" />
+          <path d="M61 47a12 12 0 0 1 12-12" stroke-width="1.6" />
+        </g>
+        <circle cx="63" cy="11.7" r="2.1" fill="var(--frame-blue)" />
+        <circle cx="93" cy="92.3" r="2.1" fill="var(--frame-rose)" />
+      </svg>
+    </header>
     <div class="catalog-search-field" role="search">
       <Icon name="search" :size="21" />
       <input id="catalog-search" ref="input" v-model="query" type="search" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT"
@@ -96,15 +118,15 @@ function changePage(value: number) {
       <button v-if="query" type="button" aria-label="清空搜索" title="清空搜索" @click="clearSearch"><Icon name="close" :size="17" /></button>
     </div>
     <div ref="paging" class="catalog-search-meta" tabindex="-1">
-      <p role="status">{{ result ? `找到 ${result.total} 部作品` : searching ? '正在搜索…' : '' }}</p>
+      <p role="status">{{ result?.total ? `找到 ${result.total} 部作品` : searching ? '正在搜索…' : '' }}</p>
       <CompactPagination v-if="pages > 1" :page="page" :pages="pages" label="搜索结果分页" @change="search.page = $event" />
     </div>
     <div v-if="error" class="inline-error catalog-search-error" role="alert">
-      <span>{{ error }}</span><button class="button" type="button" @click="retrySearch">重试</button>
+      <Icon name="info" :size="16" /><span>{{ error }}</span><button class="text-button" type="button" @click="retrySearch">重试</button>
     </div>
     <ol v-if="result?.items.length" ref="results" class="catalog-search-results" aria-label="搜索结果" :aria-busy="searching">
       <li v-for="item in result.items" :key="item.id" :data-photo="item.id">
-        <a :href="`#/anime/${item.id}`">
+        <a :href="`#/anime/${item.id}`" :title="item.originalTitle && item.originalTitle !== item.title ? `${item.title} / ${item.originalTitle}` : item.title">
           <span class="search-cover" aria-hidden="true">
             <Poster v-if="photos.has(item.id)" :id="item.id" size="thumb" :title="item.title" :theme="state.appearance.theme.value" />
           </span>
@@ -117,9 +139,12 @@ function changePage(value: number) {
         </button>
       </li>
     </ol>
-    <div v-else-if="result && !error" class="catalog-search-empty">
-      <h2>没有找到匹配的作品</h2>
-      <p>换个短一点的关键词，或者用日文原名试试。</p>
+    <div v-else-if="result && !error && !searching" class="catalog-search-empty">
+      <div role="status">
+        <h2>没有找到匹配的作品</h2>
+        <p>试试更短的关键词或日文原名。</p>
+      </div>
+      <button class="button" type="button" @click="clearSearch">重新搜索</button>
     </div>
     <div v-if="result && pages > 1" class="search-bottom">
       <CompactPagination :page="page" :pages="pages" label="底部搜索分页" @change="changePage" />
@@ -128,54 +153,193 @@ function changePage(value: number) {
 </template>
 
 <style scoped>
-.catalog-search-page{max-width:780px;margin:clamp(24px,4vw,56px) auto 0}
-.catalog-search-page .back-link{margin:0 0 10px;min-height:36px}
-.catalog-search-page h1{margin:0 0 18px;font:clamp(29px,4vw,39px)/1.35 WenKai,serif;letter-spacing:2px}
-.catalog-search-field{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 9px 0 16px;border:1px solid var(--line);border-radius:13px;background:var(--surface);color:var(--muted);box-shadow:0 9px 22px -18px var(--accent)}
-.catalog-search-field:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 0 0 3px var(--soft)}
-.catalog-search-field>svg{flex-shrink:0;color:var(--accent)}
-.catalog-search-field input{flex:1;min-width:0;min-height:54px;padding:0;border:0;outline:0;background:transparent;color:var(--ink);font-size:16px}
-.catalog-search-field input::placeholder{color:var(--muted)}
-.catalog-search-field input::-webkit-search-cancel-button{display:none}
-.catalog-search-field button{flex:none;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:8px;background:none;color:var(--muted)}
-.catalog-search-field button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
-.catalog-search-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 5px;color:var(--muted);font-size:13px;scroll-margin-top:90px}
-.catalog-search-meta:not(:has(nav,p:not(:empty))){margin:0}
-.catalog-search-meta p{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.catalog-search-results,.catalog-search-empty{margin:0;padding:0;border:1px solid var(--line);border-radius:16px;background:color-mix(in srgb,var(--surface) 93%,var(--bg));overflow:hidden}
-.catalog-search-results{list-style:none}
-.catalog-search-results li{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;padding-right:10px}
-.catalog-search-results li+li{border-top:1px solid var(--line)}
-.catalog-search-results a{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:14px;min-height:82px;padding:11px 16px;color:var(--ink);border-radius:10px}
-.search-cover{display:block;width:42px;aspect-ratio:5/7;background:var(--soft);border-radius:6px}
-.search-cover .poster{width:100%;height:100%;border-radius:inherit}
-.search-save{display:grid;place-items:center;width:44px;height:44px;background:transparent;color:var(--muted);border-radius:11px}
-.search-save[aria-pressed="true"]{color:var(--accent)}
-.search-save[aria-pressed="true"] svg{fill:currentColor}
-.search-save:active,.search-save:focus-visible{background:var(--soft);color:var(--accent)}
-.search-bottom{display:flex;justify-content:center;margin-top:20px}
-.catalog-search-results a:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:9px}
-.catalog-search-title{display:grid;gap:3px;overflow-wrap:anywhere;line-height:1.45}
-.catalog-search-title strong{font-size:15px;font-weight:620}
-.catalog-search-title small,.catalog-search-context{color:var(--muted);font-size:12px}
-.catalog-search-context{display:flex;align-items:center;gap:8px;white-space:nowrap}
-.catalog-search-context span+span{padding:2px 6px;border-radius:5px;color:var(--accent);background:var(--soft);font-size:11px;font-weight:600}
-.catalog-search-empty{padding:28px 18px;text-align:center;color:var(--muted)}
-.catalog-search-empty h2{margin:0 0 6px;color:var(--ink);font-size:16px;font-weight:600}
-.catalog-search-empty p{font-size:13px;line-height:1.6}
-.catalog-search-error{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
-@media(hover:hover) and (pointer:fine){
-  .catalog-search-results a:hover,.catalog-search-field button:hover,.search-save:hover{background:var(--soft)}
-  .catalog-search-results a:hover strong,.catalog-search-field button:hover{color:var(--accent)}
+.catalog-search-page { max-width: 880px; margin: 0 auto; }
+.search-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+  padding: 0 0 15px;
+  border-bottom: 1px solid var(--line);
 }
-.catalog-search-results a:active,.catalog-search-field button:active{background:var(--soft)}
-@media(max-width:600px){
-  .catalog-search-page{margin-top:15px}
-  .catalog-search-results li{padding-right:5px}
-  .catalog-search-results a{gap:5px 10px;grid-template-columns:42px minmax(0,1fr);padding:12px 6px 12px 12px}
-  .catalog-search-context{grid-column:2;grid-row:2;font-size:11px;align-self:start}
-  .catalog-search-title{align-self:end}
-  .search-cover{grid-row:1 / span 2}
-  .catalog-search-page .back-link{min-height:44px}
+.search-heading::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  width: min(260px, 65%);
+  height: 1px;
+  background: linear-gradient(90deg, var(--frame-blue), var(--frame-rose) 38%, transparent);
+}
+.search-imprint { width: 142px; pointer-events: none; }
+.search-heading .back-link { margin: 0; min-height: 36px; }
+.search-heading h1 { font: 36px/1.4 WenKai, serif; letter-spacing: 2px; margin-top: 4px; }
+.catalog-search-field {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 52px;
+  padding: 0 6px 0 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, var(--frame-blue));
+  border-radius: 14px;
+  color: var(--muted);
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--surface-glint), 0 5px 14px -11px rgb(23 39 75 / .24);
+}
+.catalog-search-field:focus-within {
+  border-color: var(--field-focus);
+  box-shadow: 0 0 0 3px var(--field-halo);
+  background: var(--surface);
+  color: var(--accent);
+}
+.catalog-search-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+}
+.catalog-search-field input::placeholder { color: var(--muted); }
+.catalog-search-field input::-webkit-search-cancel-button { display: none; }
+.catalog-search-field button, .search-save {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+}
+.catalog-search-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 9px 0;
+  color: var(--muted);
+  font-size: 13px;
+  border-radius: 8px;
+  scroll-margin-top: 76px;
+}
+.catalog-search-meta:focus { outline: none; }
+.catalog-search-meta:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
+.catalog-search-meta:not(:has(nav, p:not(:empty))) { min-height: 0; margin: 0; }
+.catalog-search-meta p { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.catalog-search-results, .catalog-search-empty {
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(150deg, var(--surface) 52%, color-mix(in srgb, var(--surface) 96%, var(--frame-blue)));
+  box-shadow: 0 2px 4px -3px rgb(21 32 61 / .14), 1px 10px 22px -16px rgb(23 39 75 / .2), inset 0 1px 0 var(--surface-glint);
+}
+.catalog-search-results { list-style: none; }
+.catalog-search-results li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+}
+.catalog-search-results li + li { border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
+.catalog-search-results a {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 15px;
+  min-height: 80px;
+  padding: 10px 16px 10px 2px;
+  color: var(--ink);
+}
+.catalog-search-results a::after {
+  content: '';
+  position: absolute;
+  inset: 0 -16px;
+  border-radius: 10px;
+}
+.catalog-search-results li:first-child a::after { border-start-start-radius: 17px; border-start-end-radius: 17px; }
+.catalog-search-results li:last-child a::after { border-end-start-radius: 17px; border-end-end-radius: 17px; }
+.search-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  background: var(--soft);
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgb(11 21 50 / .12), 1px 6px 12px -6px rgb(11 21 50 / .28);
+}
+.search-cover .poster { width: 100%; height: 100%; min-width: 0; border-radius: inherit; }
+.search-save { position: relative; }
+.search-save::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.search-save svg { position: relative; }
+.search-save[aria-pressed="true"]::before { background: var(--accent); box-shadow: 0 3px 8px color-mix(in srgb, var(--accent) 20%, transparent); }
+.search-save[aria-pressed="true"] svg { color: var(--accent-ink); fill: currentColor; }
+.search-save:active { transform: scale(.95); }
+.catalog-search-field button:focus-visible, .search-save:focus-visible { outline-offset: -4px; }
+.catalog-search-results a:focus-visible { outline: none; }
+.catalog-search-results a:focus-visible::after { outline: 2px solid var(--field-focus); outline-offset: -3px; }
+.catalog-search-title { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.catalog-search-title strong, .catalog-search-title small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.catalog-search-title strong { font-size: 16px; font-weight: 620; text-wrap: pretty; }
+.catalog-search-title small, .catalog-search-context { color: var(--muted); font-size: 12px; }
+.catalog-search-context { display: flex; align-items: center; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.catalog-search-context span + span {
+  min-width: 36px;
+  padding: 2px 5px;
+  text-align: center;
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+.catalog-search-empty { margin-top: 14px; padding: 35px 16px; text-align: center; color: var(--muted); }
+.catalog-search-empty h2 { margin-bottom: 6px; color: var(--ink); font-size: 17px; font-weight: 620; }
+.catalog-search-empty p { font-size: 13px; line-height: 1.7; }
+.catalog-search-empty button { margin-top: 17px; }
+.catalog-search-page .catalog-search-error { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 6px 15px; margin: 14px 0; }
+.catalog-search-error span { flex: 1 1 140px; }
+.catalog-search-error button { min-width: 44px; min-height: 44px; }
+.search-bottom { display: flex; justify-content: center; margin-top: 16px; }
+@media (hover:hover) and (pointer:fine) {
+  .catalog-search-results a:hover::after { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+  .catalog-search-results a:hover strong, .catalog-search-field button:hover, .search-save:hover { color: var(--accent); }
+}
+.catalog-search-results a:active strong, .catalog-search-field button:active { color: var(--accent); }
+@media (pointer:coarse) { .search-heading .back-link { min-height: 44px; } }
+@media (max-width: 767px) {
+  .search-heading { margin-bottom: 14px; padding-bottom: 11px; }
+  .search-heading h1 { font-size: 29px; margin: 0; }
+  .search-imprint { width: min(30%, 110px); }
+  .catalog-search-field { min-height: 48px; padding-inline: 12px 3px; gap: 8px; }
+  .catalog-search-field input { min-height: 46px; }
+  .catalog-search-meta { margin: 5px 0; font-size: 12px; }
+  .catalog-search-results { padding: 0 10px; border-radius: 15px; }
+  .catalog-search-results a { grid-template-columns: 44px minmax(0,1fr); gap: 5px 10px; padding: 11px 6px 11px 2px; }
+  .catalog-search-results a::after { inset-inline: -10px; }
+  .catalog-search-context { grid-column: 2; grid-row: 2; align-self: start; gap: 7px; font-size: 11px; }
+  .catalog-search-context span + span { min-width: 0; padding: 0 5px; }
+  .catalog-search-title { align-self: end; gap: 2px; }
+  .catalog-search-title strong { font-size: 15px; -webkit-line-clamp: 3; }
+  .catalog-search-title small { font-size: 11px; -webkit-line-clamp: 1; }
+  .search-cover { grid-row: 1 / span 2; }
 }
 </style>

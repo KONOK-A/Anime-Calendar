@@ -220,9 +220,10 @@ function menuToggled() {
         <p><span>{{ nextDate }}</span> <time :datetime="next.at">{{ formatClock(next.at, state.timezone.value) }}</time></p>
       </div>
       <p v-else-if="title && !reference && !availability && scheduleLabel" class="next-airing watch-next-empty">{{ scheduleLabel }}</p>
+      <Icon v-if="reference && title" class="watch-reference-arrow" name="chevron" :size="16" />
     </component>
     <label v-if="selectable" class="watch-selection" :class="{ selected }">
-      <input type="checkbox" :aria-label="`选择${name}`" :checked="selected" @change="emit('select', id)" />
+      <input type="checkbox" class="watch-checkbox" :aria-label="`选择${name}`" :checked="selected" @change="emit('select', id)" />
     </label>
     <div v-if="!reference" class="watch-entry-actions">
       <button v-if="saved && !record.archived && (record.status === 'wanted' || record.status === 'watching' || record.status === 'completed' && (busy || recordedCount !== null))" type="button"
@@ -283,9 +284,9 @@ function menuToggled() {
 .watch-entry-progress > span:first-child { font-size: 13px; }
 .watch-progress-meter {
   display: block;
-  width: min(100%, 150px);
-  height: 3px;
-  margin: 4px 0 0;
+  width: min(100%, 160px);
+  height: 4px;
+  margin: 6px 0 0;
   appearance: none;
   overflow: hidden;
   border: 0;
@@ -294,8 +295,8 @@ function menuToggled() {
   background: var(--line);
 }
 .watch-progress-meter::-webkit-progress-bar { background: var(--line); }
-.watch-progress-meter::-webkit-progress-value { background: var(--accent); }
-.watch-progress-meter::-moz-progress-bar { background: var(--accent); }
+.watch-progress-meter::-webkit-progress-value { background: linear-gradient(90deg, var(--accent), var(--frame-violet)); border-radius: inherit; }
+.watch-progress-meter::-moz-progress-bar { background: linear-gradient(90deg, var(--accent), var(--frame-violet)); border-radius: inherit; }
 .watch-entry-plan {
   margin-top: 5px;
   gap: 2px 5px;
@@ -304,9 +305,9 @@ function menuToggled() {
 .watch-entry-plan > time { font-weight: 600; }
 .watch-entry:not(.watch-entry-reference) .watch-next-airing { font-size: 12px; }
 .watch-entry-actions {
-  padding: 4px 8px;
-  border-radius: 0 0 11px 11px;
-  background: color-mix(in srgb, var(--watch-paper) 92%, var(--soft));
+  padding: 2px 8px;
+  border-radius: 0 0 15px 15px;
+  background: color-mix(in srgb, var(--watch-paper) 75%, transparent);
 }
 .watch-entry-announcement {
   position: absolute;
@@ -328,8 +329,8 @@ function menuToggled() {
     min-height: 32px;
     margin-block: 6px;
     padding-inline: 11px;
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    border: 1px solid transparent;
+    background: var(--soft);
   }
   .watch-entry-actions > button.watch-increment:not(:disabled):hover {
     border-color: color-mix(in srgb, var(--accent) 36%, transparent);
@@ -345,15 +346,15 @@ function menuToggled() {
 .watch-entry-menu[data-placement='above'] .watch-entry-menu-body { top: auto; bottom: 100%; transform-origin: right bottom; }
 .watch-entry-menu[data-align='start'] .watch-entry-menu-body { right: auto; left: 0; transform-origin: left top; }
 .watch-entry-menu[data-placement='above'][data-align='start'] .watch-entry-menu-body { transform-origin: left bottom; }
-@media (min-width: 1220px) {
+@media (min-width: 1220px), (min-width: 768px) and (max-width: 1099px) {
   .watch-entry:not(.watch-entry-reference) > .watch-entry-main {
-    grid-template-columns: 70px minmax(0, 1fr) minmax(88px, auto);
+    grid-template-columns: 76px minmax(0, 1fr) minmax(120px, auto);
     align-items: center;
     gap: 8px 15px;
   }
-  .watch-entry:not(.watch-entry-reference) .watch-entry-poster { align-self: start; }
+  .watch-entry:not(.watch-entry-reference) .watch-entry-poster { align-self: start; border-radius: 9px; }
 }
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .watch-entry:not(.watch-entry-reference) > .watch-entry-main {
     grid-template-columns: 54px minmax(0, 1fr);
     gap: 6px 10px;

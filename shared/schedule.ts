@@ -10,6 +10,7 @@ export function effectiveActiveIds(snapshot: CatalogSnapshot): Set<string> {
 }
 
 const dayFormat = new Map<Timezone, Intl.DateTimeFormat>();
+const clockFormat = new Map<Timezone, Intl.DateTimeFormat>();
 export function dateKey(iso: string, zone: Timezone): string {
   if (!dayFormat.has(zone)) dayFormat.set(zone, new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }));
   return dayFormat.get(zone)!.format(new Date(iso));
@@ -71,7 +72,8 @@ export function isPendingSchedule(item: Anime, snapshot: CatalogSnapshot, now: s
   return status !== 'ended' && status !== 'paused';
 }
 export function formatClock(iso: string, zone: Timezone): string {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+  if (!clockFormat.has(zone)) clockFormat.set(zone, new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
+  return clockFormat.get(zone)!.format(new Date(iso));
 }
 export function seasonFrom(begin: string): string {
   const key = /^\d{4}-\d{2}-\d{2}$/.test(begin) ? begin : Number.isFinite(Date.parse(begin)) ? dateKey(begin, 'Asia/Shanghai') : '';

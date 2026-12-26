@@ -6,72 +6,81 @@ export function markDisclosureInput(event: MouseEvent) {
   if (details instanceof HTMLDetailsElement) details.toggleAttribute('data-pointer-open', event.detail > 0 && !details.open);
 }
 
-export function useMotionScope(element: Ref<HTMLElement | undefined>, inView = ref(false)) {
+export function useMotionScope(element: Ref<HTMLElement | undefined>, options: { inView?: Ref<boolean>; rootMargin?: string } = {}) {
+  // The sticky header still covers the top of the viewport after scrolling.
+  const { inView = ref(false), rootMargin = '-76px 0px 0px' } = options;
   const state = useAppState(), visible = ref(!document.hidden);
   const active = computed(() => inView.value && visible.value && !state.appearance.reducedMotion.value);
-  let observer: IntersectionObserver | undefined;
   const visibilityChanged = () => { visible.value = !document.hidden; };
-  onMounted(() => {
-    observer = new IntersectionObserver(entries => { inView.value = entries.at(-1)?.isIntersecting === true; });
-    if (element.value) observer.observe(element.value);
-    document.addEventListener('visibilitychange', visibilityChanged);
-  });
-  onUnmounted(() => { observer?.disconnect(); document.removeEventListener('visibilitychange', visibilityChanged); });
+  // A detail header can appear after the route has mounted, once its data arrives.
+  watch(element, (target, _, cleanup) => {
+    inView.value = false;
+    if (!target) return;
+    const observer = new IntersectionObserver(entries => {
+      if (element.value === target) inView.value = entries.at(-1)?.isIntersecting === true;
+    }, { rootMargin });
+    observer.observe(target);
+    cleanup(() => observer.disconnect());
+  }, { immediate: true, flush: 'post' });
+  onMounted(() => document.addEventListener('visibilitychange', visibilityChanged));
+  onUnmounted(() => document.removeEventListener('visibilitychange', visibilityChanged));
   return active;
 }
+
+let finePointer: MediaQueryList | undefined;
 
 type PointerLightTargets = {
   light?: Readonly<Ref<HTMLElement | undefined>>;
   tilt?: Readonly<Ref<HTMLElement | undefined>>;
 };
 
-export function usePointerLight(element: Ref<HTMLElement | undefined>, enabled: () => boolean, targets?: PointerLightTargets) {
+export function usePointerLight(element: Ref<HTMLElement | undefined>, enabled: () => boolean, targets: PointerLightTargets) {
   const state = useAppState();
-  let frame = 0, point: { x: number; y: number } | undefined;
+  finePointer ??= matchMedia('(hover: hover) and (pointer: fine)');
+  let frame = 0, x = 0, y = 0;
   let lastTilt: HTMLElement | undefined;
-  function clearTilt() {
-    const tilt = targets ? targets.tilt?.value : element.value;
-    if (lastTilt && lastTilt !== tilt) {
-      lastTilt.style.removeProperty('--tilt-x');
-      lastTilt.style.removeProperty('--tilt-y');
-    }
-    tilt?.style.removeProperty('--tilt-x');
-    tilt?.style.removeProperty('--tilt-y');
-    lastTilt = undefined;
-  }
   function reset() {
-    cancelAnimationFrame(frame); frame = 0; point = undefined;
-    clearTilt();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    lastTilt?.style.removeProperty('--tilt-x');
+    lastTilt?.style.removeProperty('--tilt-y');
+    lastTilt = undefined;
     element.value?.removeAttribute('data-pointer');
+    window.removeEventListener('scroll', reset, true);
+    window.removeEventListener('blur', reset);
   }
   function move(event: PointerEvent) {
-    if (!enabled() || state.appearance.reducedMotion.value || event.pointerType === 'touch' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-    point = { x: event.clientX, y: event.clientY };
+    if (!enabled() || state.appearance.reducedMotion.value || event.pointerType === 'touch' || !finePointer?.matches) return;
+    x = event.clientX;
+    y = event.clientY;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       const target = element.value;
-      if (!target || !point) return;
+      if (!target || !enabled()) return;
       const box = target.getBoundingClientRect();
-      const x = Math.max(0, Math.min(box.width, point.x - box.left)), y = Math.max(0, Math.min(box.height, point.y - box.top));
-      const light = targets ? targets.light?.value : target;
-      const tilt = targets ? targets.tilt?.value : target;
+      if (!box.width || !box.height) return reset();
+      const dx = Math.max(0, Math.min(box.width, x - box.left));
+      const dy = Math.max(0, Math.min(box.height, y - box.top));
+      const light = targets.light?.value, tilt = targets.tilt?.value;
       if (light) {
-        light.style.setProperty('--pointer-x', `${x}px`);
-        light.style.setProperty('--pointer-y', `${y}px`);
+        light.style.setProperty('--pointer-x', dx + 'px');
+        light.style.setProperty('--pointer-y', dy + 'px');
       }
       if (lastTilt && lastTilt !== tilt) {
         lastTilt.style.removeProperty('--tilt-x');
         lastTilt.style.removeProperty('--tilt-y');
       }
       if (tilt) {
-        tilt.style.setProperty('--tilt-x', `${(0.5 - y / box.height) * 1.6}deg`);
-        tilt.style.setProperty('--tilt-y', `${(x / box.width - 0.5) * 1.6}deg`);
-        lastTilt = tilt;
-      } else {
-        lastTilt = undefined;
+        tilt.style.setProperty('--tilt-x', (0.5 - dy / box.height) * 1.6 + 'deg');
+        tilt.style.setProperty('--tilt-y', (dx / box.width - 0.5) * 1.6 + 'deg');
       }
-      target.setAttribute('data-pointer', 'active');
+      lastTilt = tilt;
+      if (!target.hasAttribute('data-pointer')) {
+        target.setAttribute('data-pointer', 'active');
+        window.addEventListener('scroll', reset, { capture: true, passive: true });
+        window.addEventListener('blur', reset);
+      }
     });
   }
   watch(() => state.appearance.reducedMotion.value, reduced => { if (reduced) reset(); });

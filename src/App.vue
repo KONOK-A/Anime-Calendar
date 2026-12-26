@@ -17,6 +17,7 @@ import './visual-refresh.css';
 import './header-controls.css';
 import './feedback.css';
 import { isListRoute } from './browse';
+import { provideCoverRenderer } from './lightframe/renderer';
 
 const state = createAppState(); provide(appKey, state);
 let noticeOrigin: HTMLElement | undefined;
@@ -50,10 +51,11 @@ let pendingScroll: { route: string; top: number } | undefined;
 function rememberPosition() { if (isListRoute(hash.value)) state.browse.scroll[hash.value] = window.scrollY; }
 function savePendingScroll() {
   clearTimeout(scrollTimer);
+  document.documentElement.removeAttribute('data-scrolling');
   if (pendingScroll && isListRoute(pendingScroll.route)) state.browse.scroll[pendingScroll.route] = pendingScroll.top;
   pendingScroll = undefined;
 }
-async function restorePosition(focusContent = false) {
+async function restorePosition(focusOrigin?: Element | null) {
   const target = hash.value;
   await nextTick();
   if (target !== hash.value) return;
@@ -61,7 +63,10 @@ async function restorePosition(focusContent = false) {
   scrollFrame = requestAnimationFrame(() => {
     if (target !== hash.value) return;
     const focusSearch = target === '#/search' && !state.browse.scroll[target] && matchMedia('(hover:hover) and (pointer:fine)').matches;
-    if (focusContent) document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
+    // A late view response must not steal focus from the user's next interaction.
+    if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
+      document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
+    }
     window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : 0, behavior: 'instant' });
   });
 }
@@ -77,13 +82,25 @@ function changeHash() {
   if (next.startsWith('#/anime/') && isListRoute(hash.value)) state.browse.detailFrom = hash.value;
   if (next === '#/search' && isListRoute(hash.value) && hash.value !== next) state.browse.searchFrom = hash.value;
   if (next.startsWith('#/season') && isListRoute(next)) state.browse.lastSeason = next;
+  const fromRail = document.activeElement?.matches('.season-rail a:focus-visible') && document.activeElement.getAttribute('href') === next;
   hash.value = next;
-  void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(viewChanged); });
+  // Each quarter remounts the catalog. Keep keyboard navigation on the chosen month.
+  if (fromRail) void nextTick(() => {
+    if (hash.value === next && document.activeElement === document.body)
+      document.querySelector<HTMLElement>('.season-rail [aria-current="page"]')?.focus({ preventScroll: true });
+  });
+  const focusOrigin = viewChanged ? document.activeElement : undefined;
+  void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(focusOrigin); });
 }
 function hideLeavingPage(element: Element) { element.setAttribute('hidden', ''); element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true'); }
 function showEnteringPage(element: Element) { element.removeAttribute('hidden'); element.removeAttribute('inert'); element.removeAttribute('aria-hidden'); }
 function skipToContent() { const content = document.getElementById('content'); content?.focus({ preventScroll: true }); content?.scrollIntoView({ block: 'start', behavior: 'instant' }); }
-function trackScroll() { pendingScroll = { route: hash.value, top: window.scrollY }; clearTimeout(scrollTimer); scrollTimer = setTimeout(savePendingScroll, 120); }
+function trackScroll() {
+  if (!pendingScroll) document.documentElement.toggleAttribute('data-scrolling', true);
+  pendingScroll = { route: hash.value, top: window.scrollY };
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(savePendingScroll, 120);
+}
 let fieldVisibilityFrame = 0;
 const visualViewport = window.visualViewport;
 function keepFocusedFieldVisible() {
@@ -115,6 +132,7 @@ window.addEventListener('hashchange', changeHash); onUnmounted(() => window.remo
 onMounted(async () => { if (hash.value.startsWith('#/season') && isListRoute(hash.value)) state.browse.lastSeason = hash.value; await state.initialize(); void restorePosition(); });
 const route = computed(() => hash.value.replace(/^#/, ''));
 const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/search' ? 'search' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
+provideCoverRenderer(page);
 const animeId = computed(() => { try { return decodeURIComponent(route.value.slice('/anime/'.length)); } catch { return ''; } });
 const selectedSeason = computed(() => { const match = route.value.match(/^\/season\/(\d{4})\/([1-4])$/); return match ? `${match[1]}-${match[2]}` : undefined; });
 const sourceErrors = computed(() => state.status.value ? Object.entries(state.status.value.sources).filter(([, source]) => source.error).map(([name, source]) => `${name === 'catalog' ? '番剧目录' : '放送列表'}：${source.error}`) : []);

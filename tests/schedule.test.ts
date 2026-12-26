@@ -1,14 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildSchedule, dateKey, effectiveActiveIds, formatClock, getAiringStatus, isPendingSchedule, premiereDate, weekWindow } from '../shared/schedule.js';
+import type { CatalogSnapshot } from '../shared/types.js';
 import { normalizeCatalog } from '../server/normalize.js';
 import { rawCatalog } from './fixtures.js';
 
-function snapshot() {
-  return { ...normalizeCatalog(rawCatalog), schemaVersion: 1 as const, activeIds: ['bgm:1'], fetchedAt: { catalog: null, calendar: null }, overrides: { version: 1 as const, active: [], events: [] } };
+function snapshot(): CatalogSnapshot {
+  return { ...normalizeCatalog(rawCatalog), schemaVersion: 1, activeIds: ['bgm:1'], fetchedAt: { catalog: null, calendar: null }, overrides: { version: 1, active: [], events: [] } };
 }
 const window = { start: '2026-10-25T16:00:00Z', end: '2026-11-01T16:00:00Z' };
 
 describe('排期与时区', () => {
+  it('整周重复格式化只按时区创建时钟，跨日仍按各自的当地时间显示', () => {
+    const formatter = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      for (const minute of ['00', '15', '30', '45']) {
+        const iso = '2026-10-26T15:' + minute + ':00Z';
+        expect(formatClock(iso, 'Asia/Shanghai')).toBe('23:' + minute);
+        expect(formatClock(iso, 'Asia/Tokyo')).toBe('00:' + minute);
+      }
+      expect(formatter.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      formatter.mockRestore();
+    }
+  });
+
   it('首播日期优先正式网播、仅日期不跨日，缺失则回退原首播', () => {
     const item = snapshot().items[0]!;
     item.networkAiring!.begin = '2026-10-17T15:30:00Z';

@@ -27,9 +27,11 @@ const errorMessage = computed(() => {
         <strong class="rating-source-score"><template v-if="row.scoreLabel.includes(' / ')">{{ row.scoreLabel.split(' / ')[0] }}<span class="rating-source-scale"> / {{ row.scoreLabel.split(' / ')[1] }}</span></template><template v-else>{{ row.scoreLabel }}</template></strong><span class="rating-source-votes">{{ row.votesLabel }}</span>
       </div>
     </div>
-    <p v-if="error" class="rating-load-error" role="status" :title="error">{{ errorMessage }}</p>
+    <p v-if="error" class="rating-load-error" :class="{ 'has-scores': summary?.count }" role="status" :title="error">
+      <Icon name="info" :size="13" />{{ errorMessage }}
+    </p>
     <details class="rating-explanation">
-      <summary @click="markDisclosureInput">评分说明</summary>
+      <summary @click="markDisclosureInput">评分说明<Icon name="chevron" :size="12" /></summary>
       <div class="detail-disclosure-copy">
         <p>各站评分换算成 10 分制后取平均，没有评分的站点不计入。评分人数按站点分开显示，不做合计。</p>
         <p>MyAnimeList 的评分可能略有延迟。</p>
