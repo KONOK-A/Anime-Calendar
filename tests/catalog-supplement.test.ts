@@ -77,7 +77,7 @@ describe('季度补充目录', () => {
   });
 });
 
-async function setup() {
+async function setup(monthPage?: (url: URL, data: unknown[]) => Response | undefined) {
   const directory = await mkdtemp(join(tmpdir(), 'anime-supplement-'));
   directories.push(directory);
   let clock = Date.parse('2026-12-21T00:00:00Z');
@@ -106,7 +106,7 @@ async function setup() {
         images: {common:'https://lain.bgm.tv/monthly.png'}, rating: {score:7.9,total:99},
         date:broken==='rescheduled'?'2027-01-15':subject.begin,eps:12,infobox:[{key:'官方网站',value:site}],
         summary:broken==='recap'?'特別編集版を放送！':''}] : [];
-      return Response.json({total:data.length,limit:50,offset:0,data});
+      return monthPage?.(u, data) ?? Response.json({total:data.length,limit:50,offset:0,data});
     }
     if (u.hostname==='lain.bgm.tv') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX6sAAAAASUVORK5CYII=', 'base64'), {headers:{'content-type':'image/png'}});
     if (u.pathname==='/v0/subjects/11') return Response.json({id:11,name:subject.title,eps:12});
@@ -123,6 +123,70 @@ async function setup() {
 }
 
 describe('后台核对与保留', () => {
+  it('Bangumi 12 月标称 42 条只返回 41 条时，从实际偏移量补齐并缓存', async () => {
+    const offsets: number[] = [];
+    const ctx = await setup(url => {
+      if (url.searchParams.get('month') !== '12') return;
+      const offset = Number(url.searchParams.get('offset'));
+      offsets.push(offset);
+      // Excluded entries still occupy positions in the upstream result.
+      const data = Array.from({ length: offset === 0 ? 41 : 1 }, (_, i) => ({ id: 100 + offset + i, type: 2, platform: 'OVA' }));
+      return Response.json({ total: 42, offset, limit: 50, data });
+    });
+    const service = await ctx.open();
+    await service.refresh(); await service.drain();
+    expect(offsets).toEqual([0, 41]);
+    expect(service.status().warnings.join()).not.toContain('补充资料暂未更新');
+    ctx.advance(1);
+    expect(service.needsRefresh()).toBe(false);
+  });
+
+  it.each([
+    { total: 101, offsets: [0, 50, 100] },
+    { total: 102, offsets: [0, 50, 99] },
+    { total: 50, offsets: [0] },
+  ])('Bangumi 按实际位置读到最后一条匹配作品，分页 $offsets', async ({ total, offsets }) => {
+    const seen: number[] = [];
+    const ctx = await setup((url, [match]) => {
+      if (url.searchParams.get('month') !== '1') return;
+      const offset = Number(url.searchParams.get('offset'));
+      seen.push(offset);
+      const limit = Number(url.searchParams.get('limit'));
+      const count = total === 102 && offset === 50 ? 49 : Math.min(limit, total - offset);
+      const data = Array.from({ length: count }, (_, i) => offset + i === total - 1 ? match : { id: offset + i + 100, type: 2 });
+      return Response.json({ total, offset, limit, data });
+    });
+    const service = await ctx.open();
+    await service.refresh(); await service.drain();
+    expect(seen).toEqual(offsets);
+    expect(service.item('bgm:11')?.title).toBe(subject.titleCn);
+  });
+
+  it.each(['重复 ID', '总数变化', '错位', '再次缺条', '返回过多', '空页'])('Bangumi 补取遇到%s时拒绝整月，保留旧作品', async problem => {
+    let broken = false;
+    const seen: number[] = [];
+    const ctx = await setup((url, [match]) => {
+      if (!broken || url.searchParams.get('month') !== '1') return;
+      const offset = Number(url.searchParams.get('offset'));
+      seen.push(offset);
+      if (!offset) return Response.json({ total: 3, offset, limit: 50, data: [match] });
+      const data = [{ id: problem === '重复 ID' ? 11 : 12, type: 2 }, { id: 13, type: 2 }];
+      if (problem === '再次缺条') data.pop();
+      if (problem === '返回过多') data.push({ id: 14, type: 2 });
+      return Response.json({ total: problem === '总数变化' ? 4 : 3, offset: problem === '错位' ? 0 : offset,
+        limit: 50, data: problem === '空页' ? [] : data });
+    });
+    const service = await ctx.open();
+    await service.refresh(); await service.drain();
+    broken = true;
+    ctx.advance(25);
+    await service.refresh('stale'); await service.drain();
+    expect(seen).toEqual([0, 1]);
+    expect(service.status().warnings.join()).toContain('补充资料暂未更新');
+    expect(service.item('bgm:11')?.title).toBe(subject.titleCn);
+    expect(service.needsRefresh()).toBe(false);
+  });
+
   it('按月取得的 Bangumi 海报和评分在重启后可复用，不公开图源字段或再取详情', async () => {
     const ctx = await setup(), s = await ctx.open();
     await s.refresh();

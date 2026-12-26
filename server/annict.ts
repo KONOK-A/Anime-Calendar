@@ -70,15 +70,25 @@ async function worksFor(season: string, access: string, upstream: UpstreamClient
 async function monthSubjects(year: number, month: number, upstream: UpstreamClient) {
   const subjects: Subject[] = [];
   const ids = new Set<number>();
+  const limit = 50;
   let total: number | undefined;
-  for (let offset = 0; ; offset += 50) {
-    const params = new URLSearchParams({ type: '2', year: String(year), month: String(month), limit: '50', offset: String(offset) });
+  let sawShortPage = false;
+  while (total === undefined || ids.size < total) {
+    // Count every validated upstream row, including works filtered out below.
+    const offset = ids.size;
+    const params = new URLSearchParams({ type: '2', year: String(year), month: String(month), limit: String(limit), offset: String(offset) });
     const response = await upstream.request('https://api.bgm.tv/v0/subjects?' + params, { background: true, redirect: 'error', timeoutMs: 20_000, maxBytes: 4 * 1024 * 1024 });
     const raw = JSON.parse(response.bytes.toString()) as unknown;
     if (!isRecord(raw) || typeof raw.total !== 'number' || !Number.isSafeInteger(raw.total) || raw.total < 0 ||
         raw.total > 1000 || raw.offset !== offset || !Array.isArray(raw.data)) throw Error('条目列表格式异常');
     total ??= raw.total;
-    if (total !== raw.total || raw.data.length !== Math.min(50, total - offset)) throw Error('条目分页异常');
+    const expected = Math.min(limit, total - offset);
+    if (total !== raw.total || raw.data.length > expected) throw Error('条目分页异常');
+    // A short page can still have a readable tail. Allow one recovery per month.
+    if (raw.data.length < expected) {
+      if (!raw.data.length || sawShortPage) throw Error('条目分页异常');
+      sawShortPage = true;
+    }
     for (const s of raw.data) {
       if (!isRecord(s) || !positive(s.id) || ids.has(s.id) || s.type !== 2) throw Error('条目标识异常');
       ids.add(s.id);
@@ -91,7 +101,6 @@ async function monthSubjects(year: number, month: number, upstream: UpstreamClie
         type: s.platform === 'TV' ? 'tv' : 'web', begin: s.date, officialSite: webAddress(site),
         sourceUrl: 'https://bgm.tv/subject/' + s.id, episodes: positive(s.eps) ? s.eps : null, preview: bangumiPreview(s) });
     }
-    if (offset + 50 >= total) break;
   }
   return subjects;
 }
