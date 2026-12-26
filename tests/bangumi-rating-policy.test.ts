@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ARCHIVE_FILE, ARCHIVE_RATING_AGE } from '../server/archive.js';
-import { AnimeService, detailCacheKey } from '../server/service.js';
+import { detailCacheKey } from '../server/sqlite/legacy.js';
+import { AnimeService } from '../server/service.js';
 import { openDatabase } from '../server/sqlite/database.js';
 import { loadResources } from '../server/sqlite/resources.js';
 import { rawCatalog } from './fixtures.js';
@@ -20,7 +21,10 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'calendar-rating-policy-'));
   requests = [];
   online = false;
-  service = new AnimeService({ directory, now: () => new Date(now), overridesPath: join(directory, 'overrides.json'),
+  await save('catalog', rawCatalog, time);
+});
+function open() {
+  return AnimeService.open({ directory, now: () => new Date(now), overridesPath: join(directory, 'overrides.json'),
     fetcher: async url => {
       if (url.endsWith('/calendar')) return Response.json(calendar(9));
       if (url.includes('raw.githubusercontent.com')) return Response.json(rawCatalog);
@@ -28,11 +32,9 @@ beforeEach(async () => {
       if (online && url.endsWith('/subjects/1')) return Response.json({ id: 1, name: '原名', rating: rating(8) });
       return new Response(null, { status: 404 });
     } });
-  await save('catalog', rawCatalog, time);
-});
+}
 afterEach(async () => {
-  service.close();
-  await service.drain();
+  if (service) { await service.drain(); service.close(); }
   await rm(directory, { recursive: true, force: true });
 });
 function save(key: string, data: unknown, at: number) {
@@ -61,7 +63,7 @@ async function imported(id: number) {
 it('三条路径共用更新的日历分，保留详情真实时间，刷新后旧内存分不覆盖新分', async () => {
   await save('calendar', calendar(7), time);
   await save(detailCacheKey('bgm:1'), { id: 1, name: '原名', summary: '正式简介', rating: rating(6) }, time - hour);
-  await service.initialize();
+  service = await open();
   expect((await season('bgm:1')).rating).toEqual(rating(7));
   expect((await service.ratings('bgm:1', true))?.sources[0]).toMatchObject({ score: 7, fetchedAt: iso(time) });
   expect(await imported(1)).toMatchObject({ feed: 'preview', score: 7, fetched_at: iso(time) });
@@ -76,7 +78,7 @@ it('三条路径共用更新的日历分，保留详情真实时间，刷新后�
 
 it('预览刷新同时更新已缓存的单项分和季榜，无需请求详情', async () => {
   await save('calendar', calendar(7), time);
-  await service.initialize();
+  service = await open();
   expect((await service.ratings('bgm:1', true))?.score).toBe(7);
   expect((await season('bgm:1')).rating).toEqual(rating(7));
   now += hour;
@@ -89,7 +91,7 @@ it('预览刷新同时更新已缓存的单项分和季榜，无需请求详情'
 it('同时取得的完整详情明确无分时，不用预览旧分补齐', async () => {
   await save('calendar', calendar(7), time);
   await save(detailCacheKey('bgm:1'), { id: 1, name: '原名' }, time);
-  await service.initialize();
+  service = await open();
   expect((await season('bgm:1')).rating).toBeNull();
   expect((await service.ratings('bgm:1', true))?.sources[0]).toMatchObject({ status: 'unrated', fetchedAt: iso(time) });
   expect((await service.detail('bgm:1'))?.rating).toBeNull();
@@ -119,7 +121,7 @@ it('较晚入库的旧批次不回退最新在线观测，同一时刻详情能�
 
 it('从预览建立的季榜在成功取得较新详情后使用详情分', async () => {
   await save('calendar', calendar(7), time);
-  await service.initialize();
+  service = await open();
   expect((await season('bgm:1')).rating).toEqual(rating(7));
   now += hour;
   online = true;
@@ -130,7 +132,7 @@ it('从预览建立的季榜在成功取得较新详情后使用详情分', asyn
 
 it('季榜自身的详情刷新不丢失正在进行的任务', async () => {
   await save('calendar', calendar(7), time);
-  await service.initialize();
+  service = await open();
   expect((await season('bgm:1')).rating).toEqual(rating(7));
   now += 24 * hour;
   online = true;
@@ -145,7 +147,7 @@ it('较新的日历只有图片时，沿用月度预览的有效评分和真实�
   const works = [{ id: 1, title: '原名', type: 'tv', season: '2026-4', site: null, date: '2026-10-19', mal: null, episodes: null }];
   await save('catalog-supplement', { batches: { '2026-4': { at, works, months: { 10: [subject] } } }, additions: [] }, at);
   await save('calendar', calendar(), time);
-  await service.initialize();
+  service = await open();
   expect((await service.ratings('bgm:1', true))?.sources[0]).toMatchObject({ score: 7, fetchedAt: iso(at) });
   expect(requests).toEqual([]);
   expect(await imported(1)).toMatchObject({ feed: 'preview', score: 7, fetched_at: iso(at) });
@@ -154,7 +156,7 @@ it('较新的日历只有图片时，沿用月度预览的有效评分和真实�
 
 it('仅有预览图与过期在线分时允许失败回退，保留真实评分时间，不虚报详情新鲜', async () => {
   await save('calendar', calendar(7), time - 25 * hour);
-  await service.initialize();
+  service = await open();
   expect(await service.detail('bgm:1')).toMatchObject({ rating: rating(7), detailFetchedAt: null, detailFetchFailed: true });
   expect((await service.ratings('bgm:1', true))?.sources[0]).toMatchObject({ score: 7, fetchedAt: iso(time - 25 * hour) });
   expect(requests).toHaveLength(1);
@@ -163,7 +165,7 @@ it('仅有预览图与过期在线分时允许失败回退，保留真实评分�
 it('上游失败时不使用在播作品的归档分，保留预览图与归档简介', async () => {
   await save('calendar', calendar(), time);
   await archive(time);
-  await service.initialize();
+  service = await open();
   expect(await service.detail('bgm:1')).toMatchObject({ rating: null, summary: '历史简介', image: 'https://lain.bgm.tv/preview.png' });
   expect((await service.ratings('bgm:1', true))?.score).toBeNull();
 });
@@ -171,7 +173,7 @@ it('上游失败时不使用在播作品的归档分，保留预览图与归档�
 it('到期后季榜及单项不能因更新失败而复活归档分，详情仍能用归档简介', async () => {
   await save('calendar', calendar(), time);
   await archive(time - ARCHIVE_RATING_AGE + 10_000);
-  await service.initialize();
+  service = await open();
   expect((await season('bgm:2')).rating).toEqual(rating(8));
   expect((await service.ratings('bgm:2', true))?.score).toBe(8);
   now += 10_000;

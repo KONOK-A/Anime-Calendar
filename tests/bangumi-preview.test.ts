@@ -25,7 +25,7 @@ async function prepare() {
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
   async function open() {
-    const service = new AnimeService({ directory, now:()=>new Date(at), fetcher:async url => {
+    const service = await AnimeService.open({ directory, now:()=>new Date(at), fetcher:async url => {
       if (url.includes('raw.githubusercontent.com')) return Response.json(rawCatalog);
       if (url.endsWith('/calendar')) return Response.json(calendar);
       calls.push(url);
@@ -37,7 +37,6 @@ async function prepare() {
       return new Response('',{status:404});
     } });
     services.push(service);
-    await service.initialize();
     return service;
   }
   const service = await open();

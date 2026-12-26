@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 
 const directories: string[] = [];
-afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => {
+  await closeTestServices();
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
+});
 const subject = { id: 1, name: 'テストの旅', summary: '中文简介\n[简介原文]\n物語。', images: {}, infobox: [{ key: '导演', value: '旧译名' }, { key: '音乐', value: 'ha-j' }] };
 const staff = [{ id: 1, name: '导演甲', relation: '导演', type: 1 }, { id: 2, name: 'Studio PIERROT', relation: '动画制作', type: 2 }];
 const cast = [{ id: 10, name: '角色甲', relation: '主角', actors: [{ id: 20, name: '声优甲' }] }];
@@ -23,7 +26,7 @@ async function setup() {
       return new Response(JSON.stringify(body));
     } finally { active--; }
   };
-  const service = new AnimeService({ directory, now: () => time, fetcher }); await service.initialize(); await service.refresh(); requested.splice(0);
+  const service = await openTestService({ directory, now: () => time, fetcher }); await service.refresh(); requested.splice(0);
   return { service, directory, requested, fetcher, get time() { return time; }, set time(value: Date) { time = value; }, set mode(value: string) { mode = value; }, get peak() { return peak; } };
 }
 
@@ -44,7 +47,8 @@ describe('详情补充资料缓存与独立失败', () => {
     const first = context.service.credits('bgm:1'), second = context.service.credits('bgm:1'); expect(first).toBe(second); await first;
     const calls = context.requested.length; await context.service.credits('bgm:1'); expect(context.requested).toHaveLength(calls);
     context.mode = 'offline';
-    const restored = new AnimeService({ directory: context.directory, now: () => context.time, fetcher: context.fetcher }); await restored.initialize();
+    await closeTestServices();
+    const restored = await openTestService({ directory: context.directory, now: () => context.time, fetcher: context.fetcher });
     expect((await restored.credits('bgm:1'))?.cast[0].actors[0].name).toBe('声优甲');
     expect(context.requested).toHaveLength(calls);
   });

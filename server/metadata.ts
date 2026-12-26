@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { Anime, AnimeDetail, Overrides } from '../shared/types.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { bangumiRating, coverVariants } from './bangumi-preview.js';
@@ -6,8 +5,6 @@ import { infoboxStaff } from './credits.js';
 import { isRecord, safeUrl } from './normalize.js';
 
 export type Metadata = Pick<AnimeDetail, 'summary' | 'image' | 'imageVariants' | 'episodes' | 'tags' | 'adaptation' | 'staff' | 'rating'>;
-
-export const detailCacheKey = (id: string) => `detail-${createHash('sha256').update(id).digest('hex').slice(0, 24)}`;
 
 export function metadata(input: unknown, id: number): Metadata {
   if (!isRecord(input) || input.id !== id || typeof input.name !== 'string') throw new Error('作品详情响应无效');

@@ -8,7 +8,9 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ARCHIVE_FILE, ARCHIVE_RATING_AGE } from '../server/archive.js';
 import { CacheStore } from '../server/cache.js';
-import { AnimeService, detailCacheKey } from '../server/service.js';
+import { writeLegacyCache } from './support/legacy-cache.js';
+import { detailCacheKey, LegacyCache, ratingCacheKey } from '../server/sqlite/legacy.js';
+import { AnimeService } from '../server/service.js';
 import { readCatalog, registerAlias } from '../server/sqlite/catalog.js';
 import { databaseName, openDatabase, checkDatabase } from '../server/sqlite/database.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
@@ -49,8 +51,8 @@ afterEach(async () => {
 });
 
 it('季度响应只附卡片需要的评分，冷却不阻塞，过期或刷新后旧 ETag 不能复用', async () => {
-  const store = await seed();
-  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await seed();
+  await writeLegacyCache(directory, detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
   await writeFile(join(directory, 'rating-links.json'), JSON.stringify({ version: 1, links: [{
     animeId: 'bgm:1', sourceUrl: 'https://filmarks.com/animes/11/22', filmarks: { seriesId: 11, seasonId: 22 },
   }] }));
@@ -92,8 +94,8 @@ it('切换评分排序时首个响应就带回整季 SQLite 评分，不等待�
   catalog.items[0]!.sites.push({ site: 'mal', id: '42' });
   const store = await seed();
   await store.write('catalog', catalog, original);
-  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
-  await store.write(detailCacheKey('bgm:2'), { id: 2, name: '帰り道', rating: { score: 0, total: 0 } }, original);
+  await writeLegacyCache(directory, detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await writeLegacyCache(directory, detailCacheKey('bgm:2'), { id: 2, name: '帰り道', rating: { score: 0, total: 0 } }, original);
   await open();
   await close();
   inspect(db => db.prepare("INSERT INTO ratings VALUES('mal','42',9,100,'ready',?,'mal-page')").run(original));
@@ -111,8 +113,8 @@ it('切换评分排序时首个响应就带回整季 SQLite 评分，不等待�
 });
 
 it('可见卡片批次直接返回旧分，复用后台工作，未展示作品不发请求', async () => {
-  const store = await seed();
-  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await seed();
+  await writeLegacyCache(directory, detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
   await open();
   await close();
   now = new Date(+now + 2 * 86400_000);
@@ -156,15 +158,44 @@ it('空库首次刷新后可完全离线启动，详情和进度所需集数只�
   inspect(checkDatabase);
 });
 
+it('已迁移的数据库在重启和正常更新时不再读取或覆盖旧详情和评分文件', async () => {
+  const catalog = structuredClone(rawCatalog);
+  catalog.items[0]!.sites.push({ site: 'mal', id: '42' });
+  const store = await seed();
+  await store.write('catalog', catalog, original);
+  const url = 'https://myanimelist.net/anime/42';
+  const key = ratingCacheKey('mal', url);
+  const legacy = { provider: 'mal', url, maxScore: 10, status: 'ready', votes: 30 };
+  await writeLegacyCache(directory, key, { ...legacy, fetchedAt: original, score: 8 }, original);
+  await open();
+  await close();
+  now = new Date(+now + 60_000);
+  const newer = now.toISOString();
+  await writeLegacyCache(directory, key, { ...legacy, fetchedAt: newer, score: 4 }, newer);
+  const json = join(directory, key + '.json');
+  const before = await readFile(json);
+  const read = vi.spyOn(LegacyCache.prototype, 'read');
+  try {
+    const restored = await open(async url => Response.json(url.includes('bangumi-data') ? catalog :
+      url.endsWith('/calendar') ? rawCalendar : { id: 1, name: '星旅', rating: { score: 6, total: 8 } }));
+    await restored.refresh();
+    expect((await restored.ratings('bgm:1', true))?.sources.find(row => row.provider === 'mal'))
+      .toMatchObject({ score: 8, votes: 30, fetchedAt: original });
+    await close();
+    expect(read).not.toHaveBeenCalled();
+    expect(await readFile(json)).toEqual(before);
+  } finally { read.mockRestore(); }
+});
+
 it('首次迁移旧缓存，后续忽略同时间戳的篡改文件，按已确认身份兼容旧链接', async () => {
   const store = await seed();
   const key = detailCacheKey('bgm:1');
-  await store.write(key, { id: 1, name: '星旅', summary: '初始简介' }, original);
+  await writeLegacyCache(directory, key, { id: 1, name: '星旅', summary: '初始简介' }, original);
   const first = await open();
   expect(await first.detail('bgm:1')).toMatchObject({ summary: '初始简介' });
   await close();
   inspect(db => registerAlias(db, 'bgm:1', 'bd:historic'));
-  await store.write(key, { id: 1, name: '星旅', summary: '旧版文件' }, original);
+  await writeLegacyCache(directory, key, { id: 1, name: '星旅', summary: '旧版文件' }, original);
   await store.write('catalog', { ...rawCatalog, items: rawCatalog.items.slice(0, 1) }, original);
   const restored = await open();
   expect(restored.catalog()?.items).toHaveLength(2);
@@ -173,8 +204,8 @@ it('首次迁移旧缓存，后续忽略同时间戳的篡改文件，按已确�
 });
 
 it('数据库拒写时目录、活动名单、预览和状态时钟都停在已提交版本，可以安全重试', async () => {
-  const store = await seed();
-  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
+  await seed();
+  await writeLegacyCache(directory, detailCacheKey('bgm:1'), { id: 1, name: '星旅', rating: { score: 6, total: 8 } }, original);
   const next = structuredClone(rawCatalog);
   next.items[0].titleTranslate['zh-Hans'] = ['新标题'];
   const app = await open(async url => Response.json(url.includes('bangumi-data') ? next :
@@ -242,7 +273,7 @@ it('早期离线库升级时一次性补入更新的文件目录与新详情', a
   const newer = structuredClone(rawCatalog);
   newer.items[0].titleTranslate['zh-Hans'] = ['新译名'];
   await store.write('catalog', newer, now.toISOString());
-  await store.write(detailCacheKey('bgm:1'), { id: 1, name: '星旅', summary: '补入资料' }, now.toISOString());
+  await writeLegacyCache(directory, detailCacheKey('bgm:1'), { id: 1, name: '星旅', summary: '补入资料' }, now.toISOString());
   const restored = await open();
   expect(restored.item('bgm:1')?.title).toBe('新译名');
   expect(await restored.detail('bgm:1')).toMatchObject({ summary: '补入资料' });
@@ -252,8 +283,8 @@ it('早期离线库升级时一次性补入更新的文件目录与新详情', a
 it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有效期后停止采用旧分', async () => {
   const at = '2027-01-01T00:00:00.000Z';
   now = new Date(at);
-  const store = await seed();
-  await store.write(detailCacheKey('bgm:2'), { id: 2, name: '归途', rating: { score: 6, total: 8 } }, original);
+  await seed();
+  await writeLegacyCache(directory, detailCacheKey('bgm:2'), { id: 2, name: '归途', rating: { score: 6, total: 8 } }, original);
   await writeFile(join(directory, ARCHIVE_FILE), gzipSync(JSON.stringify({ version: 1, publishedAt: at, digest: '1'.repeat(64),
     rows: [{ id: 2, summary: '历史介绍', name: '往事', cn: '', aliases: [], type: 'web', date: '2026-10-30',
       end: '', episodes: 12, tags: [], include: true, rating: { score: 8, total: 80, rank: 1 } }] })));

@@ -1,7 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { validRating } from '../../shared/ratings.js';
 import { bangumiRating, coverVariants, trustedCover } from '../bangumi-preview.js';
-import type { CacheValue } from '../cache.js';
 import { normalizeCast } from '../credits.js';
 import { isRecord } from '../normalize.js';
 import { ratingTime } from '../rating-policy.js';
@@ -46,7 +45,9 @@ function payload(kind: string, id: string, value: unknown) {
     image: trustedCover(value.image) ?? null, imageVariants: coverVariants(images) };
 }
 
-export function readResource<T>(db: DatabaseSync, key: string, now: number): CacheValue<T> | null {
+export interface CachedResource<T> { data: T; fetchedAt: string }
+
+export function readResource<T>(db: DatabaseSync, key: string, now: number): CachedResource<T> | null {
   const { kind, id } = identity(key);
   const row = db.prepare('SELECT fetched_at,payload_json FROM resources WHERE kind=? AND source_key=?').get(kind, id);
   if (!row) return null;
@@ -54,7 +55,7 @@ export function readResource<T>(db: DatabaseSync, key: string, now: number): Cac
   if (!Number.isFinite(at) || at > now) return null;
   try {
     const data = payload(kind, id, JSON.parse(String(row.payload_json))) as T;
-    return { data, raw: data, fetchedAt };
+    return { data, fetchedAt };
   } catch { return null; } // An incompatible cache entry can be refreshed on demand.
 }
 

@@ -6,10 +6,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.js';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { runtimeConfig } from '../server/runtime.js';
 const directories: string[] = [], servers: Server[] = [];
-afterEach(async () => { for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  await closeTestServices();
+  for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true });
+});
 describe('独立静态分发', () => {
   it('只重写构建JS/CSS入口，保留同源回退与页面初始化脚本', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'static-source-')); directories.push(directory);
@@ -18,7 +22,7 @@ describe('独立静态分发', () => {
     await writeFile(join(current, 'index.html'), '<head><script>window.initialTheme=true</script><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/assets/index-12345678.css"></head><body><script type="module" crossorigin src="/assets/index-12345678.js"></script></body>');
     await writeFile(join(current, 'assets', 'index-12345678.js'), 'export const value=1');
     await writeFile(join(retained, 'assets', 'old-12345678.js'), 'export const old=1');
-    const service = new AnimeService({ directory });
+    const service = await openTestService({ directory });
     const app = createApp(service, current, { publicOrigin: 'https://anime.example.test', assetOrigin: 'https://static.example.test', assetsDirectory: retained });
     const server = await listenTestServer(createServer(app)); servers.push(server);
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('port'); const base = `http://127.0.0.1:${address.port}`;

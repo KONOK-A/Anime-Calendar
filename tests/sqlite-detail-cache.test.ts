@@ -2,10 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CacheStore } from '../server/cache.js';
 import { normalizeCast, normalizeCharacterName, normalizeStaff } from '../server/credits.js';
 import { ResourceCache } from '../server/resources.js';
-import { metadata } from '../server/service.js';
+import { metadata, type Metadata } from '../server/metadata.js';
 import { openDatabase } from '../server/sqlite/database.js';
 import { UpstreamClient } from '../server/upstream.js';
 
@@ -17,7 +16,7 @@ const url = 'https://api.bgm.tv/v0/subjects/1';
 const validate = (raw: unknown) => metadata(raw, 1);
 let dir: string, db: ReturnType<typeof openDatabase>, upstream: UpstreamClient;
 const fetcher = vi.fn(async (_url: string): Promise<Response> => Response.json(detail));
-const cache = () => new ResourceCache(new CacheStore(dir), upstream, () => new Date(now), db);
+const cache = () => new ResourceCache(db, upstream, () => new Date(now));
 const score = () => db.prepare("SELECT * FROM ratings WHERE provider='bangumi' AND external_key='1'").get();
 
 beforeEach(async () => {
@@ -52,16 +51,16 @@ it('详情与人员资料以规范化格式入库，重开后无需旧文件和�
   db = openDatabase(join(dir, 'test.sqlite'));
   const restarted = cache();
   expect(await restarted.get('detail-1', url, validate)).toEqual(result);
-  expect((await restarted.read('credits-persons-1', normalizeStaff))?.data).toEqual([{ role: '导演', names: ['甲'] }]);
-  expect((await restarted.read('credits-characters-1', normalizeCast))?.data).toEqual([{ id: 3, name: '乙', relation: '主角', actors: [{ id: 4, name: '丙' }] }]);
-  expect((await restarted.read('character-name-3', raw => normalizeCharacterName(raw, 3)))?.data).toEqual({ id: 3, originalName: '乙', name: '小乙' });
+  expect(restarted.read('credits-persons-1')?.data).toEqual([{ role: '导演', names: ['甲'] }]);
+  expect(restarted.read('credits-characters-1')?.data).toEqual([{ id: 3, name: '乙', relation: '主角', actors: [{ id: 4, name: '丙' }] }]);
+  expect(restarted.read('character-name-3')?.data).toEqual({ id: 3, originalName: '乙', name: '小乙' });
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
 
 it('不把损坏的详情视为未评分，重新取得有效资料后才替换', async () => {
   db.prepare("INSERT INTO resources VALUES ('detail','1',?,?)").run(now, JSON.stringify({ ...validate(detail), rating: {} }));
   const current = cache();
-  expect(await current.read('detail-1', validate)).toBeNull();
+  expect(current.read('detail-1')).toBeNull();
   fetcher.mockResolvedValueOnce(Response.json({ ...detail, id: 2 }));
   expect(await current.get('detail-1', url, validate)).toMatchObject({ data: null, errorSource: 'upstream' });
   expect(score()).toBeUndefined();
@@ -85,7 +84,7 @@ it('评分入库失败则整笔回滚，保留缓存并提示，解除故障后�
   const failed = await current.get('detail-1', url, validate, true);
   expect(failed).toMatchObject({ fetchedAt: earlier, data: { summary: '旧介绍' }, errorSource: 'persistence' });
   expect(failed.data).not.toHaveProperty('id');
-  expect((await cache().read('detail-1', validate))?.data.summary).toBe('旧介绍');
+  expect(cache().read<Metadata>('detail-1')?.data.summary).toBe('旧介绍');
   expect(score()).toBeUndefined();
   db.exec('DROP TRIGGER fail');
   expect((await current.get('detail-1', url, validate, true)).data?.summary).toBe('简介');

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { eligibleTitle, readAdditions, reconcile, supplementCatalog, type Candidate, type Subject } from '../server/catalog-supplement.js';
@@ -77,7 +77,7 @@ describe('季度补充目录', () => {
   });
 });
 
-async function setup(sqlite = false) {
+async function setup() {
   const directory = await mkdtemp(join(tmpdir(), 'anime-supplement-'));
   directories.push(directory);
   let clock = Date.parse('2026-12-21T00:00:00Z');
@@ -115,17 +115,16 @@ async function setup(sqlite = false) {
   async function open(enable = true) {
     const options = {directory, overridesPath:join(directory,'overrides.json'), fetcher,
       now:()=>new Date(clock), annictAccess:enable ? crypto.randomUUID() : undefined};
-    const service = sqlite ? await AnimeService.open(options) : new AnimeService(options);
+    const service = await AnimeService.open(options);
     services.push(service);
-    if (!sqlite) await service.initialize();
     return service;
   }
   return { open, calls, directory, errors:()=>invalidHeaders, fail:(mode:string)=>{broken=mode;}, advance:(hours:number)=>{clock+=hours*3600000;} };
 }
 
 describe('后台核对与保留', () => {
-  it.each([false, true])('按月取得的 Bangumi 海报和评分在重启后可复用，不公开图源字段或再取详情，SQLite=%s', async sqlite => {
-    const ctx = await setup(sqlite), s = await ctx.open();
+  it('按月取得的 Bangumi 海报和评分在重启后可复用，不公开图源字段或再取详情', async () => {
+    const ctx = await setup(), s = await ctx.open();
     await s.refresh();
     await s.drain();
     const restored = await ctx.open(false);
@@ -175,8 +174,8 @@ describe('后台核对与保留', () => {
     expect(ctx.calls.map(u=>u.searchParams.get('month'))).toEqual(['1']);
     expect(s.item('bgm:11')).toBeDefined();
   });
-  it.each([false, true])('缺月时暂缓收录，标题未标注的剪辑版也不能进入目录，改期需重新核对，SQLite=%s',async sqlite=>{
-    const ctx=await setup(sqlite),s=await ctx.open();
+  it('缺月时暂缓收录，标题未标注的剪辑版也不能进入目录，改期需重新核对', async () =>{
+    const ctx=await setup(),s=await ctx.open();
     ctx.fail('feb');await s.refresh();await s.drain();
     expect(s.item('bgm:11')).toBeUndefined();
     ctx.advance(25);ctx.fail('recap');await s.refresh();await s.drain();
@@ -212,8 +211,19 @@ describe('后台核对与保留', () => {
     await service.refresh('stale');
     await service.drain();
     await writeFile(join(ctx.directory, 'catalog-supplement.json'), '{');
-    const restored = await ctx.open(false);
+    const restarted = await ctx.open(false);
+    expect(restarted.item('bgm:11')?.title).toBe(subject.titleCn);
+    expect(restarted.status().warnings.join()).not.toContain('上一有效备份');
+
+    // A first import still recovers a damaged source from its previous snapshot.
+    const fresh = await setup();
+    fresh.advance(25);
+    for (const file of ['catalog.json', 'calendar.json', 'catalog-supplement.json', 'catalog-supplement.json.previous']) {
+      await copyFile(join(ctx.directory, file), join(fresh.directory, file));
+    }
+    const restored = await fresh.open(false);
     expect(restored.item('bgm:11')?.title).toBe(subject.titleCn);
     expect(restored.status().warnings.join()).toContain('上一有效备份');
+    expect(fresh.calls).toHaveLength(0);
   });
 });

@@ -26,13 +26,13 @@ async function setup(options: { time?: { value: string }; clock?: number; overri
   await store.write('catalog', source, time.value); await store.write('calendar', rawCalendar, time.value);
   if (options.cachedClock) await store.write('streaming-2026-4', normalizeStreamingSchedulePage(html(options.cachedClock)), time.value);
   let officialReads = 0;
-  const service = new AnimeService({ directory, overridesPath, now: () => new Date(time.value), fetcher: async url => {
+  const service = await AnimeService.open({ directory, overridesPath, now: () => new Date(time.value), fetcher: async url => {
     if (url === 'https://www.video.unext.jp/season_anime/autumn') { officialReads++; return options.sourceFailure?.value ? new Response('temporary failure', { status: 400 }) : new Response(html(options.clock ?? 23)); }
     if (url.includes('/calendar')) return new Response(JSON.stringify(rawCalendar));
     if (url.includes('bangumi-data')) return new Response(JSON.stringify(source));
     throw new Error(`Unexpected upstream: ${url}`);
   } });
-  services.push(service); await service.initialize();
+  services.push(service);
   return { service, directory, officialReads: () => officialReads };
 }
 

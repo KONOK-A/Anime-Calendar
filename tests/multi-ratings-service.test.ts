@@ -2,28 +2,39 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CacheStore } from '../server/cache.js';
+import { openDatabase } from '../server/sqlite/database.js';
 import { UpstreamClient } from '../server/upstream.js';
-import { MultiRatingService, ratingCacheKey, type MultiRatingOptions } from '../server/multi-ratings.js';
+import { MultiRatingService, type MultiRatingOptions } from '../server/multi-ratings.js';
 
-const dirs: string[] = [], services: MultiRatingService[] = [];
-afterEach(async () => { for (const service of services.splice(0)) service.close(); vi.useRealTimers(); for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
+const dirs: string[] = [], services: MultiRatingService[] = [], databases: ReturnType<typeof openDatabase>[] = [];
+const filmarksUrl = 'https://filmarks.com/animes/4998/6805';
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const service of services.splice(0)) { service.close(); await service.drain(); }
+  for (const db of databases.splice(0)) if (db.isOpen) db.close();
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+function connect(dir: string) {
+  const db = openDatabase(join(dir, 'ratings.sqlite'));
+  databases.push(db);
+  return db;
+}
 const item = { id: 'bgm:1', bangumiId: 1, externalIds: { mal: 123, aniList: 200 } };
-const bgm = { rating: { score: 7.7, total: 100, rank: null }, fetchedAt: '2026-10-31T00:00:00Z' };
+const bgm = { rating: { score: 7.7, total: 100, rank: null }, fetchedAt: '2026-10-31T00:00:00.000Z' };
 const malPage = (id: number, score: number, votes: number) => new Response(`<html><head><link rel="canonical" href="https://myanimelist.net/anime/${id}"></head><body><div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating"><span itemprop="ratingValue">${score}</span><span itemprop="ratingCount">${votes}</span></div></body></html>`, { headers: { 'content-type': 'text/html' } });
 async function setup(fetcher: (url: string, init?: RequestInit) => Promise<Response>, options: Partial<MultiRatingOptions> = {}, observe?: (event: Record<string, unknown>) => void) {
   const dir = await mkdtemp(join(tmpdir(), 'multi-ratings-')); dirs.push(dir);
   let now = new Date('2026-10-31T00:00:00Z');
-  const store = new CacheStore(dir), upstream = new UpstreamClient(fetcher, observe);
-  const service = new MultiRatingService({ store, upstream, now: () => now, aniListEnabled: false, ...options }); services.push(service);
-  return { service, store, upstream, dir, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
+  const db = connect(dir), upstream = new UpstreamClient(fetcher, observe);
+  const service = new MultiRatingService({ db, upstream, now: () => now, aniListEnabled: false, ...options }); services.push(service);
+  return { service, db, upstream, reopen: () => { db.close(); return connect(dir); }, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('跨站评分缓存服务', () => {
   it('单部 Filmarks 403 仅限制该条目一小时，穿插解析错误不能触发长冷却', async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn(async (url: string) => url.endsWith('/2') ? new Response('bad') : new Response(null, { status: 403 }));
-    const { service } = await setup(fetcher, { now: () => new Date(), filmarksLink: row => ({ seriesId: 9, seasonId: row.bangumiId! }) });
-    const work = (id: number) => ({ id: 'bgm:' + id, bangumiId: id });
+    const { service } = await setup(fetcher, { now: () => new Date() });
+    const work = (id: number) => ({ id: 'bgm:' + id, bangumiId: id, filmarksUrl: 'https://filmarks.com/animes/9/' + id });
     expect((await service.get(work(1), bgm, true)).retryAfterMs).toBe(3_600_000);
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await service.get(work(1), bgm, true)).retryAfterMs).toBe(3_540_000);
@@ -44,9 +55,9 @@ describe('跨站评分缓存服务', () => {
       if (url.includes('myanimelist.net')) { await mal; return malPage(123, 8, 50); }
       await film;
       return new Response('', { status: 429, headers: { 'retry-after': '90' } });
-    }, { now: () => new Date(), filmarksLink: row => row.bangumiId ? { seriesId: 1, seasonId: row.bangumiId } : null });
-    const pending = { id: 'bgm:2', bangumiId: 2 };
-    await service.get({ id: 'bgm:1', bangumiId: 1 }, bgm);
+    }, { now: () => new Date() });
+    const pending = { id: 'bgm:2', bangumiId: 2, filmarksUrl: 'https://filmarks.com/animes/1/2' };
+    await service.get({ id: 'bgm:1', bangumiId: 1, filmarksUrl: 'https://filmarks.com/animes/1/1' }, bgm);
     await service.get({ ...item, bangumiId: null }, bgm);
     await service.get(pending, bgm);
     rejectFilm();
@@ -60,15 +71,15 @@ describe('跨站评分缓存服务', () => {
     vi.useFakeTimers();
     let recovering = false, requests = 0;
     const events: Record<string, unknown>[] = [];
-    const { service, store } = await setup(async url => {
+    const { service, db } = await setup(async url => {
       if (url.includes('myanimelist.net')) return malPage(123, 8, 50);
       requests++;
       if (!recovering) return new Response('invalid fixture', { status: failure === '403' ? 403 : 200 });
       return new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">{"@type":"TVSeason","aggregateRating":{"ratingValue":"4","bestRating":"5"}}</script>`);
-    }, { now: () => new Date(Date.now()), filmarksLink: row => ({ seriesId: 1, seasonId: row.bangumiId! }) }, event => events.push(event));
-    const anime = (id: number) => ({ id: `bgm:${id}`, bangumiId: id });
-    const url = 'https://filmarks.com/animes/1/8', oldAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
-    await store.write(ratingCacheKey('filmarks', url), { provider: 'filmarks', score: 3.5, votes: 6, maxScore: 5, status: 'ready', url, fetchedAt: oldAt, filmarksCountsVersion: 1 }, oldAt);
+    }, { now: () => new Date(Date.now()) }, event => events.push(event));
+    const anime = (id: number) => ({ id: `bgm:${id}`, bangumiId: id, filmarksUrl: 'https://filmarks.com/animes/1/' + id });
+    const oldAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    db.prepare("INSERT INTO ratings VALUES('filmarks','1/8',3.5,6,'ready',?,'filmarks')").run(oldAt);
     for (let id = 1; id <= 8; id++) await service.get(anime(id), bgm);
     await vi.advanceTimersByTimeAsync(5000);
     expect(requests).toBe(3);
@@ -126,13 +137,13 @@ describe('跨站评分缓存服务', () => {
   it('官方MAL仅使用显式传入的客户端ID，缓存重启与相同来源复用请求', async () => {
     const calls: { url: string; headers?: HeadersInit }[] = [];
     const fetcher = async (url: string, init?: RequestInit) => { calls.push({ url, headers: init?.headers }); return Response.json({ id: 123, mean: 8, num_scoring_users: 23 }); };
-    const { service, dir, store, upstream } = await setup(fetcher, { malClientId: 'test-local-client' });
+    const { service, upstream, reopen } = await setup(fetcher, { malClientId: 'test-local-client' });
     await Promise.all([service.get(item, bgm, true), service.get({ ...item, id: 'bgm:2' }, bgm, true)]);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://api.myanimelist.net/v2/anime/123?fields=mean,num_scoring_users');
     expect(new Headers(calls[0].headers).get('X-MAL-CLIENT-ID')).toBe('test-local-client');
-    await store.drain();
-    const restarted = new MultiRatingService({ store: new CacheStore(dir), upstream, now: () => new Date('2026-10-31T01:00:00Z'), malClientId: 'test-local-client', aniListEnabled: false }); services.push(restarted);
+    await service.drain();
+    const restarted = new MultiRatingService({ db: reopen(), upstream, now: () => new Date('2026-10-31T01:00:00Z'), malClientId: 'test-local-client', aniListEnabled: false }); services.push(restarted);
     expect(await restarted.get(item, bgm, true)).toMatchObject({ score: 7.9, count: 2 });
     expect(calls).toHaveLength(1);
   });
@@ -163,8 +174,8 @@ describe('跨站评分缓存服务', () => {
       if (url.startsWith('https://filmarks.com/')) return new Response('<link rel="canonical" href="https://filmarks.com/animes/4998/6805"><script type="application/ld+json">{"@type":"TVSeason","url":"https://filmarks.com/animes/4998/6805","aggregateRating":{"ratingValue":"3.6","bestRating":"5","reviewCount":"23"}}</script>');
       if (url.startsWith('https://graphql.anilist.co/')) return Response.json({ data: { Media: { id: 200, type: 'ANIME', averageScore: 79, stats: { scoreDistribution: [{ score: 80, amount: 5 }] } } } });
       return malPage(123, 8.21, 111);
-    }, { aniListEnabled: true, filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) });
-    const result = await service.get(item, bgm, true);
+    }, { aniListEnabled: true });
+    const result = await service.get({ ...item, filmarksUrl }, bgm, true);
     expect(result).toMatchObject({ score: 7.8, count: 4 });
     expect(result.sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.6, votes: 23, maxScore: 5 });
     const aniListCall = calls.find(call => call.url === 'https://graphql.anilist.co/')!;
@@ -175,12 +186,12 @@ describe('跨站评分缓存服务', () => {
   it.each([23, null])('旧Filmarks人数缓存保留原分并只补取一次，解析后人数%s跨重启复用', async count => {
     let calls = 0, release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const { service, store, dir, upstream } = await setup(async () => {
+    const { service, db, upstream, reopen } = await setup(async () => {
       calls++; await gate;
       return new Response(`<link rel="canonical" href="https://filmarks.com/animes/4998/6805"><script type="application/ld+json">${JSON.stringify({ '@type': 'TVSeason', url: 'https://filmarks.com/animes/4998/6805', aggregateRating: { ratingValue: '3.6', bestRating: '5', ...(count === null ? {} : { reviewCount: String(count) }) } })}</script>`);
-    }, { filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) });
-    const filmItem = { id: 'bgm:1', bangumiId: 1 }, key = ratingCacheKey('filmarks', 'https://filmarks.com/animes/4998/6805');
-    await store.write(key, { provider: 'filmarks', score: 3.6, votes: null, maxScore: 5, url: 'https://filmarks.com/animes/4998/6805', fetchedAt: bgm.fetchedAt, status: 'ready' }, bgm.fetchedAt);
+    });
+    const filmItem = { id: 'bgm:1', bangumiId: 1, filmarksUrl };
+    db.prepare("INSERT INTO ratings VALUES('filmarks','4998/6805',3.6,NULL,'ready',?,'filmarks-legacy')").run(bgm.fetchedAt);
     expect((await service.peek(filmItem, bgm)).sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.6, votes: null, fetchedAt: bgm.fetchedAt });
     expect(calls).toBe(0);
     const stale = await service.get(filmItem, bgm);
@@ -193,7 +204,7 @@ describe('跨站评分缓存服务', () => {
     expect(updated.revalidating).not.toBe(true);
     expect(Object.keys(updated.sources.find(source => source.provider === 'filmarks')!).sort()).toEqual(['fetchedAt', 'maxScore', 'provider', 'score', 'status', 'url', 'votes']);
     await service.drain();
-    const restarted = new MultiRatingService({ store: new CacheStore(dir), upstream, now: () => new Date('2026-10-31T01:00:00Z'), aniListEnabled: false, filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) }); services.push(restarted);
+    const restarted = new MultiRatingService({ db: reopen(), upstream, now: () => new Date('2026-10-31T01:00:00Z'), aniListEnabled: false }); services.push(restarted);
     for (let index = 0; index < 5; index++) {
       const result = await restarted.get(filmItem, bgm, true);
       expect(result.sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.6, votes: count });
@@ -203,9 +214,9 @@ describe('跨站评分缓存服务', () => {
   });
   it('旧Filmarks人数缓存补取限流后保留分数及重试冷却', async () => {
     let calls = 0;
-    const { service, store } = await setup(async () => { calls++; return new Response('', { status: 429, headers: { 'retry-after': '120' } }); }, { filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) });
-    const filmItem = { id: 'bgm:1', bangumiId: 1 };
-    await store.write(ratingCacheKey('filmarks', 'https://filmarks.com/animes/4998/6805'), { provider: 'filmarks', score: 3.6, votes: null, maxScore: 5, url: 'https://filmarks.com/animes/4998/6805', fetchedAt: bgm.fetchedAt, status: 'ready' }, bgm.fetchedAt);
+    const { service, db } = await setup(async () => { calls++; return new Response('', { status: 429, headers: { 'retry-after': '120' } }); });
+    const filmItem = { id: 'bgm:1', bangumiId: 1, filmarksUrl };
+    db.prepare("INSERT INTO ratings VALUES('filmarks','4998/6805',3.6,NULL,'ready',?,'filmarks-legacy')").run(bgm.fetchedAt);
     const failed = await service.get(filmItem, bgm, true);
     expect(failed.sources.find(source => source.provider === 'filmarks')).toMatchObject({ score: 3.6, votes: null, error: expect.any(String) });
     expect(failed.retryAfterMs).toBeGreaterThan(60_000);
@@ -213,7 +224,7 @@ describe('跨站评分缓存服务', () => {
   });
   it('AniList不同作品的POST请求及持久缓存分别隔离且都参与综合分', async () => {
     vi.useFakeTimers(); const ids: number[] = [];
-    const { service, store, dir, upstream } = await setup(async (url, init) => {
+    const { service, upstream, reopen } = await setup(async (url, init) => {
       expect(url).toBe('https://graphql.anilist.co/'); expect(init?.method).toBe('POST');
       const query = JSON.parse(init?.body as string).query as string;
       const id = Number(query.match(/Media\(id:(\d+),type:ANIME\)/)?.[1]); ids.push(id);
@@ -221,7 +232,6 @@ describe('跨站评分缓存服务', () => {
     }, { aniListEnabled: true });
     const firstItem = { ...item, externalIds: { aniList: 200 } }, secondItem = { ...item, id: 'bgm:2', externalIds: { aniList: 201 } };
     const first = service.get(firstItem, bgm, true);
-    // Cold file reads may finish in either order; establish the first start before checking the provider interval.
     await vi.waitFor(() => expect(ids).toEqual([200]));
     const second = service.get(secondItem, bgm, true); await vi.advanceTimersByTimeAsync(2200);
     const [initial, changed] = await Promise.all([first, second]);
@@ -229,8 +239,8 @@ describe('跨站评分缓存服务', () => {
     expect(initial.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 80, votes: 7, url: 'https://anilist.co/anime/200', status: 'ready' });
     expect(changed).toMatchObject({ score: 6.9, count: 2 });
     expect(changed.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 60, votes: 3, url: 'https://anilist.co/anime/201', status: 'ready' });
-    await store.drain();
-    const restarted = new MultiRatingService({ store: new CacheStore(dir), upstream, now: () => new Date('2026-10-31T01:00:00Z'), aniListEnabled: true }); services.push(restarted);
+    await service.drain();
+    const restarted = new MultiRatingService({ db: reopen(), upstream, now: () => new Date('2026-10-31T01:00:00Z'), aniListEnabled: true }); services.push(restarted);
     const [cachedFirst, cachedSecond] = await Promise.all([restarted.get(firstItem, bgm, true), restarted.get(secondItem, bgm, true)]);
     expect(cachedFirst).toMatchObject({ score: 7.9, count: 2 });
     expect(cachedFirst.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 80, votes: 7, url: 'https://anilist.co/anime/200' });
@@ -276,14 +286,15 @@ describe('跨站评分缓存服务', () => {
     await service.drain();
     expect(calls).toEqual([[123, 2000], [123, 3100], [124, 4200]]);
   });
-  it('关联ID改变不会串用旧来源评分，缓存身份不匹配时重新读取', async () => {
+  it('关联ID改变不会串用其他已缓存作品的评分', async () => {
     const ids: number[] = [];
-    const { service, store } = await setup(async url => { const id = Number(new URL(url).pathname.split('/').at(-1)); ids.push(id); return malPage(id, id === 123 ? 8 : 6, 10); });
-    await store.write(ratingCacheKey('mal', 'https://myanimelist.net/anime/123'), { provider: 'mal', score: 10, maxScore: 10, votes: 500, url: 'https://myanimelist.net/anime/124', fetchedAt: bgm.fetchedAt, status: 'ready' }, bgm.fetchedAt);
+    const { service, db } = await setup(async url => { const id = Number(new URL(url).pathname.split('/').at(-1)); ids.push(id); return malPage(id, id === 123 ? 8 : 6, 10); });
+    db.prepare("INSERT INTO ratings VALUES('mal','125',10,500,'ready',?,'mal-page')").run(bgm.fetchedAt);
     const initial = await service.get(item, bgm, true);
     expect(initial.sources.find(source => source.provider === 'mal')?.score).toBe(8);
     const changed = await service.get({ ...item, externalIds: { mal: 124 } }, bgm, true);
     expect(changed.sources.find(source => source.provider === 'mal')).toMatchObject({ score: 6, url: 'https://myanimelist.net/anime/124' });
+    expect((await service.get({ ...item, externalIds: { mal: 125 } }, bgm, true)).sources[1]).toMatchObject({ score: 10, votes: 500 });
     expect(ids).toEqual([123, 124]);
   });
   it('同站排队时间计入默认 15 秒等待预算，返回后仍能复用未完成的任务', async () => {
@@ -327,11 +338,12 @@ describe('跨站评分缓存服务', () => {
       if (name === 'filmarks.com') return new Response('', { status: 404 });
       if (name === 'graphql.anilist.co') return Response.json({ data: { Media: { id: 200, type: 'ANIME', averageScore: 79 } } });
       return malPage(123, 8, 10);
-    }, { aniListEnabled: true, filmarksLink: () => ({ seriesId: 4998, seasonId: 6805 }) });
-    await service.get(item, bgm);
+    }, { aniListEnabled: true });
+    const linked = { ...item, filmarksUrl };
+    await service.get(linked, bgm);
     try {
       expect([...releases.keys()].sort()).toEqual(['filmarks.com', 'graphql.anilist.co', 'myanimelist.net']);
-      const waiting = service.get(item, bgm, true, 500);
+      const waiting = service.get(linked, bgm, true, 500);
       const maintenance = upstream.request('https://example.com/maintenance', { background: true });
       expect(upstream.stats()).toMatchObject({ active: 3, queued: 1 });
       const detail = upstream.request('https://example.com/detail');
@@ -341,7 +353,7 @@ describe('跨站评分缓存服务', () => {
       expect(await waiting).toMatchObject({ score: 7.7, count: 1, revalidating: true });
       releases.get('myanimelist.net')!();
       await maintenance;
-      await vi.waitFor(() => expect(service.peekKnown(item, bgm)).toMatchObject({ count: 2, revalidating: true }));
+      await vi.waitFor(() => expect(service.peekKnown(linked, bgm)).toMatchObject({ count: 2, revalidating: true }));
     } finally {
       releases.forEach(release => release()); upstream.close(); await service.drain();
     }
@@ -349,15 +361,15 @@ describe('跨站评分缓存服务', () => {
   it.each(['transport', '503'])('MAL %s故障快速冷却已排队和新作品，Filmarks继续且冷却后可恢复', async failure => {
     vi.useFakeTimers(); let offline = true, release!: () => void, filmarksCalls = 0;
     const malIds: number[] = [];
-    const { service, store } = await setup(async url => {
+    const { service, db } = await setup(async url => {
       if (url.startsWith('https://filmarks.com/')) { filmarksCalls++; return new Response('<link rel="canonical" href="https://filmarks.com/animes/4998/6805"><script type="application/ld+json">{"@type":"TVSeason","url":"https://filmarks.com/animes/4998/6805","aggregateRating":{"ratingValue":"3.6","bestRating":"5"}}</script>'); }
       const id = Number(new URL(url).pathname.split('/').at(-1)); malIds.push(id);
       if (malIds.length === 1) await new Promise<void>(resolve => { release = resolve; });
       if (offline) { if (failure === '503') return new Response('', { status: 503 }); throw Object.assign(new Error('ECONNRESET'), { code: 'ECONNRESET' }); }
       return malPage(id, 8.6, 20);
-    }, { now: () => new Date(Date.now()), filmarksLink: anime => anime.id === 'bgm:2' ? { seriesId: 4998, seasonId: 6805 } : null });
-    const second = { ...item, id: 'bgm:2', externalIds: { mal: 124 } }, oldAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
-    await store.write(ratingCacheKey('mal', 'https://myanimelist.net/anime/124'), { provider: 'mal', score: 8.2, maxScore: 10, votes: 30, url: 'https://myanimelist.net/anime/124', fetchedAt: oldAt, status: 'ready' }, oldAt);
+    }, { now: () => new Date(Date.now()) });
+    const second = { ...item, id: 'bgm:2', externalIds: { mal: 124 }, filmarksUrl }, oldAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    db.prepare("INSERT INTO ratings VALUES('mal','124',8.2,30,'ready',?,'mal-page')").run(oldAt);
     await service.get(item, bgm); await vi.waitFor(() => expect(malIds).toEqual([123]));
     await service.get(second, bgm); release();
     await vi.waitFor(() => expect(filmarksCalls).toBe(1)); await vi.advanceTimersByTimeAsync(2000);

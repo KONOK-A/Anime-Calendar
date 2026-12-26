@@ -44,11 +44,10 @@ async function setup(at: string, options: { source?: object; ids?: number[]; act
   await store.write('catalog', source, at); await store.write('calendar', active, at);
   return { directory, overridesPath, store, source, active };
 }
-async function start(setup: { directory: string; overridesPath: string }, time: { value: string }, fetcher: (url: string) => Promise<Response> = async () => { throw new Error('Offline fixture only'); }, sqlite = false) {
+async function start(setup: { directory: string; overridesPath: string }, time: { value: string }, fetcher: (url: string) => Promise<Response> = async () => { throw new Error('Offline fixture only'); }) {
   const options = { directory: setup.directory, overridesPath: setup.overridesPath, now: () => new Date(time.value), fetcher };
-  const service = sqlite ? await AnimeService.open(options) : new AnimeService(options);
+  const service = await AnimeService.open(options);
   services.push(service);
-  if (!sqlite) await service.initialize();
   return service;
 }
 
@@ -59,7 +58,7 @@ describe('官方网络排期跨季与快照边界', () => {
     for (let i = 1; i < 10; i++) seed.records.push({ ...first, title: 'Work ' + i });
     await writeFile(join(fixture.directory, 'streaming-schedules.json'), JSON.stringify(seed));
     await fixture.store.write('streaming-2026-4', { season: seed.season, records: seed.records.slice(1, 3) }, time.value);
-    const service = await start(fixture, time, undefined, true);
+    const service = await start(fixture, time);
     expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
     expect(service.status().warnings.join()).toContain('异常减少');
     expect(service.needsRefresh()).toBe(true);
@@ -69,10 +68,10 @@ describe('官方网络排期跨季与快照边界', () => {
     const time = { value: '2026-12-03T15:59:00Z' }, fixture = await setup(time.value, { ids: [1] });
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
     await fixture.store.write('streaming-2027-1', normalizeStreamingSchedulePage(winterHtml, officialUrl('winter')), time.value);
-    const first = await start(fixture, time, undefined, true);
+    const first = await start(fixture, time);
     expect(first.item('bgm:3')?.networkAiring).toBeUndefined();
     time.value = '2026-12-03T16:01:00Z';
-    const second = await start(fixture, time, undefined, true);
+    const second = await start(fixture, time);
     expect(second.needsRefresh()).toBe(false);
     expect(second.item('bgm:3')?.networkAiring?.platform).toBe('U-NEXT');
   });
@@ -86,18 +85,22 @@ describe('官方网络排期跨季与快照边界', () => {
     const path = join(fixture.directory, 'streaming-2026-4.json');
     if (origin !== 'seed') await fixture.store.write('streaming-2026-4', saved, '2026-10-27T04:00:00Z');
     else await writeFile(join(fixture.directory, 'streaming-schedules.json'), JSON.stringify(saved));
+    if (origin === 'sqlite') {
+      await importLocalCatalog(fixture.directory, fixture.overridesPath, { now: new Date(time.value) });
+      await rm(path);
+    }
     const before = await readFile(path, 'utf8').catch(() => null);
     let titles = Array<string>(12).fill('Work 1');
     const service = await start(fixture, time, async url => {
       if (url.includes('bangumi-data')) return new Response(JSON.stringify(fixture.source));
       if (url.includes('bgm.tv')) return new Response(JSON.stringify(fixture.active));
       return new Response(titles.map(title => autumnHtml.replace('Autumn work', title)).join(''));
-    }, origin === 'sqlite');
+    });
     await service.refresh('stale');
     expect(service.item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
     expect(service.status().warnings.join()).toContain('异常减少');
     expect(await readFile(path, 'utf8').catch(() => null)).toBe(before);
-    expect((await start(fixture, time, undefined, origin === 'sqlite')).item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
+    expect((await start(fixture, time)).item('bgm:1')?.networkAiring?.platform).toBe('U-NEXT');
     titles = saved.records.slice(1).map(row => row.title);
     await service.refresh();
     expect(service.item('bgm:1')?.networkAiring).toBeUndefined();
@@ -197,7 +200,7 @@ describe('官方网络排期跨季与快照边界', () => {
       if (url === officialUrl('autumn')) return new Response(autumnHtml);
       if (url !== officialUrl('winter')) throw Error('Unexpected URL');
       return new Response(++checks === 1 ? '<title>2026年冬アニメ</title>' : winterHtml.replace('23:00更新', '23:00 更新'));
-    }, true);
+    });
     const before = service.status().warnings;
     await service.refresh('stale');
     expect(service.status().warnings).toEqual(before);
@@ -222,7 +225,7 @@ describe('官方网络排期跨季与快照边界', () => {
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
     const oldWinter = winterHtml.replace('2027年', '2026年').replace('1/4', '1/5');
     let checks = 0;
-    const service = await start(fixture, time, async () => { checks++; return new Response(oldWinter); }, true);
+    const service = await start(fixture, time, async () => { checks++; return new Response(oldWinter); });
     await service.refresh('stale');
     expect(service.needsRefresh()).toBe(false);
     expect(service.status().warnings.join()).not.toContain('保留已有参考');
@@ -239,7 +242,7 @@ describe('官方网络排期跨季与快照边界', () => {
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
     const page = normalizeStreamingSchedulePage(winterHtml, officialUrl('winter'));
     await fixture.store.write('streaming-2027-1', page, '2026-12-20T00:00:00Z');
-    const service = await start(fixture, time, async () => new Response('<title>2026年冬アニメ</title>'), true);
+    const service = await start(fixture, time, async () => new Response('<title>2026年冬アニメ</title>'));
     await service.refresh('stale');
     expect(service.status().warnings.join()).toContain('U-NEXT 2027 年冬季排期未更新');
     expect(service.item('bgm:3')?.rule.anchor).toBe('2027-01-04T14:00:00.000Z');
@@ -250,7 +253,7 @@ describe('官方网络排期跨季与快照边界', () => {
     await fixture.store.write('streaming-2026-4', autumnPage(), time.value);
     const pages = [new Response(null, { status: 400 }), new Response('<title>2027年冬アニメ</title>'),
       new Response('<title>未知页面</title>'), new Response(autumnHtml), new Response('<title>2026年冬アニメ</title>')];
-    const service = await start(fixture, time, async () => pages.shift()!, true);
+    const service = await start(fixture, time, async () => pages.shift()!);
     const reasons = ['暂时无法获取', '解析失败', '解析失败', '未更新', ''];
     for (const [hour, reason] of reasons.entries()) {
       time.value = '2026-12-21T0' + hour + ':00:00Z';

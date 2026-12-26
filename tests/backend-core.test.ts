@@ -2,15 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 const dirs: string[] = [];
-afterEach(async () => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await closeTestServices();
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
 async function setup(fetcher?: (url: string, init?: RequestInit) => Promise<Response>) {
   const directory = await mkdtemp(join(tmpdir(), 'anime-backend-')); dirs.push(directory);
   let time = new Date('2026-10-30T00:00:00Z');
-  const service = new AnimeService({ directory, now: () => time, fetcher: fetcher ?? (async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog))) });
-  await service.initialize();
+  const service = await openTestService({ directory, now: () => time, fetcher: fetcher ?? (async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog))) });
   return { service, directory, setTime: (value: string) => { time = new Date(value); } };
 }
 describe('服务端快照与来源更新', () => {
@@ -41,8 +44,7 @@ describe('服务端快照与来源更新', () => {
     expect(service.catalog()?.activeIds).toEqual(['bgm:2']);
     expect(service.status().sources.catalog).toMatchObject({ fetchedAt: lastGood, error: expect.stringMatching(/100.*1.*保留/) });
     expect(await readSnapshots()).toEqual(before);
-    const restarted = new AnimeService({ directory });
-    await restarted.initialize();
+    const restarted = await openTestService({ directory });
     expect(restarted.catalog()?.items).toHaveLength(100);
     count = 102;
     setTime('2026-10-30T06:15:01Z');

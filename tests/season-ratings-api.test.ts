@@ -9,19 +9,19 @@ import { AnimeService } from '../server/service.js';
 import { createApp } from '../server/app.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 let server: Server | undefined, directory: string | undefined, service: AnimeService | undefined;
-afterEach(async () => { if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); } await service?.drain(); if (directory) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); } await service?.drain(); service?.close(); if (directory) await rm(directory, { recursive: true, force: true }); });
 describe('按需评分接口', () => {
   it('已有首份排序时允许只确认终态，不影响普通加载进度请求', async () => {
     directory = await mkdtemp(join(tmpdir(), 'season-poll-'));
     const gate = Promise.withResolvers<void>();
-    service = new AnimeService({ directory, fetcher: async url => {
+    service = await AnimeService.open({ directory, fetcher: async url => {
       if (url.includes('/subjects/')) {
         await gate.promise;
         return Response.json({ id: Number(url.split('/').at(-1)), name: 'sample', rating: { score: 8, total: 10 } });
       }
       return Response.json(url.includes('/calendar') ? rawCalendar : rawCatalog);
     } });
-    await service.initialize(); await service.refresh();
+    await service.refresh();
     server = await listenTestServer(createServer(createApp(service, directory)));
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('port');
     const url = `http://127.0.0.1:${address.port}/api/catalog/ratings?season=2026-4`;
@@ -37,8 +37,8 @@ describe('按需评分接口', () => {
   });
   it('普通目录不取整季评分；新接口复用缓存且不获取图片或CV', async () => {
     directory = await mkdtemp(join(tmpdir(), 'season-score-api-')); const requests: string[] = [];
-    service = new AnimeService({ directory, fetcher: async url => { requests.push(url); return Response.json(url.includes('/subjects/') ? { id: Number(url.split('/').at(-1)), name: 'sample', summary: 'large summary', images: {}, rating: { score: 8, total: 10, rank: 1 } } : url.includes('/calendar') ? rawCalendar : rawCatalog); } });
-    await service.initialize(); const app = createApp(service, directory); server = await listenTestServer(createServer(app));
+    service = await AnimeService.open({ directory, fetcher: async url => { requests.push(url); return Response.json(url.includes('/subjects/') ? { id: Number(url.split('/').at(-1)), name: 'sample', summary: 'large summary', images: {}, rating: { score: 8, total: 10, rank: 1 } } : url.includes('/calendar') ? rawCalendar : rawCatalog); } });
+    const app = createApp(service, directory); server = await listenTestServer(createServer(app));
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('port'); const origin = `http://127.0.0.1:${address.port}`;
     expect((await fetch(`${origin}/api/catalog/ratings?season=2026-4`)).status).toBe(503);
     await service.refresh(); await fetch(`${origin}/api/catalog/season?season=2026-4`); expect(requests.filter(url => url.includes('/subjects/'))).toHaveLength(0);

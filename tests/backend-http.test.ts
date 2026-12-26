@@ -5,16 +5,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { createApp } from '../server/app.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 const dirs: string[] = [], servers: Server[] = [];
-afterEach(async () => { vi.restoreAllMocks(); for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } for (const directory of dirs.splice(0)) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  await closeTestServices();
+  for (const directory of dirs.splice(0)) await rm(directory, { recursive: true, force: true });
+});
 async function boot() {
   const directory = await mkdtemp(join(tmpdir(), 'backend-http-')); dirs.push(directory);
   const events: Record<string, unknown>[] = [];
-  const service = new AnimeService({ directory, fetcher: async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog)) });
-  await service.initialize();
+  const service = await openTestService({ directory, fetcher: async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog)) });
   const app = createApp(service, join(directory, 'static'), { observe: event => events.push(event) });
   const server = await listenTestServer(createServer(app)); servers.push(server);
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('port');
@@ -33,8 +37,6 @@ describe('后端HTTP与热缓存', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(await response.json()).toMatchObject([{ id: 'bgm:2', sources: expect.any(Array) }, { id: 'bgm:1', sources: expect.any(Array) }]);
-    await service.drain();
-    service.close();
   });
   it.each(['/api/anime/%E0%A4%A', '/api/anime/bgm%ZZ1/ratings', '/media/posters/%/card'])('畸形路径编码返回400：%s', async path => {
     const { url, events } = await boot();

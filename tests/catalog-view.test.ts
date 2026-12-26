@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { metadata } from '../server/metadata.js';
+import { databaseName, openDatabase } from '../server/sqlite/database.js';
+import { writeResource } from '../server/sqlite/detail-cache.js';
 import { createServer } from 'node:http';
 import { listenTestServer } from './support/listen.js';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { createApp } from '../server/app.js';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { buildSchedule } from '../shared/schedule.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 import type { Anime, Overrides } from '../shared/types.js';
@@ -16,21 +18,22 @@ import type { CatalogSearchResult } from '../shared/catalog-search.js';
 let server: Server | undefined, directory: string | undefined;
 afterEach(async () => {
   if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined; }
+  await closeTestServices();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 async function boot(available = true, overrides?: Overrides) {
   directory = await mkdtemp(join(tmpdir(), 'anime-view-'));
-  const source = structuredClone(rawCatalog);
-  source.items[1]!.broadcast = 'R/2026-10-30T10:00:00Z/P2D';
-  source.items.push(
-    { ...structuredClone(source.items[0]), title: '跨季作品', begin: '2026-07-01T00:00:00Z', broadcast: 'R/2026-10-28T12:00:00Z/P7D', sites: [{ site: 'bangumi', id: '3' }, { site: 'bilibili', id: '3', begin: '2026-07-01T00:00:00Z', broadcast: 'R/2026-10-28T12:00:00Z/P7D' }] },
-    { ...structuredClone(source.items[0]), title: '元旦单次', begin: '2027-01-01T01:00:00Z', end: '2027-01-01T01:00:00Z', broadcast: '', sites: [{ site: 'bangumi', id: '4' }, { site: 'bilibili', id: '4', begin: '2027-01-01T01:00:00Z', broadcast: 'R/2027-01-01T01:00:00Z/P0D' }] },
-  );
+  const base = structuredClone(rawCatalog);
+  base.items[1]!.broadcast = 'R/2026-10-30T10:00:00Z/P2D';
+  const source = { ...base, items: [...base.items,
+    { ...structuredClone(base.items[0]), title: '跨季作品', begin: '2026-07-01T00:00:00Z', broadcast: 'R/2026-10-28T12:00:00Z/P7D', sites: [{ site: 'bangumi', id: '3' }, { site: 'bilibili', id: '3', begin: '2026-07-01T00:00:00Z', broadcast: 'R/2026-10-28T12:00:00Z/P7D' }] },
+    { ...structuredClone(base.items[0]), title: '元旦单次', begin: '2027-01-01T01:00:00Z', end: '2027-01-01T01:00:00Z', broadcast: '', sites: [{ site: 'bangumi', id: '4' }, { site: 'bilibili', id: '4', begin: '2027-01-01T01:00:00Z', broadcast: 'R/2027-01-01T01:00:00Z/P0D' }] },
+  ] };
   const calendar = structuredClone(rawCalendar); calendar[0]!.items.push({ id: 3, type: 2 });
   const overridesPath = join(directory, 'overrides.json'); if (overrides) await writeFile(overridesPath, JSON.stringify(overrides));
   let upstreamCalls = 0;
-  const service = new AnimeService({ directory, overridesPath, now: () => new Date('2026-10-29T04:00:00Z'), fetcher: async url => { upstreamCalls++; return new Response(JSON.stringify(url.includes('/calendar') ? calendar : source)); } });
-  await service.initialize(); if (available) await service.refresh();
+  const service = await openTestService({ directory, overridesPath, now: () => new Date('2026-10-29T04:00:00Z'), fetcher: async url => { upstreamCalls++; return new Response(JSON.stringify(url.includes('/calendar') ? calendar : source)); } });
+  if (available) await service.refresh();
   const staticPath = join(directory, 'static');
   const app = createApp(service, staticPath);
   server = await listenTestServer(createServer(app));
@@ -66,10 +69,11 @@ describe('按页面读取目录', () => {
   it('季度原作筛选复用已缓存的作品标签，不额外抓取整季详情', async () => {
     const { calls, url } = await boot();
     const before = calls();
-    const key = createHash('sha256').update('bgm:1').digest('hex').slice(0, 24);
-    await writeFile(join(directory!, `detail-${key}.json`), JSON.stringify({
-      version: 1, fetchedAt: '2026-10-29T04:00:00Z', data: { id: 1, name: '星旅', tags: [{ name: '漫改', count: 20 }] },
-    }));
+    const db = openDatabase(join(directory!, databaseName));
+    try {
+      const detail = metadata({ id: 1, name: '星旅', tags: [{ name: '漫改', count: 20 }] }, 1);
+      writeResource(db, 'detail-1', detail, '2026-10-29T04:00:00.000Z');
+    } finally { db.close(); }
     const path = `${url}/api/catalog/season?season=2026-4`;
     const first = await fetch(path);
     const body = await first.json();

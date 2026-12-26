@@ -13,8 +13,7 @@
     "test:e2e": "playwright test",
     "data:update": "node dist/server/server/update.js",
     "data:archive": "node dist/server/server/archive-update.js",
-    "data:sqlite": "node dist/server/server/sqlite-import.js",
-    "data:compare": "node dist/server/server/sqlite-compare.js"
+    "data:sqlite": "node dist/server/server/sqlite-import.js"
   },
   "dependencies": {
     "express": "5.3.0",

@@ -1,34 +1,34 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CacheStore } from '../server/cache.js';
 import { MultiRatingService } from '../server/multi-ratings.js';
 import { openDatabase } from '../server/sqlite/database.js';
 import { UpstreamClient } from '../server/upstream.js';
 
+vi.mock('../server/cache.js', () => { throw new Error('评分服务不应再加载旧文件缓存'); });
+
 const item = { id: 'bgm:1', bangumiId: 1, externalIds: { mal: 42, aniList: 57 }, filmarksUrl: 'https://filmarks.com/animes/28/31' };
 const bangumi = { rating: null, fetchedAt: null };
 const now = new Date('2027-01-16T01:00:00Z');
-let dir: string, db: ReturnType<typeof openDatabase>, store: CacheStore;
+let dir: string, db: ReturnType<typeof openDatabase>;
 const services: MultiRatingService[] = [], clients: UpstreamClient[] = [];
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'calendar-sqlite-scores-'));
   db = openDatabase(join(dir, 'test.sqlite'));
-  store = new CacheStore(dir);
-  vi.spyOn(store, 'read'); vi.spyOn(store, 'write');
 });
 afterEach(async () => {
   for (const service of services.splice(0)) { await service.drain(); service.close(); }
   for (const client of clients.splice(0)) client.close();
   db.close();
+  const files = await readdir(dir);
   await rm(dir, { recursive: true, force: true });
-  expect(store.read).not.toHaveBeenCalled(); expect(store.write).not.toHaveBeenCalled();
+  expect(files).toEqual(['test.sqlite']);
 });
 function start(fetch: (url: string) => Promise<Response>, clock = () => now) {
   const upstream = new UpstreamClient(fetch); clients.push(upstream);
-  const service = new MultiRatingService({ db, store, upstream, now: clock });
+  const service = new MultiRatingService({ db, upstream, now: clock });
   services.push(service);
   return service;
 }
@@ -108,6 +108,22 @@ it('三站以关联 ID 持久化，重启后同关联复用、不同季隔离，
   expect(fetch).toHaveBeenCalledTimes(3);
   expect((await restarted.peek({ ...item, filmarksUrl: 'https://filmarks.com/animes/28/32' }, bangumi)).sources[2].status).toBe('unavailable');
   expect((await restarted.peek({ ...item, filmarksUrl: item.filmarksUrl + '?season=32' }, bangumi)).sources[2].status).toBe('unlinked');
+});
+
+it('相同数字的外部 ID 按站点分开，批量预读和单项查询复用同一行', async () => {
+  const insert = db.prepare('INSERT INTO ratings VALUES(?,?,?,?,?,?,?)');
+  insert.run('mal', '42', 7, 30, 'ready', now.toISOString(), 'mal-page');
+  insert.run('anilist', '42', 80, 25, 'ready', now.toISOString(), 'anilist');
+  const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+  const service = start(fetch);
+  const linked = { ...item, externalIds: { mal: 42, aniList: 42 }, filmarksUrl: undefined };
+  service.prime([linked, { ...linked, id: 'bgm:2' }]);
+  const snapshot = service.peekKnown(linked, bangumi);
+  expect(snapshot).toMatchObject({ count: 2, score: 7.5 });
+  expect(snapshot.sources[1]).toMatchObject({ provider: 'mal', score: 7, votes: 30 });
+  expect(snapshot.sources[3]).toMatchObject({ provider: 'anilist', score: 80, votes: 25 });
+  expect(await service.get(linked, bangumi, true)).toEqual(snapshot);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('MAL 官网读取已有 API 评分，Filmarks 旧记录即使同时间也能补齐人数', async () => {

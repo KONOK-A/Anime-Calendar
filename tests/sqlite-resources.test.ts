@@ -4,10 +4,9 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ARCHIVE_FILE, ARCHIVE_RATING_AGE, ArchiveIndex } from '../server/archive.js';
-import { CacheStore } from '../server/cache.js';
-import { aniListBody, malApiUrl, ratingCacheKey } from '../server/multi-ratings.js';
+import { LegacyCache, detailCacheKey, ratingCacheKey } from '../server/sqlite/legacy.js';
+import { aniListBody, malApiUrl } from '../server/multi-ratings.js';
 import { normalizeCatalog } from '../server/normalize.js';
-import { detailCacheKey } from '../server/service.js';
 import { openDatabase, transaction } from '../server/sqlite/database.js';
 import { loadResources } from '../server/sqlite/resources.js';
 import type { CatalogSnapshot } from '../shared/types.js';
@@ -47,7 +46,7 @@ async function archiveAt(publishedAt: string) {
 }
 
 it('只读取已知缓存，保留规范化详情、演职员和角色名，丢弃无关字段', async () => {
-  const read = vi.spyOn(CacheStore.prototype, 'read');
+  const read = vi.spyOn(LegacyCache.prototype, 'read');
   const extra = '不应入库';
   await save('private-settings', { extra });
   await save('character-name-7.backup', { id: 7, name: extra });

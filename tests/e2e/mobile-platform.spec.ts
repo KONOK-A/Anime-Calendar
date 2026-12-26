@@ -53,7 +53,8 @@ test('触控平板与手机满足热区、无横向溢出、封面加载中不�
   });
 
   await page.setViewportSize({ width: 768, height: 1024 });
-  await page.goto('/#/weekly');
+  // The intentionally held hero image can delay window.load until releasePoster().
+  await page.goto('/#/weekly', { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: '本周番表', exact: false })).toBeVisible();
 
   const heroPoster = page.locator('.hero-poster img.poster');
@@ -61,6 +62,7 @@ test('触控平板与手机满足热区、无横向溢出、封面加载中不�
   const loadingBg = await heroPoster.evaluate(el => getComputedStyle(el).backgroundImage);
   expect(loadingBg).not.toContain('poster-placeholder');
   releasePoster();
+  await page.waitForLoadState('load');
   await expect(heroPoster).toHaveAttribute('src', '/poster-placeholder.svg');
 
   const tabletMetrics = await page.evaluate(() => {

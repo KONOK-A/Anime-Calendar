@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { listenTestServer } from './support/listen.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app.js';
-import { AnimeService } from '../server/service.js';
+import { closeTestServices, openTestService } from './support/test-service.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +11,16 @@ import { request } from 'node:http';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 
 let server: Server | undefined, directory: string;
-afterEach(async () => { vi.restoreAllMocks(); if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve())); if (directory) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
+  await closeTestServices();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
 async function boot(publicOrigin?: string, fetcher?: (url: string) => Promise<Response>) {
   directory = await mkdtemp(join(tmpdir(), 'anime-calendar-api-'));
-  const service = new AnimeService({ directory, fetcher: fetcher ?? (async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog))) });
-  await service.initialize(); const app = createApp(service, join(directory, 'dist'), { publicOrigin });
+  const service = await openTestService({ directory, fetcher: fetcher ?? (async url => new Response(JSON.stringify(url.includes('/calendar') ? rawCalendar : rawCatalog))) });
+  const app = createApp(service, join(directory, 'dist'), { publicOrigin });
   server = await listenTestServer(createServer(app));
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('missing port');
   return { service, url: `http://127.0.0.1:${address.port}` };

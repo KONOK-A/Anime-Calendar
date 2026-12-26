@@ -12,19 +12,22 @@ afterEach(async () => {
   for (const service of services.splice(0)) { service.close(); await service.drain(); }
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
 });
-async function setup(facts: unknown[], eps = 0) {
-  const directory = await mkdtemp(join(tmpdir(), 'calendar-facts-'));
-  directories.push(directory);
+async function setup(facts: unknown[], eps = 0, previous?: string) {
+  const directory = previous ?? await mkdtemp(join(tmpdir(), 'calendar-facts-'));
+  if (!previous) directories.push(directory);
   await writeFile(join(directory, 'catalog-facts.json'), JSON.stringify({ version: 1, facts }));
   const calls: string[] = [];
-  const service = new AnimeService({ directory, overridesPath: join(directory, 'overrides.json'), fetcher: async url => {
+  const service = await AnimeService.open({ directory, overridesPath: join(directory, 'overrides.json'), fetcher: async url => {
     calls.push(url);
     if (url.includes('/subjects/')) return Response.json({ id: 1, name: '星旅', eps, total_episodes: 24, tags: [{name:'漫画改', count:10}, {name:'冒险'}] });
     return Response.json(url.includes('/calendar') ? rawCalendar : rawCatalog);
   } });
-  services.push(service); await service.initialize(); await service.refresh();
-  return { service, calls };
+  services.push(service); await service.refresh();
+  return { service, calls, directory };
 }
+const platform = rawCatalog.items[0]!.sites[1]!;
+if (!('url' in platform) || !platform.url) throw new Error('缺少平台样本');
+const bilibiliUrl = platform.url;
 const fact = { animeId: 'bgm:1', adaptation: '小说改', sourceUrl: 'https://example.com/books', episodes: 12, episodesSource: 'https://example.com/episodes' };
 describe('按作品核对的原作、集数与播放入口', () => {
   it('项目数据保留分季和地区特例，绘本不标为漫画', async () => {
@@ -42,14 +45,14 @@ describe('按作品核对的原作、集数与播放入口', () => {
     const item = service.item('bgm:1')!;
     expect(item.adaptation).toBe('小说改');
     expect(item.reviewedEpisodes).toBe(12);
-    expect((await service.withAdaptations(item.season, [item]))[0]?.adaptation).toBe('小说改');
+    expect(service.withAdaptations([item])[0]?.adaptation).toBe('小说改');
     expect(calls.some(url => url.includes('/subjects/'))).toBe(false);
     expect(await service.detail(item.id)).toMatchObject({ episodes: 12, adaptation: '小说改', tags: ['冒险'] });
     expect(await service.detail(item.id)).toMatchObject({ episodes: 12, adaptation: '小说改' });
     expect(service.item('bgm:2')?.adaptation).toBeUndefined();
   });
   it('证据不足时禁止误标，已核准的链接只替换指定条目并保留地区与排期引用', async () => {
-    const from = rawCatalog.items[0]!.sites[1]!.url!;
+    const from = bilibiliUrl;
     const target = 'https://www.bilibili.com/bangumi/play/ss88';
     const { service } = await setup([{ ...fact, adaptation: null, episodes: null, platforms: [{ from, to: target }] }], 3);
     const detail = await service.detail('bgm:1');
@@ -57,13 +60,18 @@ describe('按作品核对的原作、集数与播放入口', () => {
     expect(detail?.networkAiring?.sourceUrl).toBe(from);
   });
   it('按精确网址移除错误入口，过期修正不能替换新链接', async () => {
-    const from = rawCatalog.items[0]!.sites[1]!.url!;
+    const from = bilibiliUrl;
     const { service } = await setup([{ ...fact, platforms: [{ from, to: null }, { from: 'https://example.com/obsolete', to: 'https://example.com/other' }] }]);
     expect(service.item('bgm:1')?.platforms).toEqual([]);
   });
   it.each([{ episodes: -1 }, { adaptation: '错误类型' }, { sourceUrl: 'javascript:alert(1)' }, { episodesSource: '' },
     { platforms: [{from:'https://example.com/1',to:'https://other.example.com/2'}] }])('不采纳无效核对结果 %j', async invalid => {
-    const { service } = await setup([{ ...fact, ...invalid }]);
+    const { directory, service: initial } = await setup([]);
+    const accepted = initial.catalog();
+    expect(accepted?.items).toHaveLength(2);
+    const { service } = await setup([{ ...fact, ...invalid }], 0, directory);
+    expect(service.catalog()).toEqual(accepted);
+    expect(service.status().sources.catalog.error).toContain('未保存到 SQLite');
     expect((await service.detail('bgm:1'))?.adaptation).toBe('漫改');
     expect(service.status().warnings).toContain('部分作品的核对资料无法读取。');
   });

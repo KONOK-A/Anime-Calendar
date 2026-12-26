@@ -103,7 +103,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
       if (knownWarnings && view.catalog) view.catalog.warnings = [];
       let scores;
       if (scope.type === 'season' && view.catalog) {
-        view.catalog.items = await service.withAdaptations(scope.season, view.catalog.items);
+        view.catalog.items = service.withAdaptations(view.catalog.items);
         const { ratings, until } = service.catalogRatings(view.catalog.items);
         if (Object.keys(ratings).length) view.cardRatings = ratings;
         scores = { version: service.cardRatingVersion, until };

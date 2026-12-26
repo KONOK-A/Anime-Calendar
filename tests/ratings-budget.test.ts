@@ -18,8 +18,8 @@ async function setup(withMal = false) {
   const directory = await mkdtemp(join(tmpdir(), 'rating-budget-')); directories.push(directory);
   const catalog = structuredClone(rawCatalog); if (withMal) catalog.items[0]!.sites.push({ site: 'mal', id: '123' });
   let now = new Date('2026-10-31T00:00:00Z');
-  const service = new AnimeService({ directory, now: () => now, fetcher: async url => Response.json(url.includes('/subjects/') ? { id: 1, name: '星旅', rating: { score: 8, total: 50 } } : url.includes('/calendar') ? rawCalendar : catalog) });
-  services.push(service); await service.initialize(); await service.refresh();
+  const service = await AnimeService.open({ directory, now: () => now, fetcher: async url => Response.json(url.includes('/subjects/') ? { id: 1, name: '星旅', rating: { score: 8, total: 50 } } : url.includes('/calendar') ? rawCalendar : catalog) });
+  services.push(service); await service.refresh();
   const detail: AnimeDetail = { ...service.item('bgm:1')!, summary: '', image: null, episodes: null, tags: [], staff: [], rating: { score: 8, total: 50, rank: null }, detailFetchedAt: '2026-10-31T00:00:00Z', detailError: null };
   return { service, detail, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }

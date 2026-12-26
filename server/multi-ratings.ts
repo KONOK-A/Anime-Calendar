@@ -1,18 +1,14 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { AnimeRating } from '../shared/types.js';
 import { expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
-import { CacheStore } from './cache.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
-import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type FilmarksLink, type ParsedRating } from './rating-providers.js';
+import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
 export interface RatingItem { id: string; bangumiId: number | null; externalIds?: { mal?: number; aniList?: number }; filmarksUrl?: string }
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
-  db?: DatabaseSync;
-  store: CacheStore; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean;
-  filmarksLink?: (item: RatingItem) => FilmarksLink | null | undefined;
+  db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean;
 }
 interface Spec extends ExternalRatingKey { url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean }
@@ -24,8 +20,7 @@ const validId = (id: unknown): id is number => typeof id === 'number' && Number.
 const intervals = { mal: 1100, filmarks: 1500, anilist: 2100 };
 const providers = ['mal', 'filmarks', 'anilist'] as const;
 const MAX_PENDING = 96, SEASON_PENDING = 24;
-export const ratingCacheKey = (provider: Spec['provider'], url: string) => `ratings-${provider}-${createHash('sha256').update(url).digest('hex').slice(0, 24)}`;
-const keyFor = (spec: Spec) => ratingCacheKey(spec.provider, spec.body ? `${spec.url}|${spec.body}` : spec.url);
+const keyFor = (spec: Spec) => spec.provider + ':' + spec.externalKey;
 export const malApiUrl = (id: number) => `https://api.myanimelist.net/v2/anime/${id}?fields=mean,num_scoring_users`;
 export const aniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${id},type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}` });
 
@@ -33,7 +28,6 @@ export const aniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${
 export class MultiRatingService {
   private readonly states = new Map<string, State>();
   private readonly pending = new Map<string, Promise<ProviderRating>>();
-  private readonly lookups = new Map<string, Promise<ProviderRating | null>>();
   private readonly missing = new Map<string, number>();
   private readonly queue: Queued[] = [];
   private readonly starts = new Map<Spec['provider'], number>();
@@ -45,19 +39,16 @@ export class MultiRatingService {
   private version = 0;
   private observations = 0;
   private wake?: ReturnType<typeof setTimeout>;
-  private readonly sqlite?: ProviderRatings;
+  private readonly sqlite: ProviderRatings;
   constructor(private readonly options: MultiRatingOptions) {
-    if (options.db) {
-      this.sqlite = new ProviderRatings(options.db);
-      try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
-      catch { console.warn('Filmarks 冷却记录读取失败。'); }
-      if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
-    }
+    this.sqlite = new ProviderRatings(options.db);
+    try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
+    catch { console.warn('Filmarks 冷却记录读取失败。'); }
+    if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
   }
 
   /** Populate cold keys only. Reads never schedule remote work or reset an in-flight retry. */
   prime(items: readonly RatingItem[]) {
-    if (!this.sqlite) return;
     const cold = new Map<string, Spec>(), now = this.options.now().getTime();
     for (const item of items) for (const provider of providers) {
       const spec = this.describe(item, provider);
@@ -65,7 +56,7 @@ export class MultiRatingService {
       const key = keyFor(spec);
       const known = this.states.get(key);
       if (known) this.remember(key, known);
-      else if (!this.pending.has(key) && !this.lookups.has(key) && (this.missing.get(key) ?? 0) <= now) cold.set(key, spec);
+      else if (!this.pending.has(key) && (this.missing.get(key) ?? 0) <= now) cold.set(key, spec);
     }
     if (!cold.size) return;
     const rows = this.sqlite.readMany([...cold.values()]);
@@ -131,10 +122,8 @@ export class MultiRatingService {
     const summary = await this.summary(item, bangumi, wait, background ? 'season' : 'visible', deadline);
     return expireFilmarks(summary, this.options.now().getTime());
   }
-  // Offline migration checks must compare even the observations that have aged out of the UI.
-  peekStored(item: RatingItem, bangumi: BangumiRatingState) { return this.summary(item, bangumi, false, 'cache', 0); }
   async peek(item: RatingItem, bangumi: BangumiRatingState) {
-    return expireFilmarks(await this.peekStored(item, bangumi), this.options.now().getTime());
+    return expireFilmarks(await this.summary(item, bangumi, false, 'cache', 0), this.options.now().getTime());
   }
   peekKnown(item: RatingItem, bangumi: BangumiRatingState): RatingSummary {
     const sources = providers.map(provider => {
@@ -173,7 +162,7 @@ export class MultiRatingService {
       return { provider, externalKey: String(id), maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: aniListBody(id), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
     }
     const match = item.filmarksUrl?.match(/^https:\/\/filmarks\.com\/animes\/([1-9]\d*)\/([1-9]\d*)$/);
-    const link = this.options.filmarksLink?.(item) ?? (match && { seriesId: Number(match[1]), seasonId: Number(match[2]) });
+    const link = match && { seriesId: Number(match[1]), seasonId: Number(match[2]) };
     if (!link || !validId(link.seriesId) || !validId(link.seasonId)) return empty('unlinked', 5);
     const externalKey = `${link.seriesId}/${link.seasonId}`, url = 'https://filmarks.com/animes/' + externalKey;
     return { provider, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
@@ -188,7 +177,7 @@ export class MultiRatingService {
   private cooling(provider: Spec['provider']): boolean { return (this.providerFailures.get(provider) ?? 0) > this.options.now().getTime(); }
   private setFilmarksCooldown(until: number) {
     this.filmarksBlockedUntil = until;
-    try { this.sqlite?.saveFilmarksCooldown(this.options.now().getTime(), until); }
+    try { this.sqlite.saveFilmarksCooldown(this.options.now().getTime(), until); }
     catch { console.warn('Filmarks 冷却记录未保存，当前进程仍使用内存中的状态。'); }
   }
   private recordFailure(spec: Spec, key: string, error: unknown, received: boolean, retryMs: number) {
@@ -238,43 +227,23 @@ export class MultiRatingService {
   private unavailable(spec: Spec, cached: ProviderRating | null): ProviderRating {
     return { ...(cached ?? { provider: spec.provider, score: null, maxScore: spec.maxScore, votes: null, url: spec.link, fetchedAt: null, status: 'unavailable' }), error: '评分更新失败，可稍后重试。' };
   }
-  private async readSaved(key: string, spec: Spec) {
-    if (this.sqlite) {
-      try { return this.sqlite.read(spec); }
-      catch { return { source: { ...this.unavailable(spec, null), error: '本地评分读取失败。' }, needsRefresh: true }; }
-    }
-    const result = await this.options.store.read(key, value => {
-      if (!validProviderRating(value) || value.provider !== spec.provider || value.url !== spec.link || !['ready', 'unrated'].includes(value.status) || value.maxScore !== spec.maxScore) throw new Error('评分缓存身份无效');
-      const { filmarksCountsVersion, ...source } = value as ProviderRating & { filmarksCountsVersion?: unknown };
-      return { source, needsRefresh: spec.provider === 'filmarks' && filmarksCountsVersion !== 1 };
-    });
-    return result && { source: { ...result.data.source, fetchedAt: result.fetchedAt }, needsRefresh: result.data.needsRefresh };
-  }
-  private async cached(key: string, spec: Spec): Promise<ProviderRating | null> {
-    const known = this.states.get(key); if (known) { this.remember(key, known); return known.source; }
-    if ((this.missing.get(key) ?? 0) > this.options.now().getTime()) return null;
+  private cached(key: string, spec: Spec): ProviderRating | null {
+    const known = this.states.get(key);
+    if (known) { this.remember(key, known); return known.source; }
+    if (this.pending.has(key) || (this.missing.get(key) ?? 0) > this.options.now().getTime()) return null;
     this.missing.delete(key);
-    let lookup = this.lookups.get(key);
-    if (!lookup) {
-      lookup = this.readSaved(key, spec).then(result => {
-        if (!result) {
-          this.rememberMissing(key);
-          return null;
-        }
-        this.remember(key, { ...result, retryUntil: 0 }); return result.source;
-      }).finally(() => { this.lookups.delete(key); });
-      this.lookups.set(key, lookup);
-    }
-    return lookup;
+    let result;
+    try { result = this.sqlite.read(spec); }
+    catch { result = { source: { ...this.unavailable(spec, null), error: '本地评分读取失败。' }, needsRefresh: true }; }
+    if (!result) { this.rememberMissing(key); return null; }
+    this.remember(key, { ...result, retryUntil: 0 });
+    return result.source;
   }
   private async source(item: RatingItem, provider: Spec['provider'], wait: boolean, mode: RatingRequest, deadline: number): Promise<SourceResult> {
     const described = this.describe(item, provider);
     if (!('parse' in described)) return { source: described, revalidating: false };
     const spec = described, key = keyFor(spec);
-    // Pending work already owns its cold lookup; polling must not reopen the same missing file.
-    const known = this.states.get(key);
-    if (known) this.remember(key, known);
-    const cached = known?.source ?? (this.pending.has(key) ? null : await this.cached(key, spec));
+    const cached = this.cached(key, spec);
     const fallback: ProviderRating = cached ?? { provider, score: null, maxScore: spec.maxScore, votes: null, url: spec.link, fetchedAt: null, status: 'unavailable' };
     let task = this.pending.get(key);
     if (task && mode === 'visible') {
@@ -346,10 +315,8 @@ export class MultiRatingService {
       const value = spec.parse(response.bytes.toString('utf8')), fetchedAt = this.options.now().toISOString();
       let source: ProviderRating = { provider: spec.provider, ...value, maxScore: spec.maxScore, url: spec.link, fetchedAt, status: value.score === null ? 'unrated' : 'ready' };
       if (!validProviderRating(source)) throw new Error('评分来源响应无效');
-      try {
-        if (this.sqlite) source = this.sqlite.write(spec, source);
-        else await this.options.store.write(key, spec.provider === 'filmarks' ? { ...source, filmarksCountsVersion: 1 } : source, fetchedAt);
-      } catch { source.error = '评分已更新，但缓存未保存。'; }
+      try { source = this.sqlite.write(spec, source); }
+      catch { source.error = '评分已更新，但缓存未保存。'; }
       if (spec.provider === 'filmarks' && this.filmarksBlockedUntil) this.setFilmarksCooldown(0);
       this.providerFailures.delete(spec.provider); this.strikes.delete(spec.provider);
       this.remember(key, { source, retryUntil: 0 }); return source;
@@ -364,6 +331,6 @@ export class MultiRatingService {
   }
   close() { this.closed = true; clearTimeout(this.wake); for (const entry of this.queue.splice(0)) entry.reject(new Error('评分服务正在关闭。')); }
   async drain() {
-    do { await Promise.allSettled([...this.lookups.values()]); await Promise.allSettled([...this.pending.values()]); await this.options.store.drain(); } while (this.lookups.size || this.pending.size);
+    while (this.pending.size) await Promise.allSettled([...this.pending.values()]);
   }
 }

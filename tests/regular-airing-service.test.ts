@@ -22,8 +22,8 @@ async function setup(rules: unknown[], seed = false, events: unknown[] = []) {
   const store = new CacheStore(directory); await store.write('catalog', source, '2026-10-29T00:00:00Z');
   await store.write('calendar', [{ weekday: { id: 2 }, items: [{ id: 1, type: 2 }] }], '2026-10-29T00:00:00Z');
   if (seed) await writeFile(join(data, 'streaming-schedules.json'), JSON.stringify({ season: '2026-4', records: [{ title: 'テストの旅', season: '2026-4', begin: '2026-10-19T09:00:00Z', premiereDate: '2026-10-19', premiereAt: '2026-10-19T09:00:00Z', rule: { anchor: '2026-10-19T09:00:00Z', frequency: 'weekly', raw: earlyPeriod, end: null }, platform: 'U-NEXT', regions: ['JP'], sourceUrl: 'https://www.video.unext.jp/season_anime/autumn', note: '待排除的抢先周期' }] }));
-  const service = new AnimeService({ directory, overridesPath, now: () => new Date('2026-10-29T00:00:00Z'), fetcher: async url => Response.json(url.includes('/calendar') ? [{ items: [{ id: 1, type: 2 }] }] : source) });
-  services.push(service); await service.initialize(); return { service, directory, overridesPath };
+  const service = await AnimeService.open({ directory, overridesPath, now: () => new Date('2026-10-29T00:00:00Z'), fetcher: async url => Response.json(url.includes('/calendar') ? [{ items: [{ id: 1, type: 2 }] }] : source) });
+  services.push(service); return { service, directory, overridesPath };
 }
 
 describe('普通网络配信政策贯穿服务', () => {
@@ -56,7 +56,7 @@ describe('普通网络配信政策贯穿服务', () => {
     expect(service.item('bgm:1')?.networkAiring?.sourceUrl).toBe(normal);
     expect(service.catalog()?.streamingAccessPolicy).toBe(STREAMING_ACCESS_POLICY);
     await service.refresh(); expect(service.item('bgm:1')?.rule.anchor).toBe('2026-10-20T10:00:00.000Z');
-    const restart = new AnimeService({ directory, overridesPath }); services.push(restart); await restart.initialize();
+    const restart = await AnimeService.open({ directory, overridesPath }); services.push(restart);
     expect(restart.item('bgm:1')?.networkAiring?.sourceUrl).toBe(normal);
   });
   it('会员专属人工周期不能覆盖已有普通候选', async () => {

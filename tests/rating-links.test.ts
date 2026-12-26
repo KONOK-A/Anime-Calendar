@@ -23,7 +23,7 @@ async function setup(links: unknown[], sites: { site: string; id: string }[] = [
   await writeFile(join(directory, 'data/rating-links.json'), JSON.stringify({ version: 1, links }));
   const catalog = structuredClone(rawCatalog); catalog.items[0]!.sites.push(...sites);
   const calls: string[] = [];
-  const service = new AnimeService({ directory: join(directory, 'cache'), overridesPath, now: () => new Date('2026-10-31T00:00:00Z'), fetcher: async (url, init) => {
+  const service = await AnimeService.open({ directory: join(directory, 'cache'), overridesPath, now: () => new Date('2026-10-31T00:00:00Z'), fetcher: async (url, init) => {
     calls.push(url);
     if (url.includes('/subjects/')) return Response.json({ id: 1, name: 'テストの旅', rating: { score: 7.3, total: 629 } });
     if (url.startsWith('https://myanimelist.net/anime/')) return new Response('<link rel="canonical" href="https://myanimelist.net/anime/61987"><div itemprop="aggregateRating" itemscope itemtype="https://schema.org/AggregateRating"><span itemprop="ratingValue">8.64</span><span itemprop="ratingCount">16259</span></div>');
@@ -31,7 +31,7 @@ async function setup(links: unknown[], sites: { site: string; id: string }[] = [
     if (url.startsWith('https://filmarks.com/')) return new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">${JSON.stringify({ '@type': 'TVSeason', url, aggregateRating: { ratingValue: '4.2', bestRating: '5' } })}</script>`);
     return Response.json(url.includes('/calendar') ? rawCalendar : catalog);
   } });
-  services.push(service); await service.initialize(); await service.refresh();
+  services.push(service); await service.refresh();
   return { service, calls };
 }
 

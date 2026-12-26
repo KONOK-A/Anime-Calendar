@@ -27,17 +27,16 @@ async function folder() {
 }
 async function create(dir: string, date = '2026-12-21', live = false) {
   const requests: string[] = [];
-  const service = new AnimeService({ directory: dir, overridesPath: join(dir, 'overrides.json'),
+  const service = await AnimeService.open({ directory: dir, overridesPath: join(dir, 'overrides.json'),
     now: () => new Date(date + 'T01:00:00Z'), fetcher: async url => {
       if (url.endsWith('/calendar')) return Response.json(rawCalendar);
       if (url.includes('raw.githubusercontent.com')) return Response.json(rawCatalog);
       requests.push(url);
       if (live && url.endsWith('/subjects/42')) return Response.json({ id: 42, name: '古い旅',
-        images: { large: 'https://example.com/poster.jpg' }, eps: 13, summary: '新版简介', rating: { score: 8.1, total: 14 } });
+        images: { large: 'https://lain.bgm.tv/poster.jpg' }, eps: 13, summary: '新版简介', rating: { score: 8.1, total: 14 } });
       return new Response(null, { status: 404 });
     } });
   services.push(service);
-  await service.initialize();
   await service.refresh();
   return { service, requests };
 }
@@ -87,7 +86,7 @@ describe('Bangumi 历史资料', () => {
     expect(JSON.stringify(service.catalog())).not.toContain('离线简介');
     expect(await service.detail(item.id)).toMatchObject({ summary: '离线简介', episodes: 12, detailFetchedAt: publishedAt, detailFetchFailed: true, image: null });
     const { service: online } = await create(dir, '2026-12-21', true);
-    expect(await online.detail(item.id)).toMatchObject({ summary: '新版简介', episodes: 13, image: 'https://example.com/poster.jpg' });
+    expect(await online.detail(item.id)).toMatchObject({ summary: '新版简介', episodes: 13, image: 'https://lain.bgm.tv/poster.jpg' });
     const { service: cached, requests } = await create(dir);
     expect((await cached.ratings(item.id, true))?.sources[0].score).toBe(8.1);
     expect(requests).toEqual([]);

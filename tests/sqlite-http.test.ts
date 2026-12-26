@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.js';
 import { CacheStore } from '../server/cache.js';
 import { searchCatalog } from '../server/catalog-search.js';
-import { ratingCacheKey } from '../server/multi-ratings.js';
-import { AnimeService, detailCacheKey } from '../server/service.js';
+import { writeLegacyCache } from './support/legacy-cache.js';
+import { detailCacheKey, ratingCacheKey } from '../server/sqlite/legacy.js';
+import { AnimeService } from '../server/service.js';
 import { readCatalog } from '../server/sqlite/catalog.js';
-import { compareLocalData } from '../server/sqlite/compare.js';
 import { databaseName, openDatabase } from '../server/sqlite/database.js';
 import { importLocalCatalog } from '../server/sqlite/import.js';
-import { readRatingSummaries } from '../server/sqlite/ratings.js';
+import { scales, summarizeRatings, ratingProviders } from '../shared/scores.js';
 import { buildSchedule, weekWindow } from '../shared/schedule.js';
 import type { RatingSummary } from '../shared/scores.js';
 import type { CatalogView, SeasonRatings } from '../shared/types.js';
@@ -24,7 +24,6 @@ const now = new Date('2026-10-29T04:00:00.000Z');
 const at = now.toISOString(), earlier = new Date(+now - 3600000).toISOString();
 let directory: string, overridesPath: string, path: string;
 const run = () => importLocalCatalog(directory, overridesPath, { now });
-const compare = () => compareLocalData(directory, overridesPath);
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'calendar-compare-'));
@@ -35,11 +34,11 @@ beforeEach(async () => {
   for (const item of base.items) item.sites.push({ site: 'mal', id: '77' });
   await store.write('catalog', base, at);
   await store.write('calendar', [{ items: [{ id: 1, type: 2, rating: { score: 8, total: 88 } }] }], at);
-  for (const id of [1, 2]) await store.write(detailCacheKey('bgm:' + id), {
+  for (const id of [1, 2]) await writeLegacyCache(directory, detailCacheKey('bgm:' + id), {
     id, name: '原名', rating: { score: id === 1 ? 6 : 9, total: 37 },
   }, earlier);
   const url = 'https://myanimelist.net/anime/77';
-  await store.write(ratingCacheKey('mal', url), {
+  await writeLegacyCache(directory, ratingCacheKey('mal', url), {
     url, provider: 'mal', status: 'ready', score: 7, maxScore: 10, votes: 100, fetchedAt: at,
   }, at);
   await writeFile(overridesPath, JSON.stringify({ version: 1, active: [], events: [
@@ -50,19 +49,28 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
   await rm(directory, { recursive: true, force: true });
 });
 
-it.each(['JSON', 'SQLite'])('%s HTTP 目录、周表、搜索、追番批次与四站评分可由 SQLite 重现', async backend => {
+it('离线导入后 HTTP 目录、周表、搜索、追番批次与四站评分均由 SQLite 提供', async () => {
   await run();
   const db = openDatabase(path, { readOnly: true });
-  const snapshot = readCatalog(db), summaries = readRatingSummaries(db);
+  const snapshot = readCatalog(db);
+  const summaries = new Map(snapshot.items.map(item => {
+    const preview = item.id === 'bgm:1';
+    return [item.id, summarizeRatings(ratingProviders.map(provider => {
+      const maxScore = scales[provider];
+      if (provider === 'bangumi') return { provider, maxScore, url: 'https://bgm.tv/subject/' + item.bangumiId,
+        status: 'ready', score: preview ? 8 : 9, votes: preview ? 88 : 37, fetchedAt: preview ? at : earlier };
+      if (provider === 'mal') return { provider, maxScore, url: 'https://myanimelist.net/anime/77',
+        status: 'ready', score: 7, votes: 100, fetchedAt: at };
+      return { provider, maxScore, url: null, status: 'unlinked', score: null, votes: null, fetchedAt: null };
+    }))] as const;
+  }));
   db.close();
   const upstream = vi.fn(async () => { throw Error('unexpected request'); });
   const options = { directory, now: () => now, fetcher: upstream, overridesPath };
-  const service = backend === 'SQLite' ? await AnimeService.open(options) : new AnimeService(options);
-  if (backend === 'JSON') await service.initialize();
+  const service = await AnimeService.open(options);
   const server = await listenTestServer(createServer(createApp(service, join(directory, 'client'))));
   try {
     const address = server.address();
@@ -108,23 +116,6 @@ it.each(['JSON', 'SQLite'])('%s HTTP 目录、周表、搜索、追番批次与�
   }
 });
 
-it('核对不会创建数据库、访问上游或改写现有结果，评分人数差异即使不影响均分也会失败', async () => {
-  const network = vi.fn(async () => { throw Error('offline'); });
-  vi.stubGlobal('fetch', network);
-  await expect(compare()).rejects.toThrow();
-  await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
-  await run();
-  expect(await compare()).toMatchObject({ works: 2, ratingsChecked: 2, scored: 2 });
-  const db = openDatabase(path);
-  db.exec("UPDATE ratings SET votes=votes+1 WHERE provider='mal'");
-  db.close();
-  await expect(compare()).rejects.toThrow('评分差异涉及 2 部');
-  const unchanged = openDatabase(path, { readOnly: true });
-  expect(unchanged.prepare("SELECT votes FROM ratings WHERE provider='mal'").get()?.votes).toBe(101);
-  unchanged.close();
-  expect(network).not.toHaveBeenCalled();
-});
-
 it('日历撤下作品后完整重导不再沿用旧预览分，改用现有详情分', async () => {
   await run();
   const later = new Date(+now + 3600000);
@@ -133,41 +124,6 @@ it('日历撤下作品后完整重导不再沿用旧预览分，改用现有详�
   await importLocalCatalog(directory, overridesPath, { now: later });
   const db = openDatabase(path, { readOnly: true });
   try {
-    expect(readRatingSummaries(db).get('bgm:1')?.sources[0]).toMatchObject({ score: 6, votes: 37, fetchedAt: earlier });
+    expect(db.prepare("SELECT score,votes,fetched_at AS fetchedAt FROM ratings WHERE provider='bangumi' AND external_key='1'").get()).toMatchObject({ score: 6, votes: 37, fetchedAt: earlier });
   } finally { db.close(); }
-  expect((await compare()).works).toBe(2);
-});
-
-it('旧库中同一张预览的小图可读，其他海报混入仍报告差异', async () => {
-  const file = '00/11/1_A.jpg', base = 'https://lain.bgm.tv/pic/cover/';
-  const images = { large: base + 'l/' + file, common: base + 'c/' + file, medium: base + 'm/' + file, small: base + 's/' + file };
-  await new CacheStore(directory).write('calendar', [{ items: [{ id: 1, type: 2, images, rating: { score: 8, total: 88 } }] }], at);
-  await run();
-  function change(card: string) {
-    const db = openDatabase(path);
-    try {
-      const result = db.prepare("UPDATE resources SET payload_json=json_set(payload_json,'$.images.card',?,'$.images.hero',?) WHERE kind='preview' AND source_key='1'").run(card, images.medium);
-      expect(result.changes).toBe(1);
-    } finally { db.close(); }
-  }
-  change(images.common);
-  expect((await compare()).works).toBe(2);
-  change(base + 'c/00/11/2_B.jpg');
-  await expect(compare()).rejects.toThrow('资料内容');
-});
-
-it('数据库中的详情被单独改写也不能通过核对', async () => {
-  await run();
-  const db = openDatabase(path);
-  db.exec("UPDATE resources SET payload_json='{}' WHERE kind='detail'");
-  db.close();
-  await expect(compare()).rejects.toThrow('资料内容');
-});
-
-it('导入后来源发生变化会报告不一致，重新导入后再通过', async () => {
-  await run();
-  await writeFile(overridesPath, JSON.stringify({ version: 1, active: [], events: [] }));
-  await expect(compare()).rejects.toThrow('不一致');
-  await run();
-  expect((await compare()).works).toBe(2);
 });

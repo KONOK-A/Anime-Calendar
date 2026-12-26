@@ -31,11 +31,11 @@ export function checkpoints(db: DatabaseSync, editorial: ReadonlyMap<string, str
   };
 }
 
-export async function loadArchiveSource(directory: string, archive: ArchiveIndex, db?: DatabaseSync) {
-  const old = db?.prepare("SELECT accepted_at,accepted_count,revision FROM sync_state WHERE source='archive'").get();
+export async function loadArchiveSource(directory: string, archive: ArchiveIndex, db: DatabaseSync) {
+  const old = db.prepare("SELECT accepted_at,accepted_count,revision FROM sync_state WHERE source='archive'").get();
   const accepted = old ? { at: String(old.accepted_at), count: Number(old.accepted_count) } : undefined;
   if (await archive.load(directory, accepted)) return true;
-  if (!db || !old || archive.publishedAt) return false;
+  if (!old || archive.publishedAt) return false;
   const rows = db.prepare("SELECT payload_json FROM resources WHERE kind='archive' ORDER BY rowid").all()
     .map(row => JSON.parse(String(row.payload_json)));
   if (!rows.length || !rows.every(row => row.id)) return false;
