@@ -30,6 +30,33 @@ async function setup(fetcher: (url: string, init?: RequestInit) => Promise<Respo
   return { service, db, upstream, reopen: () => { db.close(); return connect(dir); }, advance: () => { now = new Date('2026-11-02T00:00:00Z'); } };
 }
 describe('跨站评分缓存服务', () => {
+  it('Filmarks 电影只读电影页，同号动画缓存独立，403 冷却与七天截止仍生效', async () => {
+    vi.useFakeTimers();
+    const url = 'https://filmarks.com/movies/6805';
+    const movie = { id: 'bgm:8', bangumiId: 8, filmarksUrl: url };
+    const season = { id: 'bgm:9', bangumiId: 9, filmarksUrl };
+    let blocked = false;
+    const requests: string[] = [];
+    const { service, db } = await setup(async link => {
+      requests.push(link);
+      if (blocked) return new Response(null, { status: 403 });
+      return new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">{"@type":"Movie","url":"${url}","aggregateRating":{"ratingValue":"4.0","bestRating":"5","reviewCount":"5875"}}</script>`);
+    }, { now: () => new Date() });
+    db.prepare("INSERT INTO ratings VALUES('filmarks','4998/6805',3,120,'ready',?,'filmarks')").run(new Date().toISOString());
+    const read = async (work: typeof movie) => (await service.get(work, bgm, true)).sources.find(row => row.provider === 'filmarks');
+    expect(await read(movie)).toMatchObject({ score: 4, url, votes: 5875, status: 'ready' });
+    expect(await read(season)).toMatchObject({ score: 3, url: filmarksUrl, votes: 120 });
+    expect(requests).toEqual([url]);
+    blocked = true;
+    await vi.advanceTimersByTimeAsync(25 * 3600_000);
+    expect(await read(movie)).toMatchObject({ score: 4, votes: 5875, error: expect.any(String) });
+    expect((await service.get(movie, bgm, true)).retryAfterMs).toBe(3600_000);
+    expect(requests).toEqual([url, url]);
+    await vi.advanceTimersByTimeAsync(6 * 86400_000);
+    expect(service.peekKnown(movie, bgm).sources.find(s => s.provider === 'filmarks')).toMatchObject({
+      expired: true, status: 'unavailable', score: null, votes: null,
+    });
+  });
   it('单部 Filmarks 403 仅限制该条目一小时，穿插解析错误不能触发长冷却', async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn(async (url: string) => url.endsWith('/2') ? new Response('bad') : new Response(null, { status: 403 }));

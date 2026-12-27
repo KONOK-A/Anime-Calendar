@@ -1,10 +1,11 @@
 import type { Anime } from '../shared/types.js';
+import { filmarksUrl, parseFilmarksUrl, type FilmarksLink } from '../shared/filmarks.js';
 import { isRecord } from './normalize.js';
 
 interface ExternalLink { id: number; sourceUrl: string }
 export interface RatingLink {
   exclude?: { mal?: number; aniList?: number };
-  filmarks?: { seriesId: number; seasonId: number };
+  filmarks?: FilmarksLink;
   mal?: ExternalLink; aniList?: ExternalLink;
 }
 const validId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -18,9 +19,11 @@ export function normalizeRatingLinks(input: unknown): Map<string, RatingLink> {
     const link: RatingLink = {};
     if (entry.filmarks !== undefined) {
       if (!isRecord(entry.filmarks)) throw new Error('Filmarks 评分关联无效');
-      const { seriesId, seasonId } = entry.filmarks;
-      if (!validId(seriesId) || !validId(seasonId) || entry.sourceUrl !== `https://filmarks.com/animes/${seriesId}/${seasonId}`) throw new Error('Filmarks 评分关联来源不符');
-      link.filmarks = { seriesId, seasonId };
+      const ids = entry.filmarks, film = parseFilmarksUrl(entry.sourceUrl);
+      if (!film || ('movieId' in film
+        ? ids.movieId !== film.movieId || 'seriesId' in ids || 'seasonId' in ids
+        : ids.seriesId !== film.seriesId || ids.seasonId !== film.seasonId || 'movieId' in ids)) throw new Error('Filmarks 评分关联来源不符');
+      link.filmarks = film;
     }
     for (const provider of ['mal', 'aniList'] as const) {
       if (entry[provider] === undefined) continue;
@@ -72,7 +75,10 @@ export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, Rati
     const result = { ...item };
     if (Object.keys(externalIds).length) result.externalIds = externalIds;
     else delete result.externalIds;
-    if (link?.filmarks) result.filmarksUrl = `https://filmarks.com/animes/${link.filmarks.seriesId}/${link.filmarks.seasonId}`;
+    if (link?.filmarks) {
+      if (('movieId' in link.filmarks) === (item.type === 'movie')) result.filmarksUrl = filmarksUrl(link.filmarks);
+      else warnings.push(`评分关联冲突：${item.title} 的 Filmarks 类型不符，已跳过该来源。`);
+    }
     return result;
   });
 }

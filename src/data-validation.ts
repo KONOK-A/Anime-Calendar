@@ -1,4 +1,5 @@
 import { isMedia } from '../shared/work-format';
+import { parseFilmarksUrl } from '../shared/filmarks';
 import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView } from '../shared/types';
 import { STREAMING_ACCESS_POLICY } from '../shared/airing-policy';
 import { ratingProviders, type CardRating, type RatingProvider } from '../shared/scores';
@@ -19,7 +20,10 @@ const releaseKind = (value: unknown) => value === undefined || value === 'regula
 function anime(value: unknown): value is Anime {
   if (record(value) && value.releaseEpisodes !== undefined && (!Number.isSafeInteger(value.releaseEpisodes) || Number(value.releaseEpisodes) < 1)) return false;
   if (record(value) && value.reviewedEpisodes != null && (!Number.isSafeInteger(value.reviewedEpisodes) || Number(value.reviewedEpisodes) < 1)) return false;
-  if (record(value) && value.filmarksUrl !== undefined && (typeof value.filmarksUrl !== 'string' || !/^https:\/\/filmarks\.com\/animes\/[1-9]\d*\/[1-9]\d*$/.test(value.filmarksUrl))) return false;
+  if (record(value) && value.filmarksUrl !== undefined) {
+    const link = parseFilmarksUrl(value.filmarksUrl);
+    if (!link || ('movieId' in link) !== (value.type === 'movie')) return false;
+  }
   if (record(value) && value.adaptation != null && !['漫改', '小说改', '原创', '游戏改'].includes(String(value.adaptation))) return false;
   if (record(value) && record(value.networkAiring) && value.networkAiring.rules !== undefined && (!Array.isArray(value.networkAiring.rules) || !value.networkAiring.rules.every(rule))) return false;
   return record(value) && typeof value.id === 'string' && /^(bgm:\d+|bd:[\w-]+)$/.test(value.id) && typeof value.title === 'string' && typeof value.originalTitle === 'string' && strings(value.aliases) && isMedia(value) && typeof value.begin === 'string' && typeof value.season === 'string' && Array.isArray(value.platforms) && value.platforms.every(item => record(item) && typeof item.name === 'string' && typeof item.url === 'string' && strings(item.regions)) && rule(value.rule) && rule(value.broadcastRule) && (!value.networkAiring || record(value.networkAiring) && typeof value.networkAiring.platform === 'string' && strings(value.networkAiring.regions) && typeof value.networkAiring.begin === 'string' && typeof value.networkAiring.sourceUrl === 'string' && rule(value.networkAiring.rule) && releaseKind(value.networkAiring.releaseKind));

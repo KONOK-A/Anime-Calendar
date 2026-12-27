@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import type { CatalogSnapshot } from '../../shared/types.js';
 import { validProviderRating, type RatingProvider } from '../../shared/scores.js';
+import { filmarksKey, parseFilmarksUrl } from '../../shared/filmarks.js';
 import { trustedCover } from '../bangumi-preview.js';
 import { parseCacheEnvelope } from '../cache.js';
 import { calendarDay, positive } from '../catalog-supplement.js';
@@ -77,8 +78,8 @@ export async function importLegacyResources(directory: string, snapshot: Catalog
       await external('anilist', String(aniList), `https://anilist.co/anime/${aniList}`,
         `https://graphql.anilist.co/|${aniListBody(aniList)}`, 'anilist');
     }
-    const film = item.filmarksUrl?.match(/^https:\/\/filmarks\.com\/animes\/([1-9]\d*\/[1-9]\d*)$/);
-    if (film) await external('filmarks', film[1], film[0], film[0], 'filmarks');
+    const film = parseFilmarksUrl(item.filmarksUrl);
+    if (film && item.filmarksUrl) await external('filmarks', filmarksKey(film), item.filmarksUrl, item.filmarksUrl, 'filmarks');
 
     const id = item.bangumiId;
     if (!positive(id)) continue;

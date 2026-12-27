@@ -14,6 +14,17 @@ function view() {
   };
 }
 describe('持久页面缓存格式', () => {
+  it('Filmarks 电影页按作品类型校验，拒绝串到 TV 或附带其他参数的地址', () => {
+    const current = view(), item = current.catalog.items[0]!;
+    item.filmarksUrl = 'https://filmarks.com/movies/100617';
+    expect(isCatalogView(current)).toBe(false);
+    item.type = 'movie';
+    expect(isCatalogView(current)).toBe(true);
+    item.filmarksUrl += '?other=1';
+    expect(isCatalogView(current)).toBe(false);
+    item.filmarksUrl = 'https://filmarks.com/animes/1/100617';
+    expect(isCatalogView(current)).toBe(false);
+  });
   it('同页恢复不同形式的作品，详情与搜索保留版本，矛盾的版本无效', () => {
     const current = view();
     const entries = releaseCases.map(row => ({ ...current.catalog.items[0]!, ...row }));

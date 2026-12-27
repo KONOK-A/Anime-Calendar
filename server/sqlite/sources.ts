@@ -5,10 +5,16 @@ import { calendarDay } from '../catalog-supplement.js';
 import { instant } from '../normalize.js';
 import { normalizeStreamingData, streamingPageShrank } from '../streaming-sources.js';
 import type { ArchiveIndex } from '../archive.js';
+import type { RatingMap } from '../rating-map.js';
 import type { LocalCatalog } from './catalog.js';
 
 export function revision(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function readRatingMap(db: DatabaseSync): RatingMap | undefined {
+  const data = db.prepare("SELECT context_json FROM sync_state WHERE source='rating-map' AND scope='all'").get()?.context_json;
+  return data ? JSON.parse(String(data)) : undefined;
 }
 
 export function checkpoints(db: DatabaseSync, editorial: ReadonlyMap<string, string>) {
@@ -23,6 +29,7 @@ export function checkpoints(db: DatabaseSync, editorial: ReadonlyMap<string, str
       fetchedAt: String(row.accepted_at),
     }));
   return {
+    ratingMap: readRatingMap(db),
     pages, rawRevision: JSON.parse(String(projection)).rawRevision as string | undefined,
     archive: state.get('archive')?.revision, discovery: state.get('discovery')?.revision,
     editorialChanged: prior.length !== editorial.size || prior.some(row => editorial.get(String(row.scope)) !== row.revision),
@@ -67,7 +74,7 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
   // Preserve ordering and unmatched active IDs, and keep editorial exceptions separate from the materialized rows.
   const { items, overrides: { events, ...overrides }, ...context } = snapshot;
   const base = revision(local.base.items);
-  const structure = revision([items, snapshot.overrides, snapshot.activeIds, base, local.annict, [...local.editorial]]);
+  const structure = revision([items, snapshot.overrides, snapshot.activeIds, base, local.annict, [...local.editorial], [...local.autoLinks]]);
   const prior = previous.get('projection', 'all');
   const archive = previous.get('archive', 'all');
   source('catalog', snapshot.fetchedAt.catalog, local.base.items.length, base, { ...context, overrides });
@@ -75,6 +82,10 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
   // A restored subset can enrich the current catalog, never reset the full source baseline.
   if (!local.archive.partial) source('archive', local.archive.publishedAt || null, local.archive.size, local.archive.revision);
   source('annict', local.annictAt, local.annict.additions.length, revision(local.annict), local.annict);
+  if (local.ratingMap) {
+    const map = local.ratingMap;
+    source('rating-map', map.at, map.rows.length, revision(map.rows), map);
+  }
   source('projection', checkedAt, items.length, structure, { warnings: local.catalogWarnings, rawRevision: local.rawRevision });
   for (const row of db.prepare("SELECT scope FROM sync_state WHERE source='editorial'").all()) {
     if (!local.editorial.has(String(row.scope))) throw new Error('缺少上次导入的人工核实文件，已停止导入。');

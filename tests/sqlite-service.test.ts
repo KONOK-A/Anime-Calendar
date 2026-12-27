@@ -13,7 +13,7 @@ import { detailCacheKey, LegacyCache, ratingCacheKey } from '../server/sqlite/le
 import { AnimeService } from '../server/service.js';
 import { readCatalog, registerAlias } from '../server/sqlite/catalog.js';
 import { databaseName, openDatabase, checkDatabase } from '../server/sqlite/database.js';
-import { rawCatalog, rawCalendar } from './fixtures.js';
+import { film, rawCatalog, rawCalendar } from './fixtures.js';
 
 let directory: string, path: string, overridesPath: string, now: Date, service: AnimeService | undefined;
 const original = '2026-10-29T04:00:00.000Z';
@@ -48,6 +48,27 @@ beforeEach(async () => {
 afterEach(async () => {
   await close();
   await rm(directory, { recursive: true, force: true });
+});
+
+it('Filmarks 电影链接及评分随 SQLite 重开后仍可离线读取', async () => {
+  const store = await seed();
+  await store.write('catalog', { ...rawCatalog, items: [...rawCatalog.items, film] }, original);
+  const url = 'https://filmarks.com/movies/100617';
+  await writeFile(join(directory, 'rating-links.json'), JSON.stringify({ version: 1, links: [{
+    animeId: 'bgm:31', sourceUrl: url, filmarks: { movieId: 100617 },
+  }] }));
+  const first = await open(async link => link === url
+    ? new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">{"@type":"Movie","url":"${url}","aggregateRating":{"ratingValue":"4.0","bestRating":"5","reviewCount":"5875"}}</script>`)
+    : Response.json({ id: 31, name: film.title, rating: { score: 6, total: 8 } }));
+  expect(first.item('bgm:31')?.filmarksUrl).toBe(url);
+  expect((await first.ratings('bgm:31', true))?.score).toBe(7);
+  const restored = await open();
+  expect(inspect(readCatalog)?.items.find(item => item.id === 'bgm:31')?.filmarksUrl).toBe(url);
+  expect(restored.item('bgm:31')?.filmarksUrl).toBe(url);
+  const result = await restored.ratings('bgm:31', true);
+  expect(result?.score).toBe(7);
+  expect(result?.sources.find(row => row.provider === 'filmarks')).toMatchObject({ url, score: 4, votes: 5875 });
+  expect(offline).not.toHaveBeenCalled();
 });
 
 it('季度响应只附卡片需要的评分，冷却不阻塞，过期或刷新后旧 ETag 不能复用', async () => {

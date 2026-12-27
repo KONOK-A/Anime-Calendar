@@ -1,7 +1,8 @@
 import { isRecord } from './normalize.js';
+import { filmarksUrl, type FilmarksLink } from '../shared/filmarks.js';
 
 export interface ParsedRating { score: number | null; votes: number | null }
-export interface FilmarksLink { seriesId: number; seasonId: number }
+export type { FilmarksLink };
 const votes = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 function score(value: unknown, max: number): number | null {
   if (value === undefined || value === null || value === 0) return null;
@@ -78,7 +79,7 @@ export function parseMalPageRating(html: string, id: number): ParsedRating {
   return { score: count === 0 ? null : value, votes: count };
 }
 export function parseFilmarksRating(html: string, link: FilmarksLink): ParsedRating {
-  const expected = `https://filmarks.com/animes/${link.seriesId}/${link.seasonId}`;
+  const expected = filmarksUrl(link);
   if (html.length > 2 * 1024 * 1024) throw new Error('Filmarks 页面过大');
   const canonicals = [...html.matchAll(/<link\b[^>]*>/gi)].map(match => attributes(match[0])).filter(attrs => attrs.get('rel')?.toLowerCase() === 'canonical');
   if (canonicals.length !== 1 || canonicals[0].get('href') !== expected) throw new Error('Filmarks 作品身份不匹配');
@@ -88,7 +89,8 @@ export function parseFilmarksRating(html: string, link: FilmarksLink): ParsedRat
     const entries = Array.isArray(json) ? json : [json];
     for (const entry of entries) { nodes.push(entry); if (isRecord(entry) && Array.isArray(entry['@graph'])) nodes.push(...entry['@graph']); }
   }
-  const candidates = nodes.filter(isRecord).filter(node => ['TVSeason', 'TVSeries'].includes(String(node['@type'])));
+  const types = 'movieId' in link ? ['Movie'] : ['TVSeason', 'TVSeries'];
+  const candidates = nodes.filter(isRecord).filter(node => types.includes(String(node['@type'])));
   for (const node of candidates) {
     if (node.url !== undefined && node.url !== expected || node['@id'] !== undefined && node['@id'] !== expected) throw new Error('Filmarks 作品身份不匹配');
     if (!isRecord(node.aggregateRating)) continue;

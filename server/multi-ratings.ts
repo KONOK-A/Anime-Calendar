@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { filmarksKey, filmarksUrl, parseFilmarksUrl } from '../shared/filmarks.js';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { Anime, AnimeRating } from '../shared/types.js';
 import { meanRating, expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
@@ -197,10 +198,9 @@ export class MultiRatingService {
       if (!validId(id)) return empty('unlinked', 100);
       return { provider, externalKey: String(id), maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: aniListBody(id), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
     }
-    const match = item.filmarksUrl?.match(/^https:\/\/filmarks\.com\/animes\/([1-9]\d*)\/([1-9]\d*)$/);
-    const link = match && { seriesId: Number(match[1]), seasonId: Number(match[2]) };
-    if (!link || !validId(link.seriesId) || !validId(link.seasonId)) return empty('unlinked', 5);
-    const externalKey = `${link.seriesId}/${link.seasonId}`, url = 'https://filmarks.com/animes/' + externalKey;
+    const link = parseFilmarksUrl(item.filmarksUrl);
+    if (!link) return empty('unlinked', 5);
+    const externalKey = filmarksKey(link), url = filmarksUrl(link);
     return { provider, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
   }
   private remember(key: string, state: State) {

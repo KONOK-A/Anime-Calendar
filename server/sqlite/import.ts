@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import { applyRatingMap } from '../rating-map.js';
+import { readRatingMap } from './sources.js';
 import { prepareDiscovery } from './discovery.js';
 import { writePublication } from './publication.js';
 import { AnimeService } from '../service.js';
@@ -22,9 +24,11 @@ export async function importLocalCatalog(directory: string, overridesPath: strin
   const at = options.now ?? new Date();
   const path = await databasePath(directory);
   const local = await AnimeService.readLocalCatalog(directory, overridesPath, at);
-  const cached = await loadResources(directory, local.snapshot, local.archive, local.previews, at);
   const db = openDatabase(path);
   try {
+    local.ratingMap = readRatingMap(db);
+    if (local.ratingMap) local.autoLinks = applyRatingMap(local.snapshot.items, local.ratingMap.rows, local.ratingLinks);
+    const cached = await loadResources(directory, local.snapshot, local.archive, local.previews, at);
     const discovery = await prepareDiscovery(db, local.archive, local.snapshot);
     return transaction(db, () => {
       for (const [alias, primary] of options.confirmedAliases ?? []) registerAlias(db, primary, alias);

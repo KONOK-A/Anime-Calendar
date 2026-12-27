@@ -36,9 +36,25 @@ async function setup(links: unknown[], sites: { site: string; id: string }[] = [
 }
 
 describe('经核实的跨站评分关联', () => {
+  it('电影与同号动画使用各自的 Filmarks 地址，拒绝类型错配及模棱两可的人工记录', () => {
+    const anime = normalizeCatalog(rawCatalog).items[0]!;
+    const movie = { ...anime, type: 'movie' as const };
+    const entry = { animeId: anime.id, filmarks: { movieId: 3964 }, sourceUrl: 'https://filmarks.com/movies/3964' };
+    const links = normalizeRatingLinks({ version: 1, links: [entry] });
+    expect(applyRatingLinks([movie], links, [])[0]?.filmarksUrl).toBe(entry.sourceUrl);
+    expect(applyRatingLinks([anime], links, [])[0]?.filmarksUrl).toBeUndefined();
+    const seasons = normalizeRatingLinks({ version: 1, links: [{ animeId: anime.id, ...filmarks }] });
+    expect(applyRatingLinks([movie], seasons, [])[0]?.filmarksUrl).toBeUndefined();
+    for (const patch of [
+      { sourceUrl: filmarks.sourceUrl }, { sourceUrl: entry.sourceUrl + '?id=1' },
+      { filmarks: { movieId: 3965 } }, { filmarks: { movieId: 3964, ...filmarks.filmarks } },
+    ]) expect(() => normalizeRatingLinks({ version: 1, links: [{ ...entry, ...patch }] })).toThrow();
+  });
   it('同系列不同季使用独立的 Filmarks 条目，避免借用其他季的评分', async () => {
     const links = normalizeRatingLinks(JSON.parse(await readFile(new URL('../data/rating-links.json', import.meta.url), 'utf8')));
-    const seasons = [...links.values()].flatMap(link => link.filmarks ? [link.filmarks.seasonId] : []);
+    const seasons = [...links.values()].flatMap(link => link.filmarks && 'seasonId' in link.filmarks ? [link.filmarks.seasonId] : []);
+    const movies = [...links.values()].flatMap(link => link.filmarks && 'movieId' in link.filmarks ? [link.filmarks.movieId] : []);
+    expect(new Set(movies).size).toBe(movies.length);
     expect(new Set(seasons).size).toBe(seasons.length);
     for (const [seriesId, entries] of [
       [3844, [[400602, 5200], [515759, 6185]]], // 葬送的芙莉莲

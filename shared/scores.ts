@@ -1,3 +1,5 @@
+import { parseFilmarksUrl } from './filmarks.js';
+
 export type RatingProvider = 'bangumi' | 'mal' | 'filmarks' | 'anilist';
 /** A catalog badge is not a detail response. Times are absolute Unix milliseconds. */
 export interface CardRating {
@@ -29,7 +31,8 @@ const instant = (value: unknown) => value === null || typeof value === 'string' 
 function providerUrl(provider: RatingProvider, value: unknown) {
   if (value === null) return true;
   if (typeof value !== 'string') return false;
-  const patterns = { bangumi: /^https:\/\/bgm\.tv\/subject\/[1-9]\d*$/, mal: /^https:\/\/myanimelist\.net\/anime\/[1-9]\d*$/, filmarks: /^https:\/\/filmarks\.com\/animes\/[1-9]\d*\/[1-9]\d*$/, anilist: /^https:\/\/anilist\.co\/anime\/[1-9]\d*$/ };
+  if (provider === 'filmarks') return !!parseFilmarksUrl(value);
+  const patterns = { bangumi: /^https:\/\/bgm\.tv\/subject\/[1-9]\d*$/, mal: /^https:\/\/myanimelist\.net\/anime\/[1-9]\d*$/, anilist: /^https:\/\/anilist\.co\/anime\/[1-9]\d*$/ };
   return patterns[provider].test(value);
 }
 export function validProviderRating(value: unknown): value is ProviderRating {

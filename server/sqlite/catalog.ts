@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Anime, CatalogSnapshot, EventOverride } from '../../shared/types.js';
 import { effectiveActiveIds } from '../../shared/schedule.js';
+import { filmarksKey, filmarksUrlFromKey, parseFilmarksUrl } from '../../shared/filmarks.js';
 import { reconcile } from '../catalog-supplement.js';
 import type { AnimeService } from '../service.js';
 
@@ -77,12 +78,14 @@ export function writeCatalog(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
       const annict = confirmed.get(bangumiId);
       if (annict && origin === 'annict') addAnnict.run(key, String(annict));
     }
-    const reviewed = local.ratingLinks.get(local.snapshot.items[order]!.id);
+    const sourceId = local.snapshot.items[order]!.id;
+    const reviewed = local.ratingLinks.get(sourceId), auto = local.autoLinks.get(sourceId);
     for (const provider of ['mal', 'aniList'] as const) {
       const external = externalIds?.[provider];
-      if (external) link.run(key, provider.toLowerCase(), String(external), reviewed?.[provider]?.id === external ? 'editorial' : origin);
+      if (external) link.run(key, provider.toLowerCase(), String(external), reviewed?.[provider]?.id === external ? 'editorial' : auto?.[provider] === external ? 'rating-map' : origin);
     }
-    if (filmarksUrl) link.run(key, 'filmarks', filmarksUrl.split('/').slice(-2).join('/'), 'editorial');
+    const film = parseFilmarksUrl(filmarksUrl);
+    if (film) link.run(key, 'filmarks', filmarksKey(film), 'editorial');
     const { rule: _rule, ...networkInfo } = networkAiring ?? {};
     rule.run(key, 'broadcast', broadcastRule.anchor, broadcastRule.frequency, broadcastRule.raw, broadcastRule.end, null);
     rule.run(key, 'network', network.anchor, network.frequency, network.raw, network.end, networkAiring ? JSON.stringify(networkInfo) : null);
@@ -116,7 +119,7 @@ export function readCatalog(db: DatabaseSync): CatalogSnapshot {
     const item = items.get(Number(r.anime_id));
     if (!item) continue;
     if (r.provider === 'bangumi') item.bangumiId = Number(r.external_key);
-    if (r.provider === 'filmarks') item.filmarksUrl = 'https://filmarks.com/animes/' + r.external_key;
+    if (r.provider === 'filmarks') item.filmarksUrl = filmarksUrlFromKey(String(r.external_key));
     if (r.provider === 'mal' || r.provider === 'anilist') {
       (item.externalIds ??= {})[r.provider === 'mal' ? 'mal' : 'aniList'] = Number(r.external_key);
     }

@@ -29,6 +29,7 @@ import { adaptationFromTags } from '../shared/adaptation.js';
 import { MultiRatingService, type BangumiRatingState } from './multi-ratings.js';
 import { expireFilmarks, summarizeRatings, type CardRating, type RatingSummary } from '../shared/scores.js';
 import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
+import { applyRatingMap, fetchRatingMap, type RatingMap } from './rating-map.js';
 import { normalizeRatingLinks, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
 import { isRelease } from '../shared/work-format.js';
@@ -42,7 +43,7 @@ function localAdaptation(value: Anime['adaptation'], hasTags: boolean, archived?
   return value ?? (hasTags ? null : adaptationFromTags(archived ?? []));
 }
 
-interface Options { directory: string; now?: () => Date; fetcher?: (url: string, init?: RequestInit) => Promise<Response>; overridesPath?: string; observe?: (event: Record<string, unknown>) => void; ratings?: { malClientId?: string; aniListEnabled?: boolean }; annictAccess?: string }
+interface Options { directory: string; now?: () => Date; fetcher?: (url: string, init?: RequestInit) => Promise<Response>; overridesPath?: string; observe?: (event: Record<string, unknown>) => void; ratings?: { malClientId?: string; aniListEnabled?: boolean }; annictAccess?: string; ratingMapping?: boolean }
 const CATALOG_URL = 'https://raw.githubusercontent.com/bangumi-data/bangumi-data/master/dist/data.json';
 const CALENDAR_URL = 'https://api.bgm.tv/calendar';
 const HOUR = 3_600_000;
@@ -95,6 +96,8 @@ export class AnimeService {
   private readonly annict: AnnictCatalog;
   private readonly archive = new ArchiveIndex();
   private supplementTask?: Promise<void>;
+  private ratingMap?: RatingMap;
+  private retryRatingMapAt = 0;
   private additions: Addition[] = [];
   private readonly now: () => Date;
   readonly upstream: UpstreamClient;
@@ -218,6 +221,7 @@ export class AnimeService {
       this.sources.catalog.fetchedAt = this.published.snapshot.fetchedAt.catalog;
       this.sources.calendar.fetchedAt = this.published.snapshot.fetchedAt.calendar;
       this.rawRevision = saved.rawRevision;
+      this.ratingMap = saved.ratingMap;
       if (saved.calendar) {
         this.activeIds = normalizeCalendar(saved.calendar);
         this.sourceRaw.set('calendar', saved.calendar);
@@ -254,6 +258,7 @@ export class AnimeService {
   private localCatalog() {
     if (!this.base) throw new Error('缺少有效的基础目录，请先在本机完成目录更新。');
     const { snapshot, catalogWarnings } = this.project(this.base);
+    const autoLinks = applyRatingMap(snapshot.items, this.ratingMap?.rows ?? [], this.ratingLinks);
     const raw = this.sourceRaw.get('calendar');
     const calendar = Array.isArray(raw) ? [{ items: raw.flatMap(group => group.items)
       .filter(item => isRecord(item) && item.type === 2 && Number.isSafeInteger(item.id) && Number(item.id) > 0)
@@ -261,7 +266,7 @@ export class AnimeService {
     return {
       snapshot, base: this.base, archive: this.archive, previews: this.previews, calendar, rawRevision: this.rawRevision,
       additions: this.additions, annict: this.annict.snapshot, annictAt: this.annict.fetchedAt,
-      ratingLinks: this.ratingLinks, catalogWarnings, editorial: this.editorial,
+      ratingLinks: this.ratingLinks, ratingMap: this.ratingMap, autoLinks, catalogWarnings, editorial: this.editorial,
       duplicates: this.duplicates, streamingSeasons: new Set(this.streamingPages.keys()),
       streamingPages: this.streamingPages, streamingFetchedAt: this.streamingFetchedAt, streamingRecords: this.streamingRecords,
     };
@@ -561,18 +566,46 @@ export class AnimeService {
     for (const season of seasons) await this.refreshStreaming(season, mode === 'all' && season === seasons[0]);
     const saved = !!this.base && await this.publish(!this.published);
     // Keep the optional cross-check off the page's refresh/polling path.
-    if (saved && !this.supplementTask && this.base && this.annict.dueNow(this.now())) {
-      this.supplementTask = this.syncSupplement().finally(() => { this.supplementTask = undefined; });
+    if (saved && !this.supplementTask && this.base && this.supplementsDue()) {
+      this.supplementTask = this.syncSupplements().finally(() => { this.supplementTask = undefined; });
     }
     this.options.observe?.({ event: 'refresh', mode, durationMs: Date.now() - started,
       results: selected.map(source => ({ source, ok: saved && !this.sources[source].error,
         fetchedAt: this.published?.snapshot.fetchedAt[source] ?? null })) });
   }
-  private async syncSupplement() {
+  private ratingMapDue() {
+    const now = this.now().getTime();
+    return this.options.ratingMapping && now >= this.retryRatingMapAt &&
+      (!this.ratingMap || now - Date.parse(this.ratingMap.at) >= 7 * 24 * HOUR);
+  }
+  private supplementsDue() { return this.ratingMapDue() || this.annict.dueNow(this.now()); }
+  private async syncSupplements() {
+    if (this.annict.dueNow(this.now())) await this.syncAnnict();
+    if (!this.ratingMapDue()) return;
+    try {
+      // Recheck the unaugmented catalog so prior matches never become evidence.
+      const result = await fetchRatingMap(this.upstream, () => this.project(this.base!).snapshot.items, this.ratingMap);
+      if (this.refreshPromise) await this.refreshPromise;
+      const previous = this.ratingMap;
+      this.ratingMap = { at: this.now().toISOString(), ...result };
+      if (!await this.publish()) {
+        this.ratingMap = previous;
+        throw new Error('评分关联未保存。');
+      }
+      this.issues.delete('rating-map');
+    } catch {
+      this.retryRatingMapAt = this.now().getTime() + 6 * HOUR;
+      this.issues.set('rating-map', '外站评分关联暂未更新，继续使用已有资料。');
+    }
+    this.statusVersion++;
+  }
+  private async syncAnnict() {
     try {
       const fixed = new Set(this.base!.items.map(a => a.id));
       for (const row of this.additions) fixed.add('bgm:' + row.bangumiId);
-      const result = await this.annict.refresh(this.now(), this.catalog()!.items.filter(item => fixed.has(item.id)));
+      // Auto-filled IDs are only for scoring, never evidence for catalog additions.
+      const catalog = this.ratingMap ? this.project(this.base!).snapshot : this.catalog()!;
+      const result = await this.annict.refresh(this.now(), catalog.items.filter(item => fixed.has(item.id)));
       if (!result) return;
       this.indexPreviews();
       if (result.failed) this.issues.set('annict', '部分补充资料暂未更新，已保留原有目录。');
@@ -686,7 +719,7 @@ export class AnimeService {
       || required.size !== this.streamingPages.size || [...required].some(season => !this.streamingPages.has(season))
       || refresh.some(season => this.streamingDue(season))
       || this.retryPublicationAt > 0 && this.retryPublicationAt <= this.now().getTime()
-      || !!(this.base || this.published) && !this.supplementTask && this.annict.dueNow(this.now());
+      || !!(this.base || this.published) && !this.supplementTask && this.supplementsDue();
   }
   get cardRatingVersion() { return this.detailRatingVersion + this.ratingSources.observationRevision; }
   currentCardRatings(version: number, until: number) {

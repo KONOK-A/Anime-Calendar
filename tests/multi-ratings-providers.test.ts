@@ -5,6 +5,15 @@ const filmarks = (body: unknown, canonical = 'https://filmarks.com/animes/4998/6
 const malPage = (body: string, canonical = 'https://myanimelist.net/anime/59787/Romelia_Senki') => `<html><head><title>Anime - MyAnimeList.net</title><link rel="canonical" href="${canonical}"></head><body>${body}</body></html>`;
 const malAggregate = (value: string, count: string) => `<div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating" class="spaceit_pad po-r js-statistics-info di-ib" data-id="info1"><span itemprop="ratingValue" class="score-label score-8">${value}</span><sup>1</sup> (scored by <span itemprop="ratingCount" style="display: none">${count}</span>users)</div>`;
 describe('评分来源解析', () => {
+  it('电影只读取同一电影的聚合分与评价人数，拒绝同号动画和错片', () => {
+    const url = 'https://filmarks.com/movies/4998', link = { movieId: 4998 };
+    const movie = { '@type': 'Movie', url, aggregateRating: { '@type': 'AggregateRating', bestRating: '5', ratingValue: '4.0', reviewCount: '5875' } };
+    expect(parseFilmarksRating(filmarks([{ '@type': 'Review', reviewCount: 777 }, movie], url), link)).toEqual({ score: 4, votes: 5875 });
+    expect(() => parseFilmarksRating(filmarks(movie), link)).toThrow();
+    expect(() => parseFilmarksRating(filmarks({ ...movie, url: url + '1' }, url), link)).toThrow();
+    expect(() => parseFilmarksRating(filmarks({ ...movie, '@type': 'TVSeason' }, url), link)).toThrow();
+    expect(() => parseFilmarksRating(filmarks({ ...movie, url: 'https://filmarks.com/animes/4998/6805' }), { seriesId: 4998, seasonId: 6805 })).toThrow();
+  });
   it('MAL 作品页标明 N/A 且人数未披露时识别为未评分，不将页面损坏或其他作品误认成无分', () => {
     const na = '<div class="anime-detail-header-stats di-tc"><div class="stats-block"><div class="fl-l score" data-title="score" data-user="- users"><div class="score-label score-na">N/A</div></div></div></div>';
     expect(parseMalPageRating(malPage(na), 59787)).toEqual({ score: null, votes: null });

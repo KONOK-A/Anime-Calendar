@@ -9,7 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const config = runtimeConfig(process.env, root);
 await assertOfflineUpdate(config.publicOrigin);
 await configureNetwork();
-const service = await AnimeService.open({ directory: config.dataDirectory, overridesPath: resolve(root, 'data/overrides.json'), annictAccess: await annictAccess(config.dataDirectory) });
+const service = await AnimeService.open({ directory: config.dataDirectory, overridesPath: resolve(root, 'data/overrides.json'), ratingMapping: true, annictAccess: await annictAccess(config.dataDirectory) });
 try {
   await service.refresh();
   await service.drain();
