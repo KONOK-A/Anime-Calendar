@@ -3,6 +3,8 @@ import type { Anime, CatalogSnapshot } from '../../shared/types.js';
 import type { ArchiveRow } from '../archive.js';
 import { bangumiPreview, type BangumiPreview } from '../bangumi-preview.js';
 import { canonicalSnapshot, readCatalog, writeCatalog, type LocalCatalog } from './catalog.js';
+import type { prepareDiscovery } from './discovery.js';
+import { ratingTime } from '../rating-policy.js';
 import { writeSources } from './sources.js';
 import type { loadResources } from './resources.js';
 
@@ -39,25 +41,27 @@ export function readPublication(db: DatabaseSync, reuse?: { snapshot: CatalogSna
     const id = byId.get('bgm:' + row.source_key)?.id;
     if (preview && id) previews.set(id, { ...preview, at, imageAt: value.imageAt ?? at });
   }
-  const publishedAt = String(db.prepare("SELECT accepted_at FROM sync_state WHERE source='archive'").get()?.accepted_at ?? '');
+  const archive = db.prepare("SELECT accepted_at,revision FROM sync_state WHERE source='archive'").get();
+  const publishedAt = String(archive?.accepted_at ?? '');
   const lookup = db.prepare(`SELECT payload_json FROM resources WHERE kind='archive' AND source_key=?`);
   function history(item: Anime): History | undefined {
     if (!item.bangumiId) return;
     const row = lookup.get(String(item.bangumiId));
     return row ? JSON.parse(String(row.payload_json)) : undefined;
   }
-  return { snapshot, warnings, byId, previews, publishedAt, history };
+  return { snapshot, warnings, byId, previews, publishedAt, archiveAt: ratingTime(publishedAt), history, archiveRevision: archive?.revision };
 }
 export type Publication = NonNullable<ReturnType<typeof readPublication>>;
 
 export function writePublication(db: DatabaseSync, local: LocalCatalog, at: Date,
-  resources: Awaited<ReturnType<typeof loadResources>>, live = false) {
+  resources: Awaited<ReturnType<typeof loadResources>>, discovery: Awaited<ReturnType<typeof prepareDiscovery>>, live = false) {
   const expected = canonicalSnapshot(db, local.snapshot);
   const { sameCatalog, sameArchive } = writeSources(db, local, expected, at.toISOString());
   if (!live || !sameCatalog) writeCatalog(db, local, expected);
   // A withdrawn calendar entry must not keep contributing an old preview score.
   db.exec("DELETE FROM ratings WHERE provider='bangumi' AND feed='preview'; DELETE FROM resources WHERE kind='preview'");
   resources.write(db, live && sameCatalog && sameArchive);
+  discovery?.publish(at.toISOString());
   return { expected, sameCatalog };
 }
 

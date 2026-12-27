@@ -1,4 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { linkedCredits, seasonDiscovery } from './discovery-links.js';
+import { searchDiscovery } from './discovery.js';
+import type { DiscoveryQuery } from '../shared/discovery.js';
 import { databasePath, openDatabase, transaction, checkDatabase } from './sqlite/database.js';
 import { readPublication, timedCatalog, writePublication, type Publication } from './sqlite/publication.js';
 import { loadResources } from './sqlite/resources.js';
@@ -11,6 +14,7 @@ import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogBase, CatalogS
 import { CacheStore } from './cache.js';
 import { AnnictCatalog } from './annict.js';
 import { bangumiPreview, trustedCover, type BangumiPreview } from './bangumi-preview.js';
+import { discoveryRevision, prepareDiscovery, searchDetails } from './sqlite/discovery.js';
 import { ArchiveIndex, type ArchiveRow } from './archive.js';
 import { ratingTime, selectBangumiRating, type BangumiRatingSources } from './rating-policy.js';
 import { readAdditions, supplementCatalog, type Addition } from './catalog-supplement.js';
@@ -30,6 +34,12 @@ import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../
 import { applyStreamingSchedules, mergeStreamingRecords, normalizeStreamingData, normalizeStreamingSchedulePage, streamingPageShrank, type StreamingScheduleRecord } from './streaming-sources.js';
 
 import { isHistorical, metadata, type Metadata } from './metadata.js';
+
+// A newer tag set that cannot classify the original work takes precedence
+// over older Archive tags, just as it does in the detail panel.
+function localAdaptation(value: Anime['adaptation'], hasTags: boolean, archived?: string[]) {
+  return value ?? (hasTags ? null : adaptationFromTags(archived ?? []));
+}
 
 interface Options { directory: string; now?: () => Date; fetcher?: (url: string, init?: RequestInit) => Promise<Response>; overridesPath?: string; observe?: (event: Record<string, unknown>) => void; ratings?: { malClientId?: string; aniListEnabled?: boolean }; annictAccess?: string }
 const CATALOG_URL = 'https://raw.githubusercontent.com/bangumi-data/bangumi-data/master/dist/data.json';
@@ -219,10 +229,11 @@ export class AnimeService {
       this.indexPreviews();
       const { changed } = await this.loadStreamingCaches();
       await this.loadArchive();
-      if (changed || saved.editorialChanged || (this.archive.digest && this.archive.digest !== saved.archive)) {
+      const discovery = discoveryRevision(this.archive, this.published.snapshot);
+      if (changed || saved.editorialChanged || (discovery && discovery !== saved.discovery) || (this.archive.digest && this.archive.digest !== saved.archive)) {
         await this.loadBase();
         await this.publish();
-      }
+      } else this.archive.discovery = undefined;
     }
     await this.store.maintain().catch(() => this.issues.set('cache-maintenance', '缓存容量整理暂未完成，已有资料仍可使用。'));
   }
@@ -255,18 +266,29 @@ export class AnimeService {
     };
   }
 
-  private async publish(migrate = false) {
+  private publishing?: Promise<boolean>;
+  private async publish(migrate = false): Promise<boolean> {
+    while (this.publishing) await this.publishing;
+    this.publishing = this.publishCatalog(migrate);
+    try { return await this.publishing; }
+    finally { this.publishing = undefined; }
+  }
+
+  private async publishCatalog(migrate: boolean) {
     const db = this.db;
+    let discovery: Awaited<ReturnType<typeof prepareDiscovery>>;
     try {
       const at = this.now(), local = this.localCatalog();
       if (['overrides', 'additions', 'facts', 'rating-links', 'streaming'].some(key => this.issues.has(key))) throw new Error('人工资料不完整。');
+      discovery = await prepareDiscovery(db, local.archive, local.snapshot);
       const resources = await loadResources(migrate ? this.options.directory : null, local.snapshot, local.archive, local.previews, at);
       const next = transaction(db, () => {
-        const { sameCatalog } = writePublication(db, local, at, resources, !migrate);
+        const { sameCatalog } = writePublication(db, local, at, resources, discovery, !migrate);
         if (migrate) checkDatabase(db);
         return readPublication(db, sameCatalog ? this.published ?? undefined : undefined)!;
       });
       this.published = next;
+      this.archive.discovery = undefined;
       this.view = undefined;
       this.ratingDetails.clear();
       this.adaptations.clear();
@@ -281,7 +303,7 @@ export class AnimeService {
       this.issues.set('sqlite', '目录未保存到 SQLite 缓存，请核对来源和存储后重试。');
       this.statusVersion++;
       return false;
-    }
+    } finally { discovery?.dispose(); }
   }
 
   private async loadEditorial() {
@@ -430,6 +452,36 @@ export class AnimeService {
       items, warnings: catalogWarnings, activeIds: this.activeIds, overrides: this.overrides,
       fetchedAt: { catalog: this.sources.catalog.fetchedAt, calendar: this.sources.calendar.fetchedAt } }, catalogWarnings, at);
     return { snapshot: view.snapshot, catalogWarnings };
+  }
+  seasonDiscovery(season: string) {
+    const snapshot = this.catalog();
+    return snapshot ? seasonDiscovery(this.db, snapshot, season) : null;
+  }
+  searchDiscovery(query: DiscoveryQuery) {
+    const snapshot = this.catalog();
+    if (!snapshot) return null;
+    const now = this.now();
+    return searchDiscovery(this.db, snapshot, query, now.toISOString(), (items, score) => {
+      const details = searchDetails(this.db, items.map(item => item.bangumiId).filter((id): id is number => id !== null), now.getTime());
+      const current = this.published?.archiveRevision === this.archive.digest;
+      const history = (item: Anime) => current ? this.archive.get(item) : this.history(item);
+      const episodes = query.filters.episodes ? new Map<string, number | null>() : undefined;
+      const adaptations = query.filters.adaptation ? new Map<string, Anime['adaptation']>() : undefined;
+      if (episodes || adaptations) for (const item of items) {
+        const row = history(item), detail = details.get(item.bangumiId ?? 0);
+        episodes?.set(item.id, item.reviewedEpisodes !== undefined ? item.reviewedEpisodes :
+          detail?.episodes ?? (row && this.isHistorical(item, row.date, now) ? row.episodes : null));
+        adaptations?.set(item.id, item.adaptation !== undefined ? item.adaptation : this.adaptations.has(item.id)
+          ? this.adaptations.get(item.id) : localAdaptation(detail?.adaptation, !!detail?.hasTags, row?.tags));
+      }
+      const scores = score ? this.ratingSources.searchScores(items, item => {
+        const known = this.knownRating(item.id);
+        if (known) return ratingState(known);
+        const selected = this.selectRating(item, details.get(item.bangumiId ?? 0), history(item) ?? null, now);
+        return { rating: selected?.rating ?? null, fetchedAt: null };
+      }) : undefined;
+      return { episodes, adaptations, scores };
+    });
   }
   item(id: string): Anime | undefined { return this.published?.byId.get(id); }
   epoch(): string { this.catalog(); return [this.statusVersion, this.store.revision, this.posters.revision, this.view?.at ?? -Infinity].join(':'); }
@@ -654,7 +706,17 @@ export class AnimeService {
   }
 
   private primeRatings(items: Anime[]) {
-    const cold = items.filter(item => item.bangumiId && !this.knownRating(item.id));
+    const cold: Anime[] = [];
+    for (const item of items) {
+      if (!item.bangumiId) continue;
+      const cached = this.knownRating(item.id);
+      if (!cached) cold.push(item);
+      else {
+        // Keep this batch's hits resident while inserting the misses.
+        this.ratingDetails.delete(item.id);
+        this.ratingDetails.set(item.id, cached);
+      }
+    }
     try {
       const saved = readBangumiRatings(this.db, cold.map(item => item.bangumiId!), this.now().getTime());
       for (const item of cold) {
@@ -715,8 +777,8 @@ export class AnimeService {
     this.ratingDetails.delete(id); this.ratingDetails.set(id, value);
     while (this.ratingDetails.size > 256) this.ratingDetails.delete(this.ratingDetails.keys().next().value!);
   }
-  private isHistorical(item: Anime, date: string) {
-    return isHistorical(item, date, this.archiveDate, this.published?.snapshot.activeIds ?? this.activeIds, this.published?.snapshot.overrides ?? this.overrides);
+  private isHistorical(item: Anime, date: string, now = this.now()) {
+    return !!this.published && isHistorical(item, date, this.archiveDate, this.published.snapshot, now);
   }
   private knownRating(id: string) {
     const known = this.ratingDetails.get(id);
@@ -727,10 +789,10 @@ export class AnimeService {
     return known;
   }
   private selectRating(item: Anime, detail?: BangumiRatingSources['detail'],
-      row: Pick<ArchiveRow, 'date' | 'rating'> | null | undefined = this.history(item)) {
-    return selectBangumiRating(this.now().getTime(), {
+      row: Pick<ArchiveRow, 'date' | 'rating'> | null | undefined = this.history(item), now = this.now()) {
+    return selectBangumiRating(now.getTime(), {
       detail, preview: this.preview(item.id),
-      archive: row?.rating ? { at: ratingTime(this.archiveDate), rating: row.rating, historical: this.isHistorical(item, row.date) } : undefined,
+      archive: row?.rating ? { at: this.published?.archiveAt ?? NaN, rating: row.rating, historical: this.isHistorical(item, row.date, now) } : undefined,
     });
   }
   private ratingObservation(selected: ReturnType<typeof selectBangumiRating>): RatingDetail {
@@ -783,7 +845,7 @@ export class AnimeService {
       if (item.adaptation !== undefined || !item.bangumiId) return item;
       if (!this.adaptations.has(item.id)) {
         const cached = this.cachedDetail(item);
-        this.adaptations.set(item.id, cached?.data.adaptation ?? adaptationFromTags(this.history(item)?.tags ?? []));
+        this.adaptations.set(item.id, localAdaptation(cached?.data.adaptation, !!cached?.data.tags.length, this.history(item)?.tags));
       }
       const adaptation = this.adaptations.get(item.id);
       return adaptation ? { ...item, adaptation } : item;
@@ -844,7 +906,7 @@ export class AnimeService {
     if (row) {
       if (!detail.summary.trim()) detail.summary = row.summary;
       if (!detail.tags.length) detail.tags = row.tags;
-      if (!detail.adaptation && !result.data?.tags.length) detail.adaptation = adaptationFromTags(row.tags);
+      detail.adaptation = localAdaptation(detail.adaptation, !!result.data?.tags.length, row.tags);
       if (!result.data) detail.detailFetchedAt = this.archiveDate;
       if (this.isHistorical(anime, row.date)) detail.episodes ??= row.episodes;
     }
@@ -882,7 +944,10 @@ export class AnimeService {
       return { staff: [], cast: [], sources: { staff: source, cast: source } };
     }
     const [detail, staff, cast] = await Promise.all([this.detail(id, wait), this.creditSource(anime.bangumiId, 'persons', normalizeStaff, wait), this.creditSource(anime.bangumiId, 'characters', normalizeCast, wait)]);
-    return { staff: mergeStaff(staff.data, detail?.staff ?? []), cast: cast.data, sources: { staff: staff.source, cast: cast.source }, ...(detail?.revalidating || staff.source.revalidating || cast.source.revalidating ? { revalidating: true } : {}) };
+    return linkedCredits(this.db, anime.bangumiId, {
+      staff: mergeStaff(staff.data, detail?.staff ?? []), cast: cast.data, sources: { staff: staff.source, cast: cast.source },
+      ...(detail?.revalidating || staff.source.revalidating || cast.source.revalidating ? { revalidating: true } : {}),
+    });
   }
   private async creditSource<T>(id: number, kind: 'persons' | 'characters', normalize: (value: unknown) => T[], wait = false): Promise<{ data: T[]; source: { fetchedAt: string | null; error: string | null; revalidating?: boolean } }> {
     const result = await this.resources.get(`credits-${kind}-${id}`, `https://api.bgm.tv/v0/subjects/${id}/${kind}`, normalize, wait);

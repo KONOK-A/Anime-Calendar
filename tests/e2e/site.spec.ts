@@ -177,6 +177,9 @@ test('角色资料连接失败显示重试，未收录时给出空状态', async
   await page.getByRole('button', { name: '重试加载制作与配音信息', exact: true }).click();
   await expect(page.locator('.cast-list').first()).toContainText('声优0');
   await page.goto('/#/anime/bgm:2');
+  await expect(page.locator('.cast-list').first()).toContainText('主角甲');
+  await expect(page.locator('.staff-list')).toContainText('星星社');
+  await page.goto('/#/anime/bgm:5');
   await expect(page.getByText('暂无角色与配音信息', { exact: true })).toBeVisible();
   await expect(page.getByText('暂无制作人员信息', { exact: true })).toBeVisible();
 });

@@ -24,7 +24,7 @@ export function checkpoints(db: DatabaseSync, editorial: ReadonlyMap<string, str
     }));
   return {
     pages, rawRevision: JSON.parse(String(projection)).rawRevision as string | undefined,
-    archive: state.get('archive')?.revision,
+    archive: state.get('archive')?.revision, discovery: state.get('discovery')?.revision,
     editorialChanged: prior.length !== editorial.size || prior.some(row => editorial.get(String(row.scope)) !== row.revision),
     calendar: calendar?.context_json ? JSON.parse(String(calendar.context_json)) as unknown : undefined,
     supplement: supplement?.context_json ? { data: JSON.parse(String(supplement.context_json)) as unknown, at: String(supplement.accepted_at) } : undefined,

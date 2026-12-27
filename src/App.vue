@@ -17,6 +17,8 @@ import './visual-refresh.css';
 import './header-controls.css';
 import './feedback.css';
 import { isListRoute } from './browse';
+import { restoreCriteria } from './discovery';
+import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search';
 import { provideCoverRenderer } from './lightframe/renderer';
 
 const state = createAppState(); provide(appKey, state);
@@ -43,16 +45,66 @@ function retireFeedback(element: Element) {
   noticeHovered.value = false; noticeFocused.value = false;
   element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true');
 }
-const hash = ref(window.location.hash || '#/weekly');
+// Consume a discovery link once, then let each tab own its search state.
+function readRoute() {
+  if (location.hash.startsWith('#/search?')) {
+    const params = new URLSearchParams(location.hash.slice('#/search?'.length));
+    const id = params.get('character'), label = params.get('name')?.trim();
+    const season = params.get('season');
+    if (season && /^\d{4}-[1-4]$/.test(season)) {
+      const query = (params.get('q') ?? '').slice(0, SEARCH_QUERY_LIMIT);
+      const filters = params.get('filters');
+      state.browse.search = { query, page: 1 };
+      if (filters) {
+        try { state.browse.search.criteria = restoreCriteria(JSON.parse(filters)); }
+        catch { state.notify('筛选条件无法读取，已保留搜索词。', 'info'); }
+      }
+      state.browse.searchFrom = '#/season/' + season.replace('-', '/');
+      state.browse.scroll['#/search'] = 0;
+    } else if (id && /^[1-9]\d{0,9}$/.test(id) && label) {
+      state.browse.search = { query: '', page: 1, criteria: { selected: [{ kind: 'character', id: Number(id), label: label.slice(0, 120) }] } };
+      state.browse.searchFrom = undefined;
+      state.browse.scroll['#/search'] = 0;
+    }
+    history.replaceState(null, '', '#/search');
+  }
+  return location.hash || '#/weekly';
+}
+const hash = ref(readRoute());
+const searchVisit = ref(0);
 const previousScrollRestoration = history.scrollRestoration;
 history.scrollRestoration = 'manual';
 let scrollFrame = 0, scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingScroll: { route: string; top: number } | undefined;
-function rememberPosition() { if (isListRoute(hash.value)) state.browse.scroll[hash.value] = window.scrollY; }
+// Two visits to #/search can belong to different discoveries. Store only
+// navigation context on each history entry, never a result set or favorites.
+let prior = history.state?.discovery?.prior as string | undefined;
+let detailScroll = 0;
+let searchDistance = Number(history.state?.discovery?.searchDistance ?? 0);
+function rememberEntry(top: number) {
+  const route = hash.value;
+  if (route !== location.hash || route !== '#/search' && !route.startsWith('#/anime/')) return;
+  const { search, detailFrom, searchFrom } = state.browse;
+  const entry = { route, prior, top, detailFrom, searchFrom, searchDistance, search: route === '#/search' ? search : undefined,
+    castOpen: !!document.querySelector('.detail-page .more-cast[open]'),
+    seriesOpen: !!document.querySelector('.detail-series [aria-expanded="true"]') };
+  history.replaceState({ ...history.state, discovery: JSON.parse(JSON.stringify(entry)) }, '');
+}
+function rememberPosition() {
+  if (isListRoute(hash.value)) state.browse.scroll[hash.value] = window.scrollY;
+  rememberEntry(window.scrollY);
+}
+let savedQueryTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => state.browse.search, () => {
+  clearTimeout(savedQueryTimer);
+  if (hash.value === '#/search') savedQueryTimer = setTimeout(rememberPosition, 180);
+}, { deep: true });
+onUnmounted(() => clearTimeout(savedQueryTimer));
 function savePendingScroll() {
   clearTimeout(scrollTimer);
   document.documentElement.removeAttribute('data-scrolling');
   if (pendingScroll && isListRoute(pendingScroll.route)) state.browse.scroll[pendingScroll.route] = pendingScroll.top;
+  if (pendingScroll?.route === hash.value) rememberEntry(pendingScroll.top);
   pendingScroll = undefined;
 }
 async function restorePosition(focusOrigin?: Element | null) {
@@ -67,23 +119,56 @@ async function restorePosition(focusOrigin?: Element | null) {
     if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
       document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
     }
-    window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : 0, behavior: 'instant' });
+    window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : detailScroll, behavior: 'instant' });
   });
 }
 function rememberNavigation(event: MouseEvent) {
-  const anchor = (event.target as Element).closest?.('a[href^="#/"]');
-  if (anchor && !event.ctrlKey && !event.metaKey && event.button === 0) rememberPosition();
+  const anchor = (event.target as Element).closest?.('a[href^="#/"], [data-discover]');
+  if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  rememberPosition();
+  if (!anchor.classList.contains('back-link')) return;
+  const target = anchor.getAttribute('href');
+  if (target === '#/search' && searchDistance > 0) {
+    event.preventDefault();
+    history.go(-searchDistance);
+  } else if (hash.value === '#/search' && prior && prior === target) {
+    event.preventDefault();
+    history.back();
+  }
 }
 function changeHash() {
   savePendingScroll();
-  const next = window.location.hash || '#/weekly';
+  const next = readRoute();
   state.watchEditor.value = null;
   const viewChanged = next.split('/')[1] !== hash.value.split('/')[1];
-  if (next.startsWith('#/anime/') && isListRoute(hash.value)) state.browse.detailFrom = hash.value;
-  if (next === '#/search' && isListRoute(hash.value) && hash.value !== next) state.browse.searchFrom = hash.value;
+  if (next === '#/search' && next === hash.value) searchVisit.value++;
+  const entry = history.state?.discovery;
+  detailScroll = 0;
+  if (entry?.route === next) {
+    prior = entry.prior;
+    searchDistance = entry.searchDistance ?? 0;
+    state.browse.detailFrom = entry.detailFrom;
+    state.browse.searchFrom = entry.searchFrom;
+    if (next === '#/search' && entry.search) {
+      state.browse.search = entry.search;
+      state.browse.scroll[next] = entry.top;
+    } else if (next.startsWith('#/anime/')) detailScroll = entry.top;
+  } else {
+    prior = hash.value;
+    if (next.startsWith('#/anime/') && (prior === '#/search' || prior.startsWith('#/anime/') && searchDistance)) searchDistance++;
+    else searchDistance = 0;
+    if (next.startsWith('#/anime/') && isListRoute(hash.value)) state.browse.detailFrom = hash.value;
+    if (next === '#/search' && (isListRoute(prior) || prior.startsWith('#/anime/')) && prior !== next) {
+      state.browse.searchFrom = prior;
+    }
+  }
   if (next.startsWith('#/season') && isListRoute(next)) state.browse.lastSeason = next;
   const fromRail = document.activeElement?.matches('.season-rail a:focus-visible') && document.activeElement.getAttribute('href') === next;
   hash.value = next;
+  if (entry?.route !== next && next === '#/search') rememberEntry(state.browse.scroll[next] ?? 0);
+  if (entry?.route !== next && next.startsWith('#/anime/')) void nextTick(() => {
+    if (next === hash.value) rememberEntry(0);
+  });
   // Each quarter remounts the catalog. Keep keyboard navigation on the chosen month.
   if (fromRail) void nextTick(() => {
     if (hash.value === next && document.activeElement === document.body)
@@ -129,6 +214,13 @@ onUnmounted(() => { cancelAnimationFrame(fieldVisibilityFrame); window.removeEve
 window.addEventListener('scroll', trackScroll, { passive: true }); window.addEventListener('pagehide', rememberPosition);
 onUnmounted(() => { savePendingScroll(); cancelAnimationFrame(scrollFrame); history.scrollRestoration = previousScrollRestoration; window.removeEventListener('scroll', trackScroll); window.removeEventListener('pagehide', rememberPosition); });
 window.addEventListener('hashchange', changeHash); onUnmounted(() => window.removeEventListener('hashchange', changeHash));
+// Pasting a character link on a search page leaves two #/search entries.
+// Traversing those entries fires popstate alone, without a hashchange.
+function restoreSearchVisit(event: PopStateEvent) {
+  if (hash.value === '#/search' && location.hash === hash.value && event.state?.discovery?.route === hash.value) changeHash();
+}
+window.addEventListener('popstate', restoreSearchVisit);
+onUnmounted(() => window.removeEventListener('popstate', restoreSearchVisit));
 onMounted(async () => { if (hash.value.startsWith('#/season') && isListRoute(hash.value)) state.browse.lastSeason = hash.value; await state.initialize(); void restorePosition(); });
 const route = computed(() => hash.value.replace(/^#/, ''));
 const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/search' ? 'search' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
@@ -161,7 +253,7 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
         <Transition name="page" :duration="{ enter: 200, leave: 0 }" @before-leave="hideLeavingPage" @before-enter="showEnteringPage"><div :key="page" class="page-view">
         <FavoritesView v-if="page === 'favorites'" />
         <SeasonView v-else-if="page === 'season'" :key="selectedSeason ?? state.currentSeason.value" :season="selectedSeason" />
-        <SearchView v-else-if="page === 'search'" />
+        <SearchView v-else-if="page === 'search'" :key="searchVisit" />
         <DetailView v-else-if="page === 'detail'" :id="animeId" />
         <WeeklyView v-else-if="page === 'weekly' && state.catalog.value" />
         <div v-else-if="page === 'not-found'" class="empty-state"><h1>页面不存在</h1><a class="button" href="#/weekly">返回本周番表</a></div>

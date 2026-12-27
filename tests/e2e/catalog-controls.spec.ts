@@ -35,7 +35,9 @@ test('季度更多筛选按播出、原作和收藏联合筛选，返回保留�
   await page.keyboard.press('Escape');
   await expect(toggle).toBeFocused();
   await page.reload();
-  await expect(page.getByRole('heading', { name: '没有匹配的作品' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '匹配的作品已全部加入追番' })).toBeVisible();
+  await expect(page.getByRole('button', {name: '显示已收藏作品'})).toBeVisible();
+  await expect(results).toHaveCount(0);
   await toggle.click();
   await expect(page.getByRole('button', { name: '小说改', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: '重置', exact: true }).click();

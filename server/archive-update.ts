@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { databaseName, openDatabase } from './sqlite/database.js';
 import { mkdir, mkdtemp, rmdir, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +15,7 @@ async function update() {
   await configureNetwork();
   const release = await latestRelease();
   const old = await readArchive(join(dataDirectory, ARCHIVE_FILE)).catch(() => null);
-  if (old?.digest === release.digest) {
+  if (old?.digest === release.digest && old.discovery) {
     console.log('Bangumi Archive 已是最新快照，跳过下载。');
     return;
   }
@@ -24,7 +26,16 @@ async function update() {
   try {
     if (localFile) await verifyRelease(release, zip);
     else await downloadRelease(release, zip);
-    const data = await buildArchive(zip, release);
+    const linked = new Set<number>();
+    const path = join(dataDirectory, databaseName);
+    if (existsSync(path)) {
+      const db = openDatabase(path, { readOnly: true });
+      try {
+        for (const row of db.prepare(`SELECT external_key FROM external_links l JOIN anime a ON a.id=l.anime_id
+          WHERE a.listed=1 AND l.provider='bangumi'`).iterate()) linked.add(Number(row.external_key));
+      } finally { db.close(); }
+    }
+    const data = await buildArchive(zip, release, linked);
     const bytes = await publishArchive(dataDirectory, data);
     console.log(JSON.stringify({ snapshot: release.publishedAt, indexed: data.rows.length, bytes }));
   } finally {

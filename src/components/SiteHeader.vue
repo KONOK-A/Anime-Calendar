@@ -10,6 +10,7 @@ const state = useAppState(), navigation = ref<HTMLElement>(), sentinel = ref<HTM
 const links = computed(() => [{ id: 'weekly', name: '本周番表', icon: 'calendar', href: '#/weekly' }, { id: 'season', name: '季度目录', icon: 'grid', href: state.browse.lastSeason }, { id: 'favorites', name: '我的追番', icon: 'bookmark', href: '#/favorites' }]);
 const activePage = computed(() => props.page === 'detail' ? state.browse.detailFrom.split('/')[1] : props.page);
 const shortcut = navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K';
+const searchLink = ref<HTMLAnchorElement>();
 function prepareSearch(event?: MouseEvent) {
   if (event && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) return;
   if (props.page === 'search') {
@@ -20,7 +21,7 @@ function prepareSearch(event?: MouseEvent) {
     field?.scrollIntoView({ block: 'center' });
     return;
   }
-  if (props.page === 'detail' && state.browse.detailFrom !== '#/search') state.browse.searchFrom = state.browse.detailFrom;
+  state.browse.search = { query: '', page: 1 };
   state.browse.scroll['#/search'] = 0;
 }
 function searchShortcut(event: KeyboardEvent) {
@@ -28,8 +29,8 @@ function searchShortcut(event: KeyboardEvent) {
     || event.altKey || event.shiftKey || event.isComposing || document.querySelector('dialog[open]')) return;
   event.preventDefault();
   if (event.repeat) return;
-  prepareSearch();
-  if (props.page !== 'search') window.location.hash = '#/search';
+  // Use the same navigation event so the page we leave saves its context.
+  searchLink.value?.click();
 }
 let resize: ResizeObserver | undefined, observer: IntersectionObserver | undefined, frame = 0, disposed = false;
 function updateIndicator() {
@@ -75,7 +76,7 @@ function themeChanged(event: Event) { state.appearance.setTheme((event.target as
       </span><span>番时记<small>日本新番日历</small></span></a>
     <nav ref="navigation" class="main-nav" aria-label="主导航"><span class="nav-indicator" aria-hidden="true" /><a v-for="link in links" :key="link.id" :href="link.href" :aria-label="link.name" :class="{ active: activePage === link.id }" :aria-current="activePage === link.id ? 'page' : undefined"><Icon :name="link.icon" :size="19" /><span>{{ link.name }}</span><span v-if="link.id === 'favorites' && state.favorites.value.length" class="nav-count">{{ state.favorites.value.length }}</span></a></nav>
     <div class="toolbar-controls">
-      <a href="#/search" class="global-search" aria-label="搜索全站作品" :title="`全站搜索（${shortcut}）`"
+      <a ref="searchLink" href="#/search" class="global-search" aria-label="搜索全站作品" :title="`全站搜索（${shortcut}）`"
         aria-keyshortcuts="Control+k Meta+k" :aria-current="activePage === 'search' ? 'page' : undefined" @click="prepareSearch">
         <Icon name="search" :size="18" /><span>搜索</span><kbd>{{ shortcut }}</kbd>
       </a>

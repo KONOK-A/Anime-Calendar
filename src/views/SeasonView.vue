@@ -5,6 +5,9 @@ import { createCatalogMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '
 import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
+import { matchesTags, MAX_CREDIT_SELECTION, type SeasonDiscovery, type Suggestion } from '../../shared/discovery';
+import type { SearchCriteria } from '../discovery';
+import SeasonChoices from '../components/SeasonChoices.vue';
 import AnimeCard from '../components/AnimeCard.vue';
 import SeasonImprint from '../components/SeasonImprint.vue';
 import CompactPagination from '../components/CompactPagination.vue';
@@ -56,9 +59,64 @@ watch([sort, season, seasonRatingIdentity, () => state.loading.value], () => {
 }, { immediate: true });
 onUnmounted(() => ratings.cancel(ratingOwner));
 const searchTerm = computed(() => normalizeSearchTitle(query.value) ? query.value.trim() : '');
+const discovery = ref<SeasonDiscovery>();
+const needsDiscovery = computed(() => !!(filtersOpen.value || view.value.tags?.length || view.value.studios?.length));
+const extraError = ref(false), retryDiscovery = ref(0);
+const extras = computed(() => discovery.value?.season === season.value ? discovery.value : undefined);
+watch([season, needsDiscovery, retryDiscovery, () => state.status.value?.sources.catalog.fetchedAt],
+  async ([value, needed], previous, cleanup) => {
+    if (previous[0] !== value || previous[3] !== state.status.value?.sources.catalog.fetchedAt) discovery.value = undefined;
+    extraError.value = false;
+    if (!needed || extras.value?.available) return;
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    try {
+      const data = await state.seasonDiscovery(value, controller.signal);
+      if (controller.signal.aborted) return;
+      if (data.available) discovery.value = data;
+      else extraError.value = true;
+    } catch { if (!controller.signal.aborted) extraError.value = true; }
+  }, { immediate: true });
+function frequent<T extends string | number>(values: T[], label: (value: T) => string) {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort((a,b) => b[1] - a[1] || label(a[0]).localeCompare(label(b[0]), 'zh-CN'))
+    .map(([id, count]) => ({ id, count, label: label(id) }));
+}
+const tagChoices = computed(() => frequent(Object.values(extras.value?.works ?? {}).flatMap(work => work.tags), tag => tag));
+const studios = computed(() => new Map(extras.value?.studios.map(item => [item.id, item])));
+const studioChoices = computed(() => frequent(Object.values(extras.value?.works ?? {}).flatMap(work => work.studios),
+  id => studios.value.get(id)?.label ?? '').map(item => ({ ...item, aliases: studios.value.get(item.id)?.aliases })));
+const extraApplied = computed(() => !!(view.value.tags?.length || view.value.studios?.length));
+const waitingForChoices = computed(() => extraApplied.value && !extras.value && !extraError.value);
+// An active filter can resolve after the first (still short) page was painted.
+const initialRoute = location.hash;
+const restoreY = state.browse.scroll[initialRoute] ?? 0;
+if (restoreY && extraApplied.value) {
+  const user = new AbortController();
+  for (const event of ['wheel', 'touchstart', 'keydown']) {
+    window.addEventListener(event, () => user.abort(), { passive: true, signal: user.signal });
+  }
+  onUnmounted(() => user.abort());
+  const restored = watch([extras, extraError, () => state.loading.value], ([data, failed, loading]) => {
+    if (loading || !data && !failed) return;
+    restored();
+    if (!user.signal.aborted && location.hash === initialRoute) window.scrollTo({ top: restoreY, behavior: 'instant' });
+    user.abort();
+  }, { flush: 'post' });
+}
+function matchesExtra(id: string) {
+  if (!extraApplied.value) return true;
+  if (!extras.value) return extraError.value;
+  const row = extras.value.works[id];
+  return !!row && matchesTags(row.tags, view.value.tags ?? [], []) &&
+    (!view.value.studios?.length || view.value.studios.some(key => row.studios.includes(key)));
+}
 const activeFilters = computed(() => [
   view.value.airing && airingChoices[view.value.airing],
   view.value.adaptation,
+  ...(view.value.tags ?? []),
+  ...(view.value.studios ?? []).map(id => studios.value.get(id)?.label ?? '动画制作'),
   view.value.hideSaved && '隐藏已收藏',
 ].filter(Boolean));
 const hasFilters = computed(() => Boolean(searchTerm.value || type.value || activeFilters.value.length));
@@ -71,16 +129,18 @@ const adaptationById = computed(() => new Map(seasonItems.value.map(item => {
 })));
 const unclassified = computed(() => seasonItems.value.filter(item => !adaptationById.value.get(item.id)).length);
 const saved = computed(() => new Set(state.favorites.value));
-const matching = computed(() => {
-  const { airing, adaptation, hideSaved } = view.value;
+const candidates = computed(() => {
+  const { airing, adaptation } = view.value;
   const snapshot = state.catalog.value;
   const match = createCatalogMatcher(searchTerm.value);
-  const filtered = seasonItems.value.filter(item =>
-    (!type.value || item.type === type.value)
-    && (!hideSaved || !saved.value.has(item.id))
+  return seasonItems.value.filter(item =>
+    matchesExtra(item.id) && (!type.value || item.type === type.value)
     && (!airing || snapshot && getAiringStatus(item, snapshot, state.now.value) === airing)
     && (!adaptation || adaptationById.value.get(item.id) === adaptation)
     && (!searchTerm.value || match(names.value.get(item.id)!) >= 0));
+});
+const matching = computed(() => {
+  const filtered = view.value.hideSaved ? candidates.value.filter(item => !saved.value.has(item.id)) : candidates.value;
   return sortSeasonAnime(filtered, displayedSort.value, scores.value, state.timezone.value);
 });
 const ratingStatus = computed(() => {
@@ -91,11 +151,11 @@ const ratingStatus = computed(() => {
   return `正在加载评分 ${processed}/${total}`;
 });
 const pages = computed(() => Math.max(1, Math.ceil(matching.value.length / 24))), visible = computed(() => matching.value.slice((page.value - 1) * 24, page.value * 24));
-watch([query, type, season, sort, () => view.value.airing, () => view.value.adaptation, () => view.value.hideSaved], (value, previous) => {
+watch([query, type, season, sort, () => view.value.airing, () => view.value.adaptation, () => view.value.hideSaved, () => view.value.tags, () => view.value.studios], (value, previous) => {
   if (value[2] === previous[2]) page.value = 1;
 });
-watch([season, pages, page, () => state.loading.value], () => {
-  if (state.loading.value || !state.catalog.value) return;
+watch([season, pages, page, waitingForChoices, () => state.loading.value], () => {
+  if (state.loading.value || !state.catalog.value || waitingForChoices.value) return;
   const valid = Math.max(1, Math.min(pages.value, page.value));
   if (page.value !== valid) page.value = valid;
 }, { immediate: true });
@@ -115,15 +175,33 @@ function clearExtraFilters() {
   view.value.airing = '';
   view.value.adaptation = '';
   view.value.hideSaved = false;
+  view.value.tags = [];
+  view.value.studios = [];
 }
 function collapseFilters() {
   filtersOpen.value = false;
   filterButton.value?.focus({ preventScroll: true });
 }
-function carrySearch(event: MouseEvent) {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !searchTerm.value) return;
-  state.browse.search = { query: query.value.trim().slice(0, SEARCH_QUERY_LIMIT), page: 1 };
-  state.browse.scroll['#/search'] = 0;
+// The hash also works when the browser opens the native link in a new tab.
+const searchLink = computed(() => {
+  const { tags = [], studios: companies = [], airing, adaptation, hideSaved } = view.value;
+  if (companies.length > MAX_CREDIT_SELECTION) return;
+  const params = new URLSearchParams({ season: season.value });
+  if (searchTerm.value) params.set('q', searchTerm.value.slice(0, SEARCH_QUERY_LIMIT));
+  const selected: Suggestion[] = [
+    ...tags.map(id => ({ kind: 'tag' as const, id, label: id })),
+    ...companies.map(id => ({ kind: 'studio' as const, id, label: studios.value.get(id)?.label ?? '动画制作 #' + id })),
+  ];
+  const criteria: SearchCriteria = {
+    selected: selected.length ? selected : undefined, type: type.value || undefined,
+    airing: airing || undefined, adaptation: adaptation || undefined, hideSaved: hideSaved || undefined,
+    sort: sort.value === 'rating' ? 'rating' : undefined,
+  };
+  if (Object.values(criteria).some(Boolean)) params.set('filters', JSON.stringify(criteria));
+  return '#/search?' + params;
+});
+function explainSelectionLimit() {
+  if (!searchLink.value) state.notify(`全站搜索最多选择 ${MAX_CREDIT_SELECTION} 家制作公司，请先减少选择。`, 'info');
 }
 async function changePage(value: number) {
   page.value = Math.max(1, Math.min(pages.value, value));
@@ -157,7 +235,8 @@ async function changePage(value: number) {
           <Icon name="search" :size="18" />
           <input ref="searchInput" v-model="query" type="search" enterkeyhint="search" :maxlength="SEARCH_QUERY_LIMIT" aria-label="搜索作品" placeholder="搜索本季作品" />
           <button v-if="query" class="search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="clearQuery"><Icon name="close" :size="15" /></button>
-          <a class="catalog-search-link" href="#/search" @click="carrySearch">全站搜索<Icon name="chevron" :size="13" /></a>
+          <a class="catalog-search-link" :href="searchLink" role="link" @click="explainSelectionLimit"
+            :tabindex="searchLink ? undefined : 0" @keydown.enter="explainSelectionLimit">全站搜索<Icon name="chevron" :size="13" /></a>
         </div>
         <select v-model="type" class="catalog-picker type-picker" aria-label="作品类型"><option value="">全部类型</option><option value="tv">TV 动画</option><option value="web">Web 动画</option></select>
         <select ref="sortPicker" v-model="sort" class="catalog-picker sort-picker" aria-label="作品排序"><option value="premiere">首播顺序</option><option value="rating">评分从高到低</option></select>
@@ -180,7 +259,7 @@ async function changePage(value: number) {
         </button>
         <div class="catalog-result-tools">
           <p class="catalog-result-meta">
-            <span aria-live="polite">{{ hasFilters && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
+            <span aria-live="polite">{{ hasFilters && !waitingForChoices && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
             <span v-if="activeFilters.length && !filtersOpen">{{ activeFilters.join(' · ') }}</span>
             <span v-if="sort === 'rating' && matching.length">{{ displayedSort === 'rating' ? '评分从高到低' : ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序' }}</span>
           </p>
@@ -191,6 +270,10 @@ async function changePage(value: number) {
           <CompactPagination v-if="pages > 1" class="catalog-quick-pagination" :page="page" :pages="pages" label="顶部作品分页" @change="page = $event" />
         </div>
       </div>
+      <div v-if="extraError && needsDiscovery" class="inline-error" role="status">
+        <span>题材与制作资料暂不可用，当前仅按其他条件显示。</span>
+        <button type="button" class="text-button" @click="retryDiscovery++">重试</button>
+      </div>
       <div v-show="filtersOpen" id="season-filters" class="season-filter-panel" @keydown.esc="collapseFilters">
         <div role="group" aria-label="播出状态">
           <span>播出状态</span>
@@ -200,6 +283,10 @@ async function changePage(value: number) {
           <span>原作类型</span>
           <button v-for="label in adaptations" :key="label" type="button" :aria-pressed="(view.adaptation ?? '') === label" @click="view.adaptation = label">{{ label || '全部' }}</button>
         </div>
+        <template v-if="filtersOpen && extras">
+          <SeasonChoices :key="season + '-tags'" label="题材" :options="tagChoices" :selected="view.tags" @change="view.tags = $event" />
+          <SeasonChoices :key="season + '-studios'" label="动画制作" :options="studioChoices" :selected="view.studios" searchable @change="view.studios = $event" />
+        </template>
         <div class="season-filter-actions">
           <label class="checkbox-label"><input type="checkbox" v-model="view.hideSaved" />隐藏已收藏</label>
           <small v-if="unclassified">还有 {{ unclassified }} 部未识别原作类型</small>
@@ -210,6 +297,11 @@ async function changePage(value: number) {
     <div v-if="visible.length" class="poster-grid" :data-density="state.catalogColumns.value" :style="{ '--catalog-columns': state.catalogColumns.value }"><AnimeCard v-for="anime in visible" :key="anime.id" :anime="anime" :summary-override="displayedSort === 'rating' ? summaries.get(anime.id) : undefined" /></div>
     <div v-else-if="state.loading.value" class="empty-state" role="status"><Icon name="refresh" :size="28" class="spinning" /><h2>加载中…</h2></div>
     <div v-else-if="state.viewError.value && !state.catalog.value" class="empty-state"><h2>作品加载失败</h2><button class="button" @click="state.retryView">重试</button></div>
+    <div v-else-if="waitingForChoices" class="empty-state" role="status">正在读取本季筛选资料…</div>
+    <div v-else-if="view.hideSaved && candidates.length && !matching.length" class="empty-state catalog-no-matches">
+      <Icon name="bookmark" :size="20" /><h2>匹配的作品已全部加入追番</h2>
+      <button class="button" @click="view.hideSaved = false">显示已收藏作品</button>
+    </div>
     <div v-else-if="hasFilters && seasonItems.length" class="empty-state catalog-no-matches"><Icon name="search" :size="20" /><h2>没有匹配的作品</h2><button class="button" @click="clearFilters">清除筛选</button></div>
     <div v-else class="empty-state"><Icon name="search" :size="36" /><h2>这个季度还没有作品</h2><button class="button" :disabled="state.status.value?.refreshing" @click="state.refresh">刷新数据</button></div>
     </div>

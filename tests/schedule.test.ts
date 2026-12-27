@@ -34,6 +34,19 @@ describe('排期与时区', () => {
     item.networkAiring!.begin = '';
     expect(premiereDate(item, 'Asia/Tokyo')).toBe('2026-10-20');
   });
+  it('后续平台补上架不推迟作品的首播日或重置为未开播，保留人工安排和实际排期', () => {
+    const data = snapshot();
+    const item = data.items[0]!;
+    item.begin = '2026-01-08T14:00:00Z';
+    item.broadcastRule.end = '2026-03-26T15:00:00Z';
+    item.networkAiring!.begin = '2026-10-31T15:00:00Z';
+    expect(premiereDate(item, 'Asia/Shanghai')).toBe('2026-01-08');
+    expect(getAiringStatus(item, data, '2026-05-01T00:00:00Z')).not.toBe('upcoming');
+    expect(item.networkAiring!.begin).toBe('2026-10-31T15:00:00Z');
+    item.scheduleSource = 'https://example.com/announced-premiere';
+    expect(premiereDate(item, 'Asia/Tokyo')).toBe('2026-11-01');
+  });
+
   it('单次首播时间已过、缺少在播依据都不等于已完结', () => {
     const data = snapshot(), now = '2026-11-01T00:00:00Z';
     expect(getAiringStatus(data.items[1]!, data, now)).toBe('unknown');

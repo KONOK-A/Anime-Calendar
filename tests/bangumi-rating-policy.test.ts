@@ -170,6 +170,40 @@ it('上游失败时不使用在播作品的归档分，保留预览图与归档�
   expect((await service.ratings('bgm:1', true))?.score).toBeNull();
 });
 
+it('跨季浏览填满评分缓存后，同批的已知分不会被后读入的作品挤掉', async () => {
+  const items = Array.from({ length: 257 }, (_, i) => ({
+    ...rawCatalog.items[1], title: '连播样本' + i, sites: [{ site: 'bangumi', id: String(i + 1) }],
+  }));
+  await save('catalog', { ...rawCatalog, items }, time);
+  await save('calendar', [{ items: items.map((_, i) => ({ id: i + 1, type: 2, rating: rating(i === 0 ? 6.1 : 8) })) }], time);
+  service = await open();
+  const [oldest, ...other] = service.catalog()!.items;
+  expect(service.catalogRatings([oldest]).ratings[oldest.id]?.score).toBe(6.1);
+  service.catalogRatings(other.slice(0, 255));
+  const current = service.catalogRatings([oldest, other[255]]).ratings;
+  expect(current[oldest.id]?.score).toBe(6.1);
+  expect(current[other[255].id]?.score).toBe(8);
+  expect(requests).toHaveLength(0);
+});
+
+it('同年已完结作品从同一份归档补齐评分和集数，未确认完结的条目继续留空', async () => {
+  now = Date.parse('2026-12-27T10:00:00Z');
+  const catalog = structuredClone(rawCatalog);
+  catalog.items[1].end = '2026-12-02T00:00:00Z';
+  await save('catalog', catalog, now);
+  await archive(now - hour);
+  service = await open();
+  const ended = service.item('bgm:2')!;
+  expect(service.searchDiscovery({ filters: { airing: 'ended' } })?.items.map(x => x.id)).toEqual([ended.id]);
+  expect(service.searchDiscovery({ filters: { episodes: 'short', minScore: 7 } })?.items)
+    .toMatchObject([{ id: ended.id, score: 8, episodes: 12 }]);
+  expect(service.catalogRatings([ended]).ratings[ended.id]?.score).toBe(8);
+  expect(await imported(2)).toMatchObject({ feed: 'archive', score: 8 });
+  expect(await imported(1)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  expect(await service.detail(ended.id)).toMatchObject({ episodes: 12, rating: rating(8) });
+});
+
 it('到期后季榜及单项不能因更新失败而复活归档分，详情仍能用归档简介', async () => {
   await save('calendar', calendar(), time);
   await archive(time - ARCHIVE_RATING_AGE + 10_000);

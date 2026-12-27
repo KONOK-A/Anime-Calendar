@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { openPromise } from 'yauzl';
+import { extractDiscovery, subjectTags, type TagRow } from './discovery-archive.js';
+import { openPromise, type Entry } from 'yauzl';
 import { ARCHIVE_FILE, readArchive, validateArchive, type ArchiveData, type ArchiveRow } from './archive.js';
 import { atomicWrite } from './cache.js';
 import { calendarDay, eligibleTitle, positive } from './catalog-supplement.js';
@@ -57,29 +58,35 @@ export function archiveRow(raw: unknown, publishedAt: string): ArchiveRow | null
     date, end, episodes, tags, summary, rating: rating(raw), include };
 }
 
-export async function buildArchive(file: string, release: ArchiveRelease) {
-  const zip = await openPromise(file);
-  const rows: ArchiveRow[] = [];
-  let found = false;
+export async function buildArchive(file: string, release: ArchiveRelease, linked = new Set<number>()) {
+  const zip = await openPromise(file, { autoClose: false });
+  const entries = new Map<string, Entry>();
+  async function read(name: string, accept: (row: Record<string, unknown>) => void) {
+    const entry = entries.get(name + '.jsonlines');
+    if (!entry || entry.uncompressedSize > 3 * 1024 ** 3) throw Error('快照文件缺失或大小异常');
+    const stream = await zip.openReadStreamPromise(entry);
+    const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) if (line) accept(JSON.parse(line));
+    } finally { lines.close(); stream.destroy(); }
+  }
   try {
     for await (const entry of zip.eachEntry()) {
-      if (entry.fileName !== 'subject.jsonlines') continue;
-      if (found || entry.uncompressedSize > 3 * 1024 ** 3) throw Error('快照条目文件异常');
-      found = true;
-      const stream = await zip.openReadStreamPromise(entry);
-      const lines = createInterface({ input: stream, crlfDelay: Infinity });
-      try {
-        for await (const line of lines) {
-          if (!line) continue;
-          const row = archiveRow(JSON.parse(line), release.publishedAt);
-          if (row) rows.push(row);
-        }
-      } finally { lines.close(); stream.destroy(); }
+      if (entries.has(entry.fileName)) throw Error('快照文件重复');
+      entries.set(entry.fileName, entry);
     }
+    const rows: ArchiveRow[] = [], tags: TagRow[] = [], subjects = new Set<number>();
+    await read('subject', raw => {
+      const row = archiveRow(raw, release.publishedAt);
+      if (row) rows.push(row);
+      if (!positive(raw.id) || !row && !(raw.type === 2 && raw.nsfw === false && linked.has(raw.id))) return;
+      subjects.add(raw.id);
+      tags.push(...subjectTags(raw.id, raw));
+    });
+    if (rows.length < 6000) throw Error('快照中可用的动画条目异常偏少');
+    const discovery = await extractDiscovery(read, subjects, tags);
+    return validateArchive({ version: 1, digest: release.digest, publishedAt: release.publishedAt, rows, discovery });
   } finally { zip.close(); }
-  // A weekly full export should cover at least the scale of the base catalog.
-  if (!found || rows.length < 6000) throw Error('快照中可用的动画条目异常偏少');
-  return validateArchive({ version: 1, digest: release.digest, publishedAt: release.publishedAt, rows });
 }
 
 export async function publishArchive(directory: string, data: ArchiveData) {
@@ -93,6 +100,7 @@ export async function publishArchive(directory: string, data: ArchiveData) {
     await atomicWrite(path + '.previous', await readFile(path));
   }
   const bytes = await compress(JSON.stringify(data));
+  if (bytes.length > 32 * 1024 * 1024) throw Error('快照索引大小异常');
   await atomicWrite(path, bytes);
   return bytes.length;
 }

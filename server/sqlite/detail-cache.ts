@@ -20,7 +20,11 @@ function staff(value: unknown) {
   if (!Array.isArray(value)) throw new Error('职员资料无效');
   return value.map(entry => {
     if (!isRecord(entry) || typeof entry.role !== 'string' || !strings(entry.names)) throw new Error('职员资料无效');
-    return { role: entry.role, names: entry.names };
+    const { role, names, personIds } = entry;
+    if (personIds === undefined) return { role, names };
+    if (!Array.isArray(personIds) || personIds.length !== names.length ||
+      !personIds.every(id => id === null || Number.isSafeInteger(id) && id > 0)) throw new Error('职员身份无效');
+    return { role, names, personIds };
   });
 }
 

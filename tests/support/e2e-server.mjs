@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnimeService } from '../../dist/server/server/service.js';
+import { publishArchive } from '../../dist/server/server/archive-builder.js';
+import { discoveryFixture } from './discovery.mjs';
 import { createApp } from '../../dist/server/server/app.js';
 
 const directory = await mkdtemp(join(tmpdir(), 'anime-calendar-e2e-'));
@@ -18,6 +20,12 @@ catalog.siteMeta.gamer = { title: '動畫瘋', type: 'onair', urlTemplate: 'http
 catalog.siteMeta.gamer_hk = { title: '動畫瘋 HK', type: 'onair', urlTemplate: 'https://acg.gamer.com.tw/acgDetail.php?s={{id}}', regions: ['HK', 'MO'] };
 catalog.items[0].sites.push({ site: 'gamer', id: '12345' }, { site: 'gamer_hk', id: '12345' });
 const calendar = [{ items: [{ id: 1, type: 2 }, { id: 2, type: 2 }, { id: 3, type: 2 }, { id: 5, type: 2 }] }];
+const archive = discoveryFixture();
+archive.discovery.staff.push([1012, 10, 2]);
+// Both a title and a character alias can match the same input.
+archive.discovery.characters[0][3].push('小小星旅', '音符君');
+archive.discovery.characters[1][3].push('音符二号', '小小历史分页样本');
+await publishArchive(directory, archive);
 const service = await AnimeService.open({ directory, now: () => new Date('2026-10-29T04:00:00Z'), fetcher: async url => {
   let value;
   const profile = url.match(/\/v0\/characters\/(\d+)$/);
@@ -25,6 +33,7 @@ const service = await AnimeService.open({ directory, now: () => new Date('2026-1
     const id = Number(profile[1]), index = id - 100;
     value = { id, name: `原名${index}`, infobox: index === 7 ? [] : [{ key: '简体中文名', value: index === 0 ? '主角甲' : `配角${index}` }] };
   } else if (url.endsWith('/persons')) {
+    if (url.endsWith('/1012/persons')) return Response.json([{ id: 10, name: '导演甲', relation: '导演', type: 1 }]);
     const id = Number(url.split('/').at(-2));
     value = id === 1 ? [{ id: 10, name: '导演甲', relation: '导演', type: 1 }, { id: 11, name: '人设乙', relation: '人物原案', type: 1 }, { id: 12, name: '制作公司丙', relation: '动画制作', type: 2 }] : [];
   } else if (url.endsWith('/characters')) {

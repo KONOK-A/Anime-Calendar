@@ -4,15 +4,16 @@ import Icon from '../components/Icon.vue';
 
 const props = defineProps<{
   modelValue: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; shortLabel?: string }[];
   label: string;
   icon?: string;
   disabled?: boolean;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: string]; reselect: [value: string] }>();
 
 const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
+defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) });
 const list = ref<HTMLElement>();
 const open = ref(false);
 const active = ref(0);
@@ -38,8 +39,9 @@ function placeList() {
   const left = Math.max(gutter, Math.min(anchor.left, viewportWidth - width - gutter));
   const header = document.querySelector('.site-header')?.getBoundingClientRect();
   const nav = document.querySelector('.main-nav');
-  const bottom = nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : innerHeight;
-  const top = header && header.top <= 1 ? Math.max(gutter, header.bottom + gutter) : gutter;
+  const panel = trigger.value?.closest('dialog [data-select-viewport]')?.getBoundingClientRect();
+  const bottom = panel?.bottom ?? (nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : innerHeight);
+  const top = panel ? panel.top + gap : header && header.top <= 1 ? Math.max(gutter, header.bottom + gutter) : gutter;
   const below = bottom - anchor.bottom - gap - gutter;
   const above = anchor.top - gap - top;
   const ideal = Math.min(props.options.length * 48 + 12, 288);
@@ -79,6 +81,7 @@ function reveal(index = Math.max(0, selectedIndex.value)) {
 function choose(index: number) {
   const option = props.options[index];
   if (option && option.value !== props.modelValue) emit('update:modelValue', option.value);
+  else if (option) emit('reselect', option.value);
   close();
 }
 
@@ -193,7 +196,7 @@ onBeforeUnmount(removeListeners);
       @blur="onBlur"
     >
       <Icon v-if="icon" class="watch-select-leading" :name="icon" :size="15" />
-      <span :id="valueId" class="watch-select-label" :title="selected?.label">{{ selected?.label ?? label }}</span>
+      <span :id="valueId" class="watch-select-label" :title="selected?.label">{{ selected?.shortLabel ?? selected?.label ?? label }}</span>
       <Icon class="watch-select-chevron" name="chevron" :size="14" />
     </button>
     <div v-show="open" :id="listId" ref="list" class="watch-select-list" role="listbox" :aria-label="label" :style="placement">

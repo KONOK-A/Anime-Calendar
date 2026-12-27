@@ -37,7 +37,7 @@ describe('详情补充资料缓存与独立失败', () => {
     expect(context.requested).toEqual(['https://api.bgm.tv/v0/subjects/1']);
     expect(detail?.staff).toContainEqual({ role: '音乐', names: ['ha-j'] });
     const credits = await context.service.credits('bgm:1');
-    expect(credits?.staff).toEqual([{ role: '导演', names: ['导演甲'] }, { role: '音乐', names: ['ha-j'] }, { role: '动画制作', names: ['Studio PIERROT'] }]);
+    expect(credits?.staff).toEqual([{ role: '导演', names: ['导演甲'], personIds: [1] }, { role: '音乐', names: ['ha-j'] }, { role: '动画制作', names: ['Studio PIERROT'], personIds: [2] }]);
     expect(credits?.cast).toEqual([{ id: 10, name: '角色甲', relation: '主角', actors: [{ id: 20, name: '声优甲' }] }]);
     expect(context.requested.filter(url => url.endsWith('/persons') || url.endsWith('/characters'))).toHaveLength(2);
     expect(context.peak).toBeLessThanOrEqual(2);
@@ -57,7 +57,7 @@ describe('详情补充资料缓存与独立失败', () => {
     context.time = new Date('2026-10-31T04:00:00Z'); context.mode = 'bad-staff';
     const stale = await context.service.credits('bgm:1'); expect(stale?.revalidating).toBe(true);
     const credits = await context.service.credits('bgm:1', true);
-    expect(credits?.staff).toContainEqual({ role: '导演', names: ['导演甲'] });
+    expect(credits?.staff).toContainEqual({ role: '导演', names: ['导演甲'], personIds: [1] });
     expect(credits?.sources.staff.error).toContain('响应格式无效');
     expect(credits?.sources.staff.fetchedAt).toBe('2026-10-29T04:00:00.000Z');
     expect(credits?.sources.cast).toEqual({ fetchedAt: '2026-10-31T04:00:00.000Z', error: null });

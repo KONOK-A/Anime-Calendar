@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRef, watch } from 'vue';
 import { useAppState } from '../state';
-import { buildSchedule, dateKey, formatClock, getAiringStatus, premiereDate, seasonLabel } from '../../shared/schedule';
+import { buildSchedule, dateKey, formatClock, getAiringStatus, networkPremiere, premiereDate, seasonLabel } from '../../shared/schedule';
 import { splitSynopsis } from '../../shared/synopsis';
 import type { AiringRule } from '../../shared/types';
 import DetailProgress from '../components/DetailProgress.vue';
@@ -15,6 +15,8 @@ import { resolveRatingSummary } from '../rating-display';
 import RatingBadge from '../components/RatingBadge.vue';
 import RatingPanel from '../components/RatingPanel.vue';
 import '../detail-credits.css';
+import CastList from '../components/CastList.vue';
+import { discoveryTag, type Suggestion } from '../../shared/discovery';
 const props = defineProps<{ id: string }>(), state = useAppState();
 const hero = ref<HTMLElement>();
 const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } =
@@ -26,8 +28,25 @@ const detailError = computed(() => state.detailErrors.get(props.id) || detail.va
 const ratingSummary = computed(() => resolveRatingSummary(undefined, state.ratingSummaries.get(props.id), detail.value?.rating, anime.value?.sourceUrl ?? '', detail.value?.detailFetchedAt));
 const synopsis = computed(() => splitSynopsis(detail.value?.summary ?? ''));
 const credits = computed(() => state.credits.get(props.id));
+const tags = computed(() => (detail.value?.tags ?? []).map(label => {
+  const id = discoveryTag(label);
+  return { label, id: id && credits.value?.tags?.includes(id) ? id : undefined };
+}));
+function discover(choice: Suggestion) {
+  state.browse.scroll['#/search'] = 0;
+  state.browse.search = { query: '', page: 1, criteria: { selected: [choice] } };
+  location.hash = '#/search';
+}
 const staff = computed(() => credits.value?.staff ?? detail.value?.staff ?? []);
 const cast = computed(() => credits.value?.cast ?? []);
+const showSeries = ref(false);
+const series = computed(() => credits.value?.series ?? []);
+const visibleSeries = computed(() => {
+  if (showSeries.value || series.value.length <= 5) return series.value;
+  const index = series.value.findIndex(item => item.id === anime.value?.id);
+  const start = Math.max(0, Math.min(index - 2, series.value.length - 5));
+  return series.value.slice(start, start + 5);
+});
 const creditsError = computed(() => state.creditsErrors.get(props.id) || [...new Set(Object.values(credits.value?.sources ?? {}).map(source => source.error).filter(Boolean))].join(' '));
 const saved = computed(() => state.favorites.value.includes(props.id));
 const backLabel = computed(() => state.browse.detailFrom.startsWith('#/season') ? '返回季度目录' : state.browse.detailFrom === '#/search' ? '返回搜索结果' : state.browse.detailFrom === '#/favorites' ? '返回我的追番' : '返回番表');
@@ -55,7 +74,11 @@ function showPlatforms(event: MouseEvent) {
 }
 watch([() => props.id, () => anime.value?.id], ([id]) => {
   platformArrival?.cancel();
-  allCharacters.value = false; clearTimeout(entryTimer);
+  const entry = history.state?.discovery;
+  const restore = entry?.route === location.hash;
+  showSeries.value = restore && !!entry.seriesOpen;
+  allCharacters.value = restore && !!entry.castOpen;
+  clearTimeout(entryTimer);
   const version = ++entryVersion;
   entryReady.value = state.details.has(id) || state.detailErrors.has(id);
   if (!anime.value) return;
@@ -92,7 +115,7 @@ const airingSummary = computed(() => {
   }
   if (airingStatus.value === 'upcoming') {
     const day = premiereDate(item, zone);
-    const network = item.networkAiring?.begin;
+    const network = networkPremiere(item);
     if (network?.includes('T') && Number.isFinite(Date.parse(network))) return dateLabel(network) + ' 首播';
     return day ? `${day} 首播` : '首播待定';
   }
@@ -145,7 +168,13 @@ function expandCharacters(event: Event) {
           </div>
           <DetailProgress v-if="saved" :id="id" :key="id" />
           <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
-          <div class="detail-tags"><span v-for="tag in (detail?.tags ?? [])" :key="tag">{{ tag }}</span></div>
+          <div class="detail-tags">
+            <span v-for="tag in tags" :key="tag.label">
+              <button v-if="tag.id" type="button" data-discover
+                :title="'查找' + tag.id + '作品'" @click="discover({kind:'tag', id:tag.id, label:tag.id})">{{ tag.label }}</button>
+              <template v-else>{{ tag.label }}</template>
+            </span>
+          </div>
         </div>
       </header>
       <RatingPanel :key="id" :summary="ratingSummary" :loading="state.ratingsLoading.has(id)" :error="state.ratingErrors.get(id)" @retry="state.loadRatings(id, true)" />
@@ -164,13 +193,52 @@ function expandCharacters(event: Event) {
         <section class="detail-section platforms-section"><h2 ref="platformsHeading" class="platforms-heading" tabindex="-1"><span ref="platformHighlight" class="platform-arrival" aria-hidden="true" />播放平台 <span class="heading-count">{{ anime.platforms.length }}</span></h2><div v-if="anime.platforms.length" class="platform-list"><a v-for="platform in anime.platforms" :key="`${platform.name}:${platform.url}:${platform.regions.join(',')}`" :href="platform.url" target="_blank" rel="noopener noreferrer"><span><strong>{{ platform.name }}</strong><small>{{ platform.regions.length ? `地区：${platform.regions.join(' / ')}` : '地区以平台为准' }}</small></span><Icon name="external" :size="16" /></a></div><p v-else class="muted">暂无播放平台信息，可以去官网看看。</p></section>
         </aside>
         <section class="detail-section credits-section" aria-label="制作与角色配音">
-          <div class="credit-columns"><section><h2>制作阵容</h2><dl v-if="staff.length" class="staff-list"><div v-for="entry in staff" :key="entry.role"><dt>{{ entry.role }}</dt><dd>{{ entry.names.join('、') }}</dd></div></dl><p v-else class="muted">{{ state.creditsLoading.has(id) ? '加载中…' : '暂无制作人员信息' }}</p></section>
-            <section><h2>主要角色与 CV <span v-if="cast.length" class="heading-count">{{ cast.length }}</span></h2><ul v-if="cast.length" class="cast-list"><li v-for="character in cast.slice(0, 8)" :key="character.id"><span class="cast-character"><a :href="`https://bgm.tv/character/${character.id}`" :title="character.originalName" target="_blank" rel="noopener noreferrer">{{ character.name }}</a><small>{{ character.relation }}</small></span><span class="cast-actors"><template v-for="(actor, index) in character.actors" :key="actor.id"><span v-if="index"> / </span><a :href="`https://bgm.tv/person/${actor.id}`" target="_blank" rel="noopener noreferrer">{{ actor.name }}</a></template><span v-if="!character.actors.length" class="muted">CV 未知</span></span></li></ul>
-              <details v-if="cast.length > 8" :key="`cast-${id}`" class="more-cast" @toggle="expandCharacters"><summary @click="markDisclosureInput">展开其余 {{ cast.length - 8 }} 名角色</summary><ul class="cast-list"><li v-for="character in cast.slice(8)" :key="character.id"><span class="cast-character"><a :href="`https://bgm.tv/character/${character.id}`" :title="character.originalName" target="_blank" rel="noopener noreferrer">{{ character.name }}</a><small>{{ character.relation }}</small></span><span class="cast-actors"><template v-for="(actor, index) in character.actors" :key="actor.id"><span v-if="index"> / </span><a :href="`https://bgm.tv/person/${actor.id}`" target="_blank" rel="noopener noreferrer">{{ actor.name }}</a></template><span v-if="!character.actors.length" class="muted">CV 未知</span></span></li></ul></details>
+          <div class="credit-columns">
+            <section>
+              <h2>制作阵容</h2>
+              <dl v-if="staff.length" class="staff-list">
+                <div v-for="entry in staff" :key="entry.role">
+                  <dt>{{ entry.role }}</dt>
+                  <dd>
+                    <span v-for="(name, index) in entry.names" :key="index" class="staff-person">
+                      <button v-if="entry.links?.[index]" type="button" data-discover
+                        :title="'查看' + name + '的' + entry.role + '作品'" @click="discover(entry.links[index]!)">{{ entry.links[index]!.label }}</button>
+                      <template v-else>{{ name }}</template>
+                      <span v-if="index < entry.names.length - 1" class="staff-separator">、</span>
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <p v-else class="muted">{{ state.creditsLoading.has(id) ? '加载中…' : '暂无制作人员信息' }}</p>
+            </section>
+            <section>
+              <h2>主要角色与 CV <span v-if="cast.length" class="heading-count">{{ cast.length }}</span></h2>
+              <CastList v-if="cast.length" :cast="cast.slice(0, 8)" @discover="discover" />
+              <details v-if="cast.length > 8" :key="`cast-${id}`" class="more-cast" :open="allCharacters" @toggle="expandCharacters">
+                <summary @click="markDisclosureInput">展开其余 {{ cast.length - 8 }} 名角色</summary>
+                <CastList :cast="cast.slice(8)" @discover="discover" />
+              </details>
               <p v-if="!cast.length" class="muted">{{ state.creditsLoading.has(id) ? '加载中…' : '暂无角色与配音信息' }}</p>
-              <p v-if="state.characterNamesLoading.has(id)" class="muted small">正在加载中文角色名…</p><div v-if="state.characterNameErrors.get(id)" class="inline-error"><p>{{ state.characterNameErrors.get(id) }}</p><button class="text-button" aria-label="重试加载中文角色名" :disabled="state.characterNamesLoading.has(id)" @click="state.loadCharacterNames(id, allCharacters)">重试</button></div>
+              <p v-if="state.characterNamesLoading.has(id)" class="muted small">正在加载中文角色名…</p><div v-if="state.characterNameErrors.get(id) && state.characterNameErrors.get(id) !== credits?.sources.cast.error" class="inline-error"><p>{{ state.characterNameErrors.get(id) }}</p><button class="text-button" aria-label="重试加载中文角色名" :disabled="state.characterNamesLoading.has(id)" @click="state.loadCharacterNames(id, allCharacters)">重试</button></div>
             </section></div>
           <div v-if="creditsError" class="inline-error"><p>{{ creditsError }}</p><button class="text-button" aria-label="重试加载制作与配音信息" :disabled="state.creditsLoading.has(id)" @click="state.loadCredits(id, true)">重试</button></div>
+        </section>
+        <section v-if="series.length > 1" class="detail-section detail-series" aria-label="系列作品">
+          <h2>系列作品<span class="heading-count">{{ series.length }}</span></h2>
+          <ol>
+            <li v-for="item in visibleSeries" :key="item.id">
+              <component :is="item.id === anime.id ? 'div' : 'a'" :href="item.id === anime.id ? undefined : '#/anime/' + item.id"
+                :aria-current="item.id === anime.id ? 'page' : undefined" class="series-item">
+                <span>{{ seasonLabel(item.season) }}</span>
+                <strong>{{ item.title }}</strong>
+                <small v-if="item.id === anime.id">当前作品</small>
+                <small v-else>{{ item.relation }}<Icon name="chevron" :size="13" /></small>
+              </component>
+            </li>
+          </ol>
+          <button v-if="series.length > 5" type="button" class="text-button" :aria-expanded="showSeries" @click="showSeries = !showSeries">
+            {{ showSeries ? '收起系列' : '查看全部 ' + series.length + ' 部' }}
+          </button>
         </section>
         <p class="detail-source"><a :href="anime.sourceUrl" target="_blank" rel="noopener noreferrer">查看数据来源</a></p>
       </div></div>

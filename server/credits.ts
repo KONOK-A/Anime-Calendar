@@ -9,9 +9,13 @@ const roles: Record<string, string> = {
   人物设定: '动画人设', 角色设计: '动画人设', 动画人设: '动画人设', キャラクターデザイン: '动画人设',
   音乐: '音乐', 音楽: '音乐', 音响监督: '音响监督', 音響監督: '音响监督', 美术监督: '美术监督', 美術監督: '美术监督',
   色彩设计: '色彩设计', 色彩設計: '色彩设计', 摄影监督: '摄影监督', 撮影監督: '摄影监督', 剪辑: '剪辑', 編集: '剪辑',
-  动画制作: '动画制作', アニメーション制作: '动画制作',
+  动画制片人: '动画制片人', アニメーションプロデューサー: '动画制片人',
+  制片人: '制片人', プロデューサー: '制片人', 动画制作: '动画制作', アニメーション制作: '动画制作',
 };
-const order = ['原作', '总导演', '导演', '副导演', '系列监督', '系列构成', '编剧', '人设原案', '动画人设', '音乐', '音响监督', '美术监督', '色彩设计', '摄影监督', '剪辑', '动画制作'];
+const order = ['原作', '总导演', '导演', '副导演', '系列监督', '系列构成', '编剧', '人设原案', '动画人设', '音乐', '音响监督', '美术监督', '色彩设计', '摄影监督', '剪辑', '动画制片人', '制片人', '动画制作'];
+export function staffOrder(a: StaffCredit, b: StaffCredit) {
+  return order.indexOf(a.role) - order.indexOf(b.role);
+}
 export function normalizeCharacterName(value: unknown, id: number): CharacterName {
   if (!isRecord(value) || value.id !== id || typeof value.name !== 'string' || !value.name.trim()) throw new Error('角色详情响应无效');
   const infobox = Array.isArray(value.infobox) ? value.infobox.filter(isRecord) : [];
@@ -24,13 +28,21 @@ export function normalizeCharacterName(value: unknown, id: number): CharacterNam
   return { id, name: chinese || (typeof value.name_cn === 'string' ? value.name_cn.trim() : '') || value.name.trim(), originalName: value.name.trim() };
 }
 function grouped(entries: StaffCredit[]): StaffCredit[] {
-  const result = new Map<string, Set<string>>();
+  const result = new Map<string, Map<number | string, string>>();
   for (const entry of entries) {
-    const names = result.get(entry.role) ?? new Set<string>();
-    entry.names.map(name => name.trim()).filter(Boolean).forEach(name => names.add(name));
+    const names = result.get(entry.role) ?? new Map<number | string, string>();
+    entry.names.forEach((value, index) => {
+      const name = value.trim(), key = entry.personIds?.[index] ?? name;
+      if (name && !names.has(key)) names.set(key, name);
+    });
     if (names.size) result.set(entry.role, names);
   }
-  return [...result].map(([role, names]) => ({ role, names: [...names] })).sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+  return [...result].map(([role, group]) => {
+    const entry: StaffCredit = { role, names: [...group.values()] };
+    const ids = [...group.keys()].map(key => typeof key === 'number' ? key : null);
+    if (ids.some(id => id !== null)) entry.personIds = ids;
+    return entry;
+  }).sort(staffOrder);
 }
 export function infoboxStaff(value: unknown): StaffCredit[] {
   if (!Array.isArray(value)) return [];
@@ -43,7 +55,9 @@ export function infoboxStaff(value: unknown): StaffCredit[] {
 export function normalizeStaff(value: unknown): StaffCredit[] {
   if (!Array.isArray(value) || !value.every(entry => isRecord(entry) && typeof entry.name === 'string' && typeof entry.relation === 'string')) throw new Error('制作人员响应格式无效');
   return grouped(value.flatMap(entry => {
-    const role = Object.hasOwn(roles, entry.relation) ? roles[entry.relation] : undefined; return role ? [{ role, names: [entry.name] }] : [];
+    const role = Object.hasOwn(roles, entry.relation) ? roles[entry.relation] : undefined;
+    const id = Number.isSafeInteger(entry.id) && entry.id > 0 ? entry.id : null;
+    return role ? [{ role, names: [entry.name], personIds: [id] }] : [];
   }));
 }
 export function normalizeCast(value: unknown): CastCredit[] {

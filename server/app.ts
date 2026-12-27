@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { catalogIds, catalogRevision, catalogScope, catalogTimeEpoch, projectCatalog } from './catalog-view.js';
 import { searchCatalog } from './catalog-search.js';
+import { parseDiscoveryQuery } from './discovery.js';
 import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search.js';
 import { PosterError } from './posters.js';
 import { UpstreamError } from './upstream.js';
@@ -37,7 +38,24 @@ export function createApp(service: AnimeService, staticDirectory: string, option
   });
   app.use(express.json({ limit: '8kb' }));
   app.get('/api/status', (_req, res) => res.json(service.status()));
+  app.get('/api/catalog/discovery', (req, res) => {
+    const season = req.query.season;
+    if (typeof season !== 'string' || !/^\d{4}-[1-4]$/.test(season)) {
+      res.status(400).json({ error: '季度参数无效。' }); return;
+    }
+    const result = service.seasonDiscovery(season);
+    res.status(result ? 200 : 503).json(result ?? { error: '番剧数据还在准备中，请稍后再试。' });
+  });
   app.get('/api/catalog/search', (req, res) => {
+    if (req.query.discover !== undefined) {
+      let query;
+      try { query = parseDiscoveryQuery(req.query); }
+      catch { res.status(400).json({ error: '搜索条件无效。' }); return; }
+      const result = service.searchDiscovery(query);
+      if (!result) { res.status(503).json({ error: '番剧数据还在准备中，请稍后再试。' }); return; }
+      res.json(result);
+      return;
+    }
     const { q, page = '1' } = req.query;
     if (typeof q !== 'string' || !q.trim() || q.length > SEARCH_QUERY_LIMIT || typeof page !== 'string' || !/^[1-9]\d{0,4}$/.test(page)) {
       res.status(400).json({ error: '搜索关键词或页码无效。' }); return;

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
-import type { AnimeRating } from '../shared/types.js';
-import { expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import type { Anime, AnimeRating } from '../shared/types.js';
+import { meanRating, expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
@@ -45,6 +45,38 @@ export class MultiRatingService {
     try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
     catch { console.warn('Filmarks 冷却记录读取失败。'); }
     if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
+  }
+
+  /** Search is a read-only consumer. Don't fill the interactive LRU with every title. */
+  searchScores(items: Anime[], bangumi: (item: Anime) => BangumiRatingState) {
+    const result = new Map<string, number | null>();
+    const byId = new Map(items.map(item => [item.id, item]));
+    const remote = new Map<string, SourceResult[]>();
+    const now = this.options.now().getTime();
+    for (const row of this.options.db.prepare(`SELECT p.public_id,r.provider,r.score,r.votes,r.fetched_at,r.status
+      FROM ratings r JOIN external_links l ON l.provider=r.provider AND l.external_key=r.external_key
+      JOIN public_ids p ON p.anime_id=l.anime_id AND p.main=1
+      WHERE r.provider IN ('anilist','mal','filmarks') AND r.status='ready'`).iterate()) {
+      const item = byId.get(String(row.public_id));
+      if (!item) continue;
+      const spec = this.describe(item, row.provider as Spec['provider']);
+      if (!('parse' in spec)) continue;
+      const source = this.states.get(keyFor(spec))?.source ?? { provider: spec.provider, maxScore: spec.maxScore,
+        url: spec.link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
+      if (!validProviderRating(source)) continue;
+      const list = remote.get(item.id) ?? [];
+      list.push({ source, revalidating: false });
+      remote.set(item.id, list);
+    }
+    for (const item of items) {
+      const sources = remote.get(item.id);
+      // Match the card provider order even at a decimal rounding boundary.
+      sources?.sort((a, b) => providers.indexOf(a.source.provider as Spec['provider']) - providers.indexOf(b.source.provider as Spec['provider']));
+      const bgm = bangumi(item);
+      result.set(item.id, sources ? expireFilmarks(this.combine(item, bgm, sources), now).score
+        : bgm.rating ? meanRating([bgm.rating.score]) : null);
+    }
+    return result;
   }
 
   /** Populate cold keys only. Reads never schedule remote work or reset an in-flight retry. */

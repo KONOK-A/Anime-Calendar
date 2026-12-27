@@ -41,11 +41,14 @@ export function validProviderRating(value: unknown): value is ProviderRating {
     (value.expired === undefined || value.expired === true && provider === 'filmarks' && value.status === 'unavailable' && value.votes === null && value.fetchedAt === null) &&
     (value.error === undefined || value.error === null || typeof value.error === 'string');
 }
+export function meanRating(scores: number[]) {
+  return scores.length ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length + Number.EPSILON) * 10) / 10 : null;
+}
 export function summarizeRatings(sources: ProviderRating[], fetchedAt?: string | null, revalidating = false): RatingSummary {
   const seen = new Set<RatingProvider>(), scores: number[] = [];
   for (const source of sources) if (!seen.has(source.provider) && validProviderRating(source) && source.status === 'ready') { seen.add(source.provider); scores.push(source.score! * 10 / source.maxScore); }
   const dates = sources.flatMap(source => source.fetchedAt && Number.isFinite(Date.parse(source.fetchedAt)) ? [source.fetchedAt] : []).sort((a, b) => Date.parse(a) - Date.parse(b));
-  return { score: scores.length ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length + Number.EPSILON) * 10) / 10 : null, count: scores.length, sources, fetchedAt: fetchedAt === undefined ? dates[0] ?? null : fetchedAt, ...(revalidating ? { revalidating: true } : {}) };
+  return { score: meanRating(scores), count: scores.length, sources, fetchedAt: fetchedAt === undefined ? dates[0] ?? null : fetchedAt, ...(revalidating ? { revalidating: true } : {}) };
 }
 // Recompute at read time. A failed refresh or a fresh score from another site
 // must never extend the lifetime of a Filmarks observation.

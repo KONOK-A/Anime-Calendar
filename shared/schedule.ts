@@ -16,8 +16,18 @@ export function dateKey(iso: string, zone: Timezone): string {
   return dayFormat.get(zone)!.format(new Date(iso));
 }
 
+// A later catalog addition to a streaming service is not the show's debut.
+// Keep explicit schedules and early streaming dates, including timezone shifts.
+export function networkPremiere(item: Anime): string | undefined {
+  const airing = item.networkAiring;
+  if (!airing?.begin || isMemberAdvance(airing)) return;
+  if (!item.scheduleSource && !airing.note && item.begin &&
+      Date.parse(airing.begin) - Date.parse(item.begin) > 30 * DAY) return;
+  return airing.begin;
+}
+
 export function premiereDate(item: Anime, zone: Timezone): string {
-  for (const date of [!isMemberAdvance(item.networkAiring) && item.networkAiring?.begin, item.begin]) {
+  for (const date of [networkPremiere(item), item.begin]) {
     if (!date || !Number.isFinite(Date.parse(date))) continue;
     if (/^\d{4}-\d\d-\d\d$/.test(date)) {
       if (new Date(date).toISOString().startsWith(date)) return date;
@@ -43,7 +53,7 @@ export function getAiringStatus(item: Anime, snapshot: CatalogSnapshot, now: str
     if (!item.resumeAt) return !item.resumeDate || dateKey(now, 'Asia/Tokyo') < item.resumeDate ? 'paused' : 'unknown';
     if (at < Date.parse(item.resumeAt)) return 'paused';
   }
-  const start = (!isMemberAdvance(item.networkAiring) && item.networkAiring?.begin) || item.begin;
+  const start = networkPremiere(item) || item.begin;
   const first = Date.parse(/^\d{4}-\d\d-\d\d$/.test(start) ? start + 'T00:00:00+08:00' : start);
   if (first > at) return 'upcoming';
   if (isMemberAdvance(item.networkAiring)) return 'unknown';

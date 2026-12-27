@@ -31,8 +31,8 @@ describe('制作与角色配音资料', () => {
       { id: 4, name: '单集原画人员', relation: '原画', type: 1 },
       { id: 5, name: '无效岗位人员', relation: '__proto__', type: 1 },
     ])).toEqual([
-      { role: '导演', names: ['导演甲'] }, { role: '编剧', names: ['编剧乙'] },
-      { role: '人设原案', names: ['导演甲'] }, { role: '动画制作', names: ['制作公司'] },
+      { role: '导演', names: ['导演甲'], personIds: [1] }, { role: '编剧', names: ['编剧乙'], personIds: [2] },
+      { role: '人设原案', names: ['导演甲'], personIds: [1] }, { role: '动画制作', names: ['制作公司'], personIds: [3] },
     ]);
   });
   it('关联人员优先同职责，条目补充其未收录的职责，避免重复罗列', () => {

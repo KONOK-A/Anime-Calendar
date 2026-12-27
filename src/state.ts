@@ -1,6 +1,7 @@
 import { computed, inject, onUnmounted, reactive, ref, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
 import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, CharacterNames, Timezone } from '../shared/types';
-import type { CatalogSearchItem, CatalogSearchResult } from '../shared/catalog-search';
+import { SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search';
+import { discoveryParams, type DiscoveryQuery, type DiscoveryResult, type SeasonDiscovery } from '../shared/discovery';
 import { getAiringStatus, seasonFrom } from '../shared/schedule';
 import { exportBackup, FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
 import { useTheme } from './theme';
@@ -31,10 +32,12 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw Object.assign(new Error(value.error ?? `服务暂时不可用（${response.status}）`), { statusCode: response.status });
   return value as T;
 }
+type SearchPage = DiscoveryResult & { hiddenSaved?: number };
+
 export function createAppState() {
   const catalog = ref<CatalogSnapshot | null>(null), status = ref<AppStatus | null>(null), loading = ref(true);
   const seasons = ref<CatalogView['seasons']>([]), missingIds = ref<string[]>([]), unresolvedIds = ref<string[]>([]), viewError = ref<string | null>(null);
-  const lastCatalogSearch = shallowRef<{ query: string; requestedPage: number; result: CatalogSearchResult }>();
+  const lastCatalogSearch = shallowRef<{ key: string; requestedPage: number; result: SearchPage }>();
   const notice = ref<{ text: string; kind: 'info' | 'error'; action?: NoticeAction } | null>(null);
   const appearance = useTheme(text => notify(text));
   const browse = useBrowseState(text => notify(text));
@@ -390,6 +393,35 @@ export function createAppState() {
   }
   async function initialize(route = window.location.hash || '#/weekly') { await loadPage(route); }
   async function retryView() { await loadPage(currentRoute, true); }
+  async function loadSearchYears(signal: AbortSignal) {
+    if (seasons.value.length) return;
+    const data = await json<CatalogView>('/api/catalog/items?ids=', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    if (!signal.aborted && !seasons.value.length) seasons.value = data.seasons;
+  }
+  function seasonDiscovery(season: string, signal: AbortSignal) {
+    return json<SeasonDiscovery>(`/api/catalog/discovery?season=${season}`,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+  }
+  async function searchDiscovery(query: DiscoveryQuery, signal: AbortSignal, hideSaved = false, countOnly = false) {
+    const get = (params: DiscoveryQuery) => json<DiscoveryResult>(`/api/catalog/search?${discoveryParams(params)}`,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    if (!hideSaved) return get(query);
+    // Keep private membership in the browser. Only hydrate visible, non-saved public IDs.
+    const saved = new Set(favorites.value);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { ids, ...matches } = await get({ ...query, idsOnly: true });
+      const visible = (ids ?? []).filter(id => !saved.has(id));
+      const result: SearchPage = { ...matches, total: visible.length, hiddenSaved: matches.total - visible.length };
+      result.page = Math.max(1, Math.min(query.page ?? 1, Math.ceil(result.total / SEARCH_PAGE_SIZE)));
+      const start = (result.page - 1) * SEARCH_PAGE_SIZE;
+      const pick = visible.slice(start, start + SEARCH_PAGE_SIZE);
+      if (!pick.length || countOnly) return result;
+      result.items = (await get({ ...query, pick })).items;
+      if (result.items.length === pick.length && result.items.every((item, i) => item.id === pick[i])) return result;
+      // A new publication may have landed between the two local reads.
+    }
+    throw Error('目录已变化，请重试');
+  }
   function searchCatalog(query: string, page: number, signal: AbortSignal) {
     const params = new URLSearchParams({ q: query, page: String(page) });
     return json<CatalogSearchResult>(`/api/catalog/search?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
@@ -565,7 +597,9 @@ export function createAppState() {
     characterNameErrors.delete(id);
     const tasks: Promise<void>[] = [], count = all ? current.cast.length : Math.min(8, current.cast.length);
     for (let offset = 0; offset < count; offset += 8) {
-      const ids = current.cast.slice(offset, offset + 8).map(character => character.id).join(',');
+      const group = current.cast.slice(offset, offset + 8);
+      if (group.every(character => character.linked && character.originalName)) continue;
+      const ids = group.map(character => character.id).join(',');
       const key = `${id}:${offset}:${ids}`;
       if (Date.now() - (namedPages.get(key) ?? 0) < 24 * 3_600_000) continue;
       const pending = pendingNames.get(key); if (pending) { tasks.push(pending); continue; }
@@ -574,7 +608,7 @@ export function createAppState() {
       const apply = (result: CharacterNames) => {
         if (disposed || controller.signal.aborted) return;
         const names = new Map(result.names.map(name => [name.id, name]));
-        const latest = credits.get(id); if (latest) latest.cast = latest.cast.map(character => { const name = names.get(character.id); return name ? { ...character, name: name.name, originalName: name.originalName } : character; });
+        const latest = credits.get(id); if (latest) latest.cast = latest.cast.map(character => { const name = names.get(character.id); return name && (!character.originalName || !result.error) ? { ...character, name: name.name, originalName: name.originalName } : character; });
         if (result.error) characterNameErrors.set(id, result.error); else if (result.revalidating !== true) namedPages.set(key, Date.now());
       };
       const task = (async () => {
@@ -641,7 +675,7 @@ export function createAppState() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
     const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return { catalog, status, seasons, searchCatalog, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return { catalog, status, seasons, searchCatalog, searchDiscovery, seasonDiscovery, loadSearchYears, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');

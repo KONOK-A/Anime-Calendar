@@ -59,20 +59,24 @@ test('桌面光照固定画面，指针穿过卡片不移动插画或海报', as
   const frames = await pixels();
   expect(frames).toHaveLength(3);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  // Animation.ready resolves before the compositor necessarily presents the
-  // paused frame. Require two identical renders before moving the pointer.
-  let before = await surface.screenshot();
-  await expect.poll(async () => {
-    const next = await surface.screenshot();
-    const stable = next.equals(before);
-    before = next;
-    return stable;
-  }).toBe(true);
+  // Even with the pointer still, the compositor can present a transient
+  // frame. Stabilize each sample independently before comparing the pair.
+  async function stableExposure() {
+    let frame = await surface.screenshot();
+    await expect.poll(async () => {
+      const next = await surface.screenshot();
+      const stable = next.equals(frame);
+      frame = next;
+      return stable;
+    }).toBe(true);
+    return frame;
+  }
+  const before = await stableExposure();
   await page.mouse.move(box.x + box.width * .69, box.y + box.height * .63, { steps: 12 });
   await expect(hero.locator('.frame-poster-image')).toHaveCSS('transform', 'none');
   await expect(hero).not.toHaveAttribute('data-pointer', 'active');
   expect((await pixels()).every((frame, i) => frame === frames[i])).toBe(true);
-  const after = await surface.screenshot();
+  const after = await stableExposure();
   if (!after.equals(before)) {
     await test.info().attach('before', { body: before, contentType: 'image/png' });
     await test.info().attach('after', { body: after, contentType: 'image/png' });

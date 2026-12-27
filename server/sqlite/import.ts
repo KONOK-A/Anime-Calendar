@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import { prepareDiscovery } from './discovery.js';
 import { writePublication } from './publication.js';
 import { AnimeService } from '../service.js';
 import { readCatalog, registerAlias } from './catalog.js';
@@ -24,9 +25,10 @@ export async function importLocalCatalog(directory: string, overridesPath: strin
   const cached = await loadResources(directory, local.snapshot, local.archive, local.previews, at);
   const db = openDatabase(path);
   try {
+    const discovery = await prepareDiscovery(db, local.archive, local.snapshot);
     return transaction(db, () => {
       for (const [alias, primary] of options.confirmedAliases ?? []) registerAlias(db, primary, alias);
-      const { expected } = writePublication(db, local, at, cached);
+      const { expected } = writePublication(db, local, at, cached, discovery);
       checkDatabase(db);
       const actual = readCatalog(db);
       if (!isDeepStrictEqual(actual, JSON.parse(JSON.stringify(expected)))) {

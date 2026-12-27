@@ -1,4 +1,5 @@
-import type { Anime, AnimeDetail, Overrides } from '../shared/types.js';
+import type { Anime, AnimeDetail, CatalogSnapshot } from '../shared/types.js';
+import { getAiringStatus } from '../shared/schedule.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { bangumiRating, coverVariants } from './bangumi-preview.js';
 import { infoboxStaff } from './credits.js';
@@ -18,9 +19,12 @@ export function metadata(input: unknown, id: number): Metadata {
     episodes, rating, staff: infoboxStaff(input.infobox), tags: tags.map(tag => tag.name).slice(0, 12), adaptation: adaptationFromTags(tags.map(tag => ({ name: tag.name, count: typeof tag.count === 'number' ? tag.count : undefined }))) };
 }
 
-export function isHistorical(item: Anime, date: string, publishedAt: string, activeIds: readonly string[], overrides: Overrides) {
+export function isHistorical(item: Anime, date: string, publishedAt: string, snapshot: CatalogSnapshot, now: Date) {
+  if (!date || !publishedAt || item.resumeDate !== undefined || snapshot.activeIds.includes(item.id)
+    || snapshot.overrides.active.some(a => a.animeId === item.id && a.active)) return false;
+  // Preserve older catalogs that don't specify end dates. In the current
+  // year require a confirmed end, including network dates and exceptions.
   const year = publishedAt.slice(0, 4);
-  return !!date && date.slice(0, 4) < year && item.season.slice(0, 4) < year
-    && !activeIds.includes(item.id) && item.resumeDate === undefined
-    && !overrides.active.some(a => a.animeId === item.id && a.active);
+  if (date.slice(0, 4) < year && item.season.slice(0, 4) < year) return true;
+  return date <= publishedAt.slice(0, 10) && getAiringStatus(item, snapshot, now.toISOString()) === 'ended';
 }

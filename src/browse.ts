@@ -1,6 +1,8 @@
 import { reactive, watch } from 'vue';
 import type { SeasonSort } from './season-sort';
 import { WATCH_STATUSES, type WatchStatus } from './watchlist/model';
+import { isDiscoveryTag, type DiscoveryTag } from '../shared/discovery';
+import { restoreCriteria, type SearchCriteria } from './discovery';
 import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search';
 
 export const WATCHLIST_PAGE_SIZE = 12;
@@ -9,6 +11,8 @@ export interface SeasonBrowse { query: string; type: '' | 'tv' | 'web'; page: nu
   airing?: '' | 'upcoming' | 'airing' | 'paused' | 'ended' | 'unknown';
   adaptation?: '' | import('../shared/adaptation').Adaptation;
   hideSaved?: boolean;
+  tags?: DiscoveryTag[];
+  studios?: number[];
 }
 export interface WatchBrowse {
   section: 'plan' | 'all' | 'inbox' | 'lists' | 'archive';
@@ -23,7 +27,7 @@ interface BrowseState {
   version: 1;
   weekly: { selectedDay: string; onlyFavorites: boolean; horizontalScroll?: Record<string, number> };
   seasons: Record<string, SeasonBrowse>;
-  search: { query: string; page: number };
+  search: { query: string; page: number; criteria?: SearchCriteria };
   watchlist: WatchBrowse;
   scroll: Record<string, number>;
   searchFrom?: string;
@@ -42,6 +46,7 @@ export function useBrowseState(notify: (text: string) => void) {
       state.weekly.onlyFavorites = saved.weekly?.onlyFavorites === true;
       if (typeof saved.search?.query === 'string') state.search.query = saved.search.query.slice(0, SEARCH_QUERY_LIMIT);
       if (Number.isSafeInteger(saved.search?.page) && saved.search.page > 0 && saved.search.page <= 99_999) state.search.page = saved.search.page;
+      state.search.criteria = restoreCriteria(saved.search?.criteria);
       const watchlist = saved.watchlist as Partial<WatchBrowse> | undefined;
       if (watchlist && typeof watchlist === 'object') {
         if (watchlist.section && ['plan', 'all', 'inbox', 'lists', 'archive'].includes(watchlist.section)) state.watchlist.section = watchlist.section;
@@ -55,7 +60,7 @@ export function useBrowseState(notify: (text: string) => void) {
       for (const [view, position] of Object.entries(saved.weekly?.horizontalScroll ?? {})) {
         if (/^(Asia\/Shanghai|Asia\/Tokyo)\|\d{4}-\d{2}-\d{2}\|rows\|(all|favorites)$/.test(view) && typeof position === 'number' && Number.isFinite(position) && position >= 0) (state.weekly.horizontalScroll ??= {})[view] = position;
       }
-      if (typeof saved.searchFrom === 'string' && isListRoute(saved.searchFrom) && saved.searchFrom !== '#/search') state.searchFrom = saved.searchFrom;
+      if (typeof saved.searchFrom === 'string' && (isListRoute(saved.searchFrom) || /^#\/anime\/(bgm:\d+|bd:[\w-]+)$/.test(saved.searchFrom)) && saved.searchFrom !== '#/search') state.searchFrom = saved.searchFrom;
       if (typeof saved.detailFrom === 'string' && isListRoute(saved.detailFrom)) state.detailFrom = saved.detailFrom;
       if (typeof saved.lastSeason === 'string' && saved.lastSeason.startsWith('#/season') && isListRoute(saved.lastSeason)) state.lastSeason = saved.lastSeason;
       for (const [route, position] of Object.entries(saved.scroll ?? {})) if (isListRoute(route) && typeof position === 'number' && Number.isFinite(position) && position >= 0) state.scroll[route] = position;
@@ -66,6 +71,8 @@ export function useBrowseState(notify: (text: string) => void) {
           airing: value.airing && ['upcoming','airing','paused','ended','unknown'].includes(value.airing) ? value.airing : '',
           adaptation: value.adaptation && ['漫改','小说改','原创','游戏改'].includes(value.adaptation) ? value.adaptation : '',
           hideSaved: value.hideSaved === true,
+          tags: Array.isArray(value.tags) ? value.tags.filter(isDiscoveryTag) : [],
+          studios: Array.isArray(value.studios) ? value.studios.filter(Number.isSafeInteger) : [],
         };
       }
     }

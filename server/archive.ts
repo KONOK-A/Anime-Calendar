@@ -1,3 +1,4 @@
+import { discoveryVersion, validateDiscovery, type DiscoveryArchive } from './discovery-archive.js';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -24,7 +25,7 @@ export interface ArchiveRow {
   tags: string[];
   include: boolean;
 }
-export interface ArchiveData { version: 1; digest: string; publishedAt: string; rows: ArchiveRow[] }
+export interface ArchiveData { version: 1; digest: string; publishedAt: string; rows: ArchiveRow[]; discovery?: DiscoveryArchive }
 
 const strings = (a: unknown) => Array.isArray(a) && a.every(s => typeof s === 'string');
 const unpack = promisify(gunzip);
@@ -44,7 +45,8 @@ export function validateArchive(raw: unknown): ArchiveData {
     }
     seen.add(r.id);
   }
-  return { version: 1, digest: raw.digest, publishedAt: raw.publishedAt, rows: raw.rows };
+  return { version: 1, digest: raw.digest, publishedAt: raw.publishedAt, rows: raw.rows,
+    ...(raw.discovery !== undefined && { discovery: validateDiscovery(raw.discovery) }) };
 }
 
 export async function readArchive(path: string) {
@@ -57,6 +59,9 @@ export async function readArchive(path: string) {
 export class ArchiveIndex {
   private rows = new Map<number, ArchiveRow>();
   private modified = -1;
+  private discoveryPath?: string;
+  // Kept only until the service has a usable SQLite projection.
+  discovery?: DiscoveryArchive;
   partial = false;
   publishedAt = '';
   digest = '';
@@ -69,6 +74,8 @@ export class ArchiveIndex {
     this.publishedAt = data.publishedAt;
     this.digest = data.digest;
     this.partial = true;
+    this.discoveryPath = undefined;
+    this.discovery = undefined;
     this.warning = '历史资料索引暂不可用，沿用已保存的历史资料。';
   }
 
@@ -82,7 +89,7 @@ export class ArchiveIndex {
       if (this.rows.size) return false;
     }
     if (this.modified === modified && !this.warning) return false;
-    let data: ArchiveData;
+    let data: ArchiveData, source = path;
     try {
       data = await readArchive(path);
       if (this.publishedAt && Date.parse(data.publishedAt) < Date.parse(this.publishedAt)) throw Error('快照过旧');
@@ -91,14 +98,27 @@ export class ArchiveIndex {
     } catch {
       this.warning = '历史资料索引异常，已保留现有目录。';
       if (this.rows.size || accepted) return false;
-      try { data = await readArchive(path + '.previous'); } catch { return false; }
+      source = path + '.previous';
+      try { data = await readArchive(source); } catch { return false; }
     }
     this.modified = modified;
     this.partial = false;
+    this.discovery = data.discovery;
+    this.discoveryPath = data.discovery ? source : undefined;
     this.publishedAt = data.publishedAt;
     this.digest = data.digest;
     this.rows = new Map(data.rows.map(r => [r.id, r]));
     return true;
+  }
+
+  get discoveryVersion() { return this.discoveryPath ? discoveryVersion : undefined; }
+
+  // A catalog remap can happen before the next weekly file arrives. Only
+  // reopen the local snapshot on a revision change, never on a search.
+  async discoveryForPublication() {
+    if (this.discovery || !this.discoveryPath) return this.discovery;
+    const data = await readArchive(this.discoveryPath).catch(() => undefined);
+    return data?.digest === this.digest ? data.discovery : undefined;
   }
 
   get(item: Anime) { return item.bangumiId ? this.rows.get(item.bangumiId) : undefined; }
