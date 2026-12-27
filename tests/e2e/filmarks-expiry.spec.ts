@@ -3,24 +3,24 @@ import type { RatingSummary } from '../../shared/scores';
 import type { CatalogSnapshot } from '../../shared/types';
 import { useCatalogFixture } from '../support/catalog-view-fixture';
 
-test('详情页跨过七天时移除 Filmarks 旧分和人数，保留链接，新评分到达后恢复', async ({ page }) => {
+for (const days of [7, 180] as const) test(`详情页跨过 ${days} 天时移除 Filmarks 旧分和人数，保留链接，新评分到达后恢复`, async ({ page }) => {
   const now = '2026-10-29T04:00:00Z', id = 'bgm:1', url = 'https://filmarks.com/animes/1/1';
   await page.clock.install({ time: new Date(now) });
   const catalog: CatalogSnapshot = await (await page.request.get('/api/catalog')).json();
   const item = catalog.items.find(row => row.id === id)!;
   item.filmarksUrl = url;
   catalog.items = [item];
-  catalog.activeIds = [id];
+  catalog.activeIds = days === 7 ? [id] : [];
   await useCatalogFixture(page, catalog);
 
   let fresh = false;
   await page.route(/\/api\/anime\/bgm(?:%3A|:)1\/ratings(?:\?.*)?$/, route => {
-    const fetchedAt = fresh ? '2026-10-29T04:01:00Z' : '2026-10-22T04:00:30Z';
+    const fetchedAt = fresh ? '2026-10-29T04:01:00Z' : new Date(Date.parse(now) - days * 86_400_000 + 30_000).toISOString();
     const summary: RatingSummary = {
       score: fresh ? 7 : 8, count: 2, fetchedAt: fresh ? now : fetchedAt,
       sources: [
         { provider: 'bangumi', maxScore: 10, score: 6, votes: 12, status: 'ready', url: item.sourceUrl, fetchedAt: now },
-        { provider: 'filmarks', maxScore: 5, score: fresh ? 4 : 5, votes: fresh ? 79 : 48, status: 'ready', url, fetchedAt },
+        { provider: 'filmarks', maxScore: 5, score: fresh ? 4 : 5, votes: fresh ? 79 : 48, status: 'ready', url, fetchedAt, ...(days !== 7 && { validDays: days }) },
       ],
     };
     return route.fulfill({ json: { ...summary, id } });

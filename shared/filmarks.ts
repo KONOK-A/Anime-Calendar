@@ -1,5 +1,23 @@
 export type FilmarksLink = { seriesId: number; seasonId: number } | { movieId: number };
 
+// Keys are the hard lifetime of an observation. Values are the normal refresh interval.
+export const filmarksRefreshDays = { 7: 1, 30: 7, 90: 30, 180: 60 } as const;
+export type FilmarksDays = keyof typeof filmarksRefreshDays;
+
+// Use the age at collection, so crossing an anniversary alone never revives an expired score.
+// A missing end date falls back to the premiere for refresh purposes only.
+export function filmarksValidDays(at: number, active: boolean, begin?: string, networkEnd?: string | null, broadcastEnd?: string | null): FilmarksDays {
+  const start = Date.parse(begin ?? '');
+  if (active || !Number.isFinite(start) || start >= at - 120 * 86_400_000) return 7;
+  const end = Math.max(start, Date.parse(networkEnd ?? '') || start, Date.parse(broadcastEnd ?? '') || start);
+  if (end > at) return 7;
+  const anniversary = new Date(end);
+  const year = anniversary.getUTCFullYear();
+  if (at < anniversary.setUTCFullYear(year + 1)) return 30;
+  if (at < anniversary.setUTCFullYear(year + 5)) return 90;
+  return 180;
+}
+
 // Filmarks sometimes lists a stand-alone disc or special as a movie.
 // The catalog keeps its own format; only reviewed links may bridge the two.
 export function acceptsFilmarksPage(movie: boolean, type: unknown, edition: unknown) {

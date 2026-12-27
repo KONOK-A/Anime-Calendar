@@ -158,7 +158,10 @@ export class AnimeService {
     this.store = new CacheStore(options.directory); this.now = options.now ?? (() => new Date()); this.upstream = new UpstreamClient(options.fetcher, options.observe);
     this.resources = new ResourceCache(db, this.upstream, this.now);
     this.annict = new AnnictCatalog(options.annictAccess, this.store, this.upstream);
-    this.ratingSources = new MultiRatingService({ db, upstream: this.upstream, now: this.now, ...options.ratings });
+    this.ratingSources = new MultiRatingService({
+      db, upstream: this.upstream, now: this.now, ...options.ratings,
+      isActive: id => this.published?.active.has(id) ?? false,
+    });
     this.seasonRatings = new SeasonRatingService(async id => this.localRating(id) ?? this.fetchRating(id, true), this.now, {
       initial: items => this.cachedSeasonRatings(items),
       summary: async (id, detail) => {

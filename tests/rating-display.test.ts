@@ -20,9 +20,12 @@ describe('跨页面评分展示', () => {
     const film = { ...summary.sources[2]!, fetchedAt: '2026-10-30T18:00:00Z', error: '暂时不可用' };
     const cached = ratingSourceRows({ ...summary, sources: [film] })[2]!;
     expect(cached.note).toMatch(/10月31日.*7 天/);
+    const historical = { ...film, validDays: 180 as const };
+    expect(ratingSourceRows({ ...summary, sources: [historical] })[2]!.note).toContain('180 天');
     const expired = ratingSourceRows({ ...summary, sources: [
-      { ...film, fetchedAt: null, expired: true, score: null, votes: null, status: 'unavailable' },
+      { ...historical, fetchedAt: null, expired: true, score: null, votes: null, status: 'unavailable' },
     ] })[2]!;
+    expect(expired.note).toContain('180 天');
     expect(expired).toMatchObject({ scoreLabel: '已过期', votesLabel: '未计入综合分', url: film.url });
   });
   it('等待外站队列期间可显示先到的详情分，保留其他站点状态，不覆盖已确认无分', () => {

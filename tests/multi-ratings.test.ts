@@ -16,6 +16,16 @@ describe('跨站评分摘要', () => {
     expect(expireFilmarks(summarizeRatings([{ ...film, fetchedAt: null }]), now).count).toBe(0);
     expect(validProviderRating({ ...film, expired: true })).toBe(false);
   });
+  it('历史评分在原始期限内可回退，禁止其它来源或无效期限扩大有效期', () => {
+    const film = { ...source('filmarks', 4, 5, 45), url: 'https://filmarks.com/animes/1/2', validDays: 90 as const };
+    const previous = summarizeRatings([film]);
+    const deadline = Date.parse(film.fetchedAt!) + 90 * 86_400_000;
+    const missing = summarizeRatings([{ ...film, status: 'unavailable', votes: null, score: null, fetchedAt: null }]);
+    expect(retainUnavailableRatings(missing, previous, deadline - 1)).toMatchObject({ score: 8, count: 1 });
+    expect(retainUnavailableRatings(missing, previous, deadline)).toMatchObject({ score: null, count: 0 });
+    expect(validProviderRating({ ...film, validDays: 365 })).toBe(false);
+    expect(validProviderRating({ ...source('mal', 8, 10), validDays: 90 })).toBe(false);
+  });
   it('保留同源旧分与最新重试标记，不能将失联、换绑或确认无分的数据还原', () => {
     const item = { ...source('mal', 8.6, 10, 40), url: 'https://myanimelist.net/anime/1' };
     const previous = summarizeRatings([item]);

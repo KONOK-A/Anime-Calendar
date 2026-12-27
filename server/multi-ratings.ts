@@ -1,17 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { filmarksKey, filmarksUrl, parseFilmarksUrl } from '../shared/filmarks.js';
+import { filmarksKey, filmarksRefreshDays, filmarksUrl, filmarksValidDays, parseFilmarksUrl } from '../shared/filmarks.js';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { Anime, AnimeRating } from '../shared/types.js';
-import { meanRating, expireFilmarks, FILMARKS_MAX_AGE, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { meanRating, expireFilmarks, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
-export interface RatingItem { id: string; bangumiId: number | null; externalIds?: { mal?: number; aniList?: number }; filmarksUrl?: string }
+export type RatingItem = Pick<Anime, 'id' | 'bangumiId' | 'externalIds' | 'filmarksUrl'> &
+  Partial<Pick<Anime, 'begin' | 'rule' | 'broadcastRule'>>;
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
-  db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean;
+  db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean; isActive?: (id: string) => boolean;
 }
-interface Spec extends ExternalRatingKey { url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
+interface Spec extends ExternalRatingKey { film?: RatingItem; url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean; synced?: boolean }
 type RatingRequest = 'visible' | 'season' | 'cache';
 interface Queued { spec: Spec; key: string; cached: ProviderRating | null; background: boolean; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
@@ -139,11 +140,14 @@ export class MultiRatingService {
       if (source.provider === 'bangumi') {
         if (archiveUntil) due = archiveUntil;
       } else {
-        if (source.provider === 'filmarks' && at && source.status === 'ready') expiresAt = Math.min(expiresAt, at + FILMARKS_MAX_AGE);
+        if (source.provider === 'filmarks' && at && source.status === 'ready') {
+          expiresAt = Math.min(expiresAt, at + filmarksMaxAge(source));
+          if (!source.error) due = at + filmarksRefreshDays[source.validDays ?? 7] * DAY;
+        }
         const spec = this.describe(item, source.provider);
         const state = 'parse' in spec ? this.states.get(keyFor(spec)) : undefined;
         // An unavailable provider must not suppress a different site's refresh.
-        if (state?.synced && at) due = at + FILMARKS_MAX_AGE;
+        if (state?.synced && at) due = at + filmarksMaxAge(source);
         due = Math.max(state?.needsRefresh ? 0 : due, state?.retryUntil ?? 0, this.providerFailures.get(source.provider) ?? 0);
       }
       refreshAt = Math.min(refreshAt, due);
@@ -198,9 +202,17 @@ export class MultiRatingService {
   private combine(item: RatingItem, bangumi: BangumiRatingState, sources: SourceResult[]): RatingSummary {
     const original: ProviderRating = { provider: 'bangumi', score: bangumi.rating?.score ?? null, maxScore: 10, votes: bangumi.rating?.total ?? null, url: validId(item.bangumiId) ? `https://bgm.tv/subject/${item.bangumiId}` : null, fetchedAt: bangumi.fetchedAt, status: bangumi.rating ? 'ready' : !validId(item.bangumiId) ? 'unlinked' : (bangumi.fetchFailed ?? !!bangumi.error) ? 'unavailable' : 'unrated', ...(bangumi.error ? { error: bangumi.error } : {}) };
     const checked: ProviderRating = validProviderRating(original) ? original : { provider: 'bangumi', score: null, maxScore: 10, votes: null, url: null, fetchedAt: null, status: 'unavailable', error: 'Bangumi 评分数据无效。' };
-    const summary = summarizeRatings([checked, ...sources.map(value => value.source)], undefined, !!bangumi.revalidating || sources.some(value => value.revalidating));
+    const ratings = sources.map(({ source }) => {
+      if (source.provider !== 'filmarks' || !source.fetchedAt) return source;
+      const validDays = this.filmDays(item, source.fetchedAt);
+      return validDays === 7 ? source : { ...source, validDays };
+    });
+    const summary = summarizeRatings([checked, ...ratings], undefined, !!bangumi.revalidating || sources.some(value => value.revalidating));
     const retries = sources.flatMap(value => value.retryAfterMs === undefined ? [] : [value.retryAfterMs]);
     return retries.length ? { ...summary, retryAfterMs: Math.min(...retries) } : summary;
+  }
+  private filmDays(item: RatingItem, fetchedAt: string) {
+    return filmarksValidDays(Date.parse(fetchedAt), !!this.options.isActive?.(item.id), item.begin, item.rule?.end, item.broadcastRule?.end);
   }
   private describe(item: RatingItem, provider: Spec['provider']): Spec | ProviderRating {
     const empty = (status: ProviderRating['status'], maxScore: ProviderRating['maxScore'], error?: string): ProviderRating => ({ provider, score: null, maxScore, votes: null, url: null, fetchedAt: null, status, ...(error ? { error } : {}) });
@@ -219,7 +231,7 @@ export class MultiRatingService {
     const link = parseFilmarksUrl(item.filmarksUrl);
     if (!link) return empty('unlinked', 5);
     const externalKey = filmarksKey(link), url = filmarksUrl(link);
-    return { provider, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
+    return { provider, film: item, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
   }
   private remember(key: string, state: State) {
     const previous = this.states.get(key);
@@ -270,7 +282,7 @@ export class MultiRatingService {
   private retryAfter(key: string, spec: Spec, source: ProviderRating, revalidating: boolean): number | undefined {
     if (this.closed || revalidating || source.status === 'unrated' && !source.error) return;
     const now = this.options.now().getTime();
-    if (this.isFresh(key, source) && !source.error) return;
+    if (this.isFresh(key, spec, source) && !source.error) return;
     const until = Math.max(this.states.get(key)?.retryUntil ?? 0, this.providerFailures.get(spec.provider) ?? 0);
     const remaining = Math.ceil(until - now);
     if (Number.isSafeInteger(remaining) && remaining > 0) return remaining;
@@ -293,10 +305,16 @@ export class MultiRatingService {
     this.remember(key, { ...result, retryUntil: 0 });
     return result.source;
   }
-  private isFresh(key: string, source: ProviderRating | null) {
+  private isFresh(key: string, spec: Spec, source: ProviderRating | null) {
     const state = this.states.get(key);
-    const ttl = state?.synced ? FILMARKS_MAX_AGE : DAY;
-    return !state?.needsRefresh && !!source?.fetchedAt && this.options.now().getTime() - Date.parse(source.fetchedAt) < ttl;
+    if (state?.needsRefresh || !source?.fetchedAt) return false;
+    let ttl = DAY;
+    if (spec.film && source.status === 'ready') {
+      const days = this.filmDays(spec.film, source.fetchedAt);
+      // Windows refreshes imported scores. Avoid racing it with direct page requests.
+      ttl = (state?.synced ? days : filmarksRefreshDays[days]) * DAY;
+    }
+    return this.options.now().getTime() - Date.parse(source.fetchedAt) < ttl;
   }
   private async source(item: RatingItem, provider: Spec['provider'], wait: boolean, mode: RatingRequest, deadline: number): Promise<SourceResult> {
     const described = this.describe(item, provider);
@@ -314,7 +332,7 @@ export class MultiRatingService {
         this.schedule(entry);
       }
     }
-    const fresh = this.isFresh(key, cached);
+    const fresh = this.isFresh(key, spec, cached);
     if (!task && !fresh && this.cooling(provider)) { const source = this.unavailable(spec, cached); return { source, revalidating: false, retryAfterMs: this.retryAfter(key, spec, source, false) }; }
     if (!task && !this.closed && mode !== 'cache' && !fresh && (this.states.get(key)?.retryUntil ?? 0) <= this.options.now().getTime()) {
       const limit = mode === 'season' ? SEASON_PENDING : MAX_PENDING;
@@ -363,10 +381,12 @@ export class MultiRatingService {
   // An import can commit while a request is queued or awaiting the response,
   // even when no further HTTP request has checked the SQLite data version.
   private syncedRating(key: string, spec: Spec) {
-    if (spec.provider !== 'filmarks' || this.closed) return;
+    if (!spec.film || this.closed) return;
     let row;
     try { row = this.sqlite.read(spec); } catch { return; }
-    if (!row?.synced || !row.source.fetchedAt || this.options.now().getTime() - Date.parse(row.source.fetchedAt) >= FILMARKS_MAX_AGE) return;
+    if (!row?.synced || !row.source.fetchedAt) return;
+    const age = this.options.now().getTime() - Date.parse(row.source.fetchedAt);
+    if (age >= this.filmDays(spec.film, row.source.fetchedAt) * DAY) return;
     this.remember(key, { ...row, retryUntil: 0 });
     return row.source;
   }

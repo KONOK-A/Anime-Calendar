@@ -1,4 +1,4 @@
-import { parseFilmarksUrl } from './filmarks.js';
+import { filmarksRefreshDays, parseFilmarksUrl, type FilmarksDays } from './filmarks.js';
 
 export type RatingProvider = 'bangumi' | 'mal' | 'filmarks' | 'anilist';
 /** A catalog badge is not a detail response. Times are absolute Unix milliseconds. */
@@ -12,6 +12,7 @@ export interface ProviderRating {
   provider: RatingProvider; score: number | null; maxScore: 5 | 10 | 100; votes: number | null;
   url: string | null; fetchedAt: string | null; status: 'ready' | 'unrated' | 'unlinked' | 'unavailable' | 'disabled'; error?: string | null;
   expired?: true;
+  validDays?: FilmarksDays;
 }
 export interface RatingSummary {
   score: number | null; count: number; sources: ProviderRating[]; fetchedAt: string | null;
@@ -41,6 +42,7 @@ export function validProviderRating(value: unknown): value is ProviderRating {
   return value.maxScore === scales[provider] && (value.score === null || typeof value.score === 'number' && Number.isFinite(value.score) && value.score > 0 && value.score <= scales[provider]) &&
     (value.votes === null || Number.isSafeInteger(value.votes) && Number(value.votes) >= 0) && providerUrl(provider, value.url) && instant(value.fetchedAt) &&
     ['ready', 'unrated', 'unlinked', 'unavailable', 'disabled'].includes(String(value.status)) && (value.status === 'ready' ? value.score !== null : value.score === null) &&
+    (value.validDays === undefined || provider === 'filmarks' && typeof value.validDays === 'number' && Object.hasOwn(filmarksRefreshDays, value.validDays)) &&
     (value.expired === undefined || value.expired === true && provider === 'filmarks' && value.status === 'unavailable' && value.votes === null && value.fetchedAt === null) &&
     (value.error === undefined || value.error === null || typeof value.error === 'string');
 }
@@ -55,11 +57,12 @@ export function summarizeRatings(sources: ProviderRating[], fetchedAt?: string |
 }
 // Recompute at read time. A failed refresh or a fresh score from another site
 // must never extend the lifetime of a Filmarks observation.
-export const FILMARKS_MAX_AGE = 7 * 86_400_000;
+// Responses cached before tiered refresh used seven days.
+export const filmarksMaxAge = (source: ProviderRating) => (source.validDays ?? 7) * 86_400_000;
 export function expireFilmarks<T extends RatingSummary>(summary: T, now: number): T {
   const film = summary.sources.find(row => row.provider === 'filmarks');
   if (!film || film.status !== 'ready' && film.status !== 'unrated') return summary;
-  if (film.fetchedAt && now - Date.parse(film.fetchedAt) < FILMARKS_MAX_AGE) return summary;
+  if (film.fetchedAt && now - Date.parse(film.fetchedAt) < filmarksMaxAge(film)) return summary;
   const sources = summary.sources.map((row): ProviderRating => row !== film ? row : {
     ...row, score: null, votes: null, fetchedAt: null, status: 'unavailable', expired: true,
     error: '评分已过期，暂不计入综合分。',

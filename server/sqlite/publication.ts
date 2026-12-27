@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { effectiveActiveIds } from '../../shared/schedule.js';
 import type { Anime, CatalogSnapshot } from '../../shared/types.js';
 import type { ArchiveRow } from '../archive.js';
 import { bangumiPreview, type BangumiPreview } from '../bangumi-preview.js';
@@ -49,7 +50,7 @@ export function readPublication(db: DatabaseSync, reuse?: { snapshot: CatalogSna
     const row = lookup.get(String(item.bangumiId));
     return row ? JSON.parse(String(row.payload_json)) : undefined;
   }
-  return { snapshot, warnings, byId, previews, publishedAt, archiveAt: ratingTime(publishedAt), history, archiveRevision: archive?.revision };
+  return { snapshot, warnings, byId, active: effectiveActiveIds(snapshot), previews, publishedAt, archiveAt: ratingTime(publishedAt), history, archiveRevision: archive?.revision };
 }
 export type Publication = NonNullable<ReturnType<typeof readPublication>>;
 

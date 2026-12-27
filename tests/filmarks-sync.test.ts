@@ -44,14 +44,47 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-it('只计划到期作品，旧电影每五天、在播新番每天更新，重复导入不增加写入', async () => {
+it('只计划到期作品，年内电影每七天、在播新番每天更新，重复导入不增加写入', async () => {
   expect(planFilmarks(db, now)).toEqual(expect.arrayContaining([movie, tv]));
   const rows = [observation, { ...observation, ...tv, score: 3.6 }];
   expect(importFilmarks(db, rows, now).updated).toBe(2);
   expect(importFilmarks(db, rows, now).updated).toBe(0);
   expect(planFilmarks(db, now)).toEqual([]);
   expect(planFilmarks(db, now + day)).toEqual([tv]);
-  expect(planFilmarks(db, now + 5 * day)).toEqual(expect.arrayContaining([movie, tv]));
+  expect(planFilmarks(db, now + 7 * day - 1)).toEqual([tv]);
+  expect(planFilmarks(db, now + 7 * day)).toEqual(expect.arrayContaining([movie, tv]));
+});
+
+it.each([
+  ['2024-01-01', null, 30, 90],
+  ['2017-01-01', null, 60, 180],
+  ['2017-01-01', '2026-09-30', 7, 30],
+  ['2017-01-01', '2027-01-01', 1, 7],
+] as const)('按首播 %s 和结束 %s 核对队列、导入和页面期限', async (begin, end, refresh, valid) => {
+  const id = db.prepare('SELECT anime_id FROM public_ids WHERE public_id=?').get(movie.id)!.anime_id;
+  db.prepare('UPDATE anime SET begin_raw=? WHERE id=?').run(begin, id);
+  db.prepare("UPDATE airing_rules SET ends_at=? WHERE anime_id=? AND channel='broadcast'").run(end, id);
+  const item = { ...service.item(movie.id)!, begin };
+  item.broadcastRule = { ...item.broadcastRule, end };
+  expect(importFilmarks(db, [observation], at + valid * day).updated).toBe(0);
+  expect(importFilmarks(db, [observation], at + valid * day - 1).updated).toBe(1);
+  expect(planFilmarks(db, at + refresh * day - 1)).not.toContainEqual(movie);
+  expect(planFilmarks(db, at + refresh * day)).toContainEqual(movie);
+  const upstream = new UpstreamClient(offline);
+  const scores = new MultiRatingService({ db, upstream, now: () => new Date(now) });
+  const empty = { rating: null, fetchedAt: null };
+  try {
+    now = at + valid * day - 1;
+    const summary = await scores.get(item, empty, true);
+    expect(summary.sources[2]).toMatchObject({ votes: 5875, score: 4 });
+    expect(summary.sources[2].validDays ?? 7).toBe(valid);
+    expect(scores.cardRating(item, summary)?.expiresAt).toBe(at + valid * day);
+    expect(scores.searchScores([item], () => empty).scores.get(item.id)).toBe(8);
+    expect(offline).not.toHaveBeenCalled();
+    now++;
+    expect(scores.peekKnown(item, empty).sources[2]).toMatchObject({ expired: true, votes: null, score: null });
+    expect(scores.searchScores([item], () => empty).scores.get(item.id)).toBeNull();
+  } finally { scores.close(); upstream.close(); }
 });
 
 function addBacklog() {
@@ -95,13 +128,42 @@ it('优先处理近期有详情缓存的历史作品，导入的归档数据不�
 it('首轮补齐时优先保留不同类型的名额，余量按最久未更新分配', () => {
   addBacklog();
   const films = planFilmarks(db, now).filter(target => target.key.startsWith('movies/'));
-  const old = new Date(now - 5 * day).toISOString();
+  const old = new Date(now - 60 * day).toISOString();
   importFilmarks(db, films.map(row => ({ ...row, score: 4, votes: 5, fetchedAt: old })), now);
   const first = planFilmarks(db, now).slice(0, 120);
   // Hundreds of films became due together. Don't keep allocating half of
   // every window to recently seen movies while older TV series wait.
   expect(first.filter(row => row.key.startsWith('movies/'))).toHaveLength(1);
   expect(first.some(row => row.key.startsWith('4/'))).toBe(true);
+});
+
+it('在播和即将过期的评分不会被未采集旧作挤掉，首次采集先于普通到期刷新', () => {
+  addBacklog();
+  const priority = { id: 'bgm:11998', key: '4/11998' };
+  const active = { id: 'bgm:11997', key: '4/11997' };
+  const routine = { id: 'bgm:11996', key: '4/11996' };
+  db.exec('UPDATE anime SET active=1 WHERE id=11997');
+  const row = (work: typeof movie, age: number) => ({ ...observation, ...work, fetchedAt: new Date(at - age * day).toISOString() });
+  expect(importFilmarks(db, [row(priority, 179), row(active, 2), row(routine, 60)], now).updated).toBe(3);
+  const plan = planFilmarks(db, now);
+  expect(plan.slice(0, 3)).toEqual([tv, active, priority]);
+  expect(plan.slice(0, 120)).not.toContainEqual(routine);
+  expect(plan).toContainEqual(routine);
+  expect(new Set(plan.map(r => r.id)).size).toBe(plan.length);
+});
+
+it('离开新番档的短期评分临期优先，已过期多年则不占用在播名额', () => {
+  addBacklog();
+  const stale = { id: 'bgm:11996', key: '4/11996' };
+  db.prepare("INSERT INTO ratings VALUES('filmarks',?,4,100,'ready','2019-01-02T00:00:00.000Z','filmarks-sync')").run(stale.key);
+  const recent = { id: 'bgm:11995', key: '4/11995' };
+  db.prepare('UPDATE anime SET begin_raw=? WHERE id=11995').run(new Date(now - 120 * day).toISOString());
+  const last = { ...observation, ...recent, fetchedAt: new Date(now - 5 * day).toISOString() };
+  expect(importFilmarks(db, [{ ...observation, ...tv }, last], now).updated).toBe(2);
+  const plan = planFilmarks(db, now + day);
+  expect(plan[0]).toEqual(tv);
+  expect(plan[1]).toEqual(recent);
+  expect(plan).toContainEqual(stale);
 });
 
 it('持续按四小时间隔轮换，详情积压时仍补电影和旧番，所有作品均可进入窗口', () => {
@@ -134,7 +196,8 @@ it('导入前整批校验，身份变更、过期数据和旧时间戳都不能�
     expect(() => importFilmarks(db, [observation, { ...observation, ...tv, ...invalid }], now)).toThrow();
   }
   expect(importFilmarks(db, [{ ...observation, key: tv.key }, { ...observation, id: 'bgm:900' }], now).updated).toBe(0);
-  expect(importFilmarks(db, [observation], now + 7 * day).updated).toBe(0);
+  expect(importFilmarks(db, [{ ...observation, ...tv }], now + 7 * day).updated).toBe(0);
+  expect(importFilmarks(db, [observation], now + 30 * day).updated).toBe(0);
   expect(importFilmarks(db, [observation], now).updated).toBe(1);
   expect(importFilmarks(db, [{ ...observation, score: 3.2, fetchedAt: new Date(at - 5000).toISOString() }], now).updated).toBe(0);
   expect(saved.read({ provider: 'filmarks', externalKey: movie.key, link: 'https://filmarks.com/movies/100617', maxScore: 5 })?.source)
@@ -142,7 +205,7 @@ it('导入前整批校验，身份变更、过期数据和旧时间戳都不能�
   expect(saved.filmarksCooldown()).toBe(now + day);
 });
 
-it('外部事务提交后，运行中的季度、详情和评分排序立即读取同步分，5 天内不重新请求电影页', async () => {
+it('外部事务提交后，运行中的季度、详情和评分排序立即读取同步分，同步分在有效期内不重新请求电影页', async () => {
   const server = await listenTestServer(createServer(createApp(service, directory)));
   try {
     const address = server.address();
@@ -156,10 +219,12 @@ it('外部事务提交后，运行中的季度、详情和评分排序立即读�
     expect(importFilmarks(db, [observation], now).updated).toBe(1);
     const response = await season();
     expect(response.headers.get('etag')).not.toBe(first.headers.get('etag'));
-    expect((await response.json()).cardRatings[movie.id].score).toBe(8);
+    expect((await response.json()).cardRatings[movie.id]).toMatchObject({ score: 8, expiresAt: at + 30 * day });
     expect((await detail()).sources).toContainEqual(expect.objectContaining({ provider: 'filmarks', score: 4, votes: 5875 }));
     now += 4 * day;
     expect((await detail()).sources).toContainEqual(expect.objectContaining({ provider: 'filmarks', score: 4, votes: 5875 }));
+    now += 4 * day;
+    expect((await detail()).sources).toContainEqual(expect.objectContaining({ provider: 'filmarks', score: 4, votes: 5875, validDays: 30 }));
     expect(offline.mock.calls.flat().join()).not.toContain('filmarks.com');
     const later = { ...observation, score: 4.5, votes: 6000, fetchedAt: new Date(now).toISOString() };
     importFilmarks(db, [later], now);
@@ -307,7 +372,7 @@ it('长清单每轮最多读 120 部，每 30 条提交一批，计划里重复�
   expect(send.mock.calls.map(([rows]) => rows.length)).toEqual([30, 30, 30, 30]);
 });
 
-it('电脑离线超过七天后，已同步的旧分和人数退出综合分', async () => {
+it('电脑离线七天时年内电影仍计分，三十天到期后旧分和人数退出综合分', async () => {
   importFilmarks(db, [observation], now);
   const upstream = new UpstreamClient(offline);
   const scores = new MultiRatingService({ db, upstream, now: () => new Date(now) });
@@ -316,6 +381,8 @@ it('电脑离线超过七天后，已同步的旧分和人数退出综合分', a
     const base = { rating: { score: 7.4, total: 1850, rank: null }, fetchedAt: observation.fetchedAt };
     expect((await scores.peek(item, base)).score).toBe(7.7);
     now += 7 * day;
+    expect((await scores.peek(item, base)).score).toBe(7.7);
+    now += 23 * day;
     const result = await scores.peek(item, base);
     expect(result.score).toBe(7.4);
     expect(result.sources).toContainEqual(expect.objectContaining({ provider: 'filmarks', score: null, votes: null, expired: true }));
