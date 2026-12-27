@@ -37,6 +37,10 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     next();
   });
   app.use(express.json({ limit: '8kb' }));
+  app.use(['/api/catalog', '/api/ratings', '/api/anime'], (_req, _res, next) => {
+    service.checkRatingImports();
+    next();
+  });
   app.get('/api/status', (_req, res) => res.json(service.status()));
   app.get('/api/catalog/discovery', (req, res) => {
     const season = req.query.season;

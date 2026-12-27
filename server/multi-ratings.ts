@@ -12,7 +12,7 @@ export interface MultiRatingOptions {
   db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean;
 }
 interface Spec extends ExternalRatingKey { url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
-interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean }
+interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean; synced?: boolean }
 type RatingRequest = 'visible' | 'season' | 'cache';
 interface Queued { spec: Spec; key: string; cached: ProviderRating | null; background: boolean; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
 interface SourceResult { source: ProviderRating; revalidating: boolean; retryAfterMs?: number }
@@ -41,11 +41,28 @@ export class MultiRatingService {
   private observations = 0;
   private wake?: ReturnType<typeof setTimeout>;
   private readonly sqlite: ProviderRatings;
+  private readonly dataVersion;
+  private externalVersion;
   constructor(private readonly options: MultiRatingOptions) {
     this.sqlite = new ProviderRatings(options.db);
+    this.dataVersion = options.db.prepare('PRAGMA data_version');
+    this.externalVersion = this.dataVersion.get()!.data_version;
     try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
     catch { console.warn('Filmarks 冷却记录读取失败。'); }
     if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
+  }
+
+  // SQLite changes data_version only for commits from another connection.
+  checkImports() {
+    const current = this.dataVersion.get()!.data_version;
+    if (current === this.externalVersion) return false;
+    this.externalVersion = current;
+    for (const cache of [this.states, this.missing]) {
+      for (const key of cache.keys()) if (key.startsWith('filmarks:')) cache.delete(key);
+    }
+    this.observations++;
+    this.version++;
+    return true;
   }
 
   /** Search is a read-only consumer. Don't fill the interactive LRU with every title. */
@@ -126,6 +143,7 @@ export class MultiRatingService {
         const spec = this.describe(item, source.provider);
         const state = 'parse' in spec ? this.states.get(keyFor(spec)) : undefined;
         // An unavailable provider must not suppress a different site's refresh.
+        if (state?.synced && at) due = at + FILMARKS_MAX_AGE;
         due = Math.max(state?.needsRefresh ? 0 : due, state?.retryUntil ?? 0, this.providerFailures.get(source.provider) ?? 0);
       }
       refreshAt = Math.min(refreshAt, due);
@@ -252,7 +270,7 @@ export class MultiRatingService {
   private retryAfter(key: string, spec: Spec, source: ProviderRating, revalidating: boolean): number | undefined {
     if (this.closed || revalidating || source.status === 'unrated' && !source.error) return;
     const now = this.options.now().getTime();
-    if (!this.states.get(key)?.needsRefresh && source.fetchedAt && now - Date.parse(source.fetchedAt) < DAY && !source.error) return;
+    if (this.isFresh(key, source) && !source.error) return;
     const until = Math.max(this.states.get(key)?.retryUntil ?? 0, this.providerFailures.get(spec.provider) ?? 0);
     const remaining = Math.ceil(until - now);
     if (Number.isSafeInteger(remaining) && remaining > 0) return remaining;
@@ -275,6 +293,11 @@ export class MultiRatingService {
     this.remember(key, { ...result, retryUntil: 0 });
     return result.source;
   }
+  private isFresh(key: string, source: ProviderRating | null) {
+    const state = this.states.get(key);
+    const ttl = state?.synced ? FILMARKS_MAX_AGE : DAY;
+    return !state?.needsRefresh && !!source?.fetchedAt && this.options.now().getTime() - Date.parse(source.fetchedAt) < ttl;
+  }
   private async source(item: RatingItem, provider: Spec['provider'], wait: boolean, mode: RatingRequest, deadline: number): Promise<SourceResult> {
     const described = this.describe(item, provider);
     if (!('parse' in described)) return { source: described, revalidating: false };
@@ -291,7 +314,7 @@ export class MultiRatingService {
         this.schedule(entry);
       }
     }
-    const fresh = !this.states.get(key)?.needsRefresh && !!cached?.fetchedAt && this.options.now().getTime() - Date.parse(cached.fetchedAt) < DAY;
+    const fresh = this.isFresh(key, cached);
     if (!task && !fresh && this.cooling(provider)) { const source = this.unavailable(spec, cached); return { source, revalidating: false, retryAfterMs: this.retryAfter(key, spec, source, false) }; }
     if (!task && !this.closed && mode !== 'cache' && !fresh && (this.states.get(key)?.retryUntil ?? 0) <= this.options.now().getTime()) {
       const limit = mode === 'season' ? SEASON_PENDING : MAX_PENDING;
@@ -337,7 +360,19 @@ export class MultiRatingService {
     }
     if (Number.isFinite(next)) this.wake = setTimeout(() => this.pump(), Math.max(1, next - Date.now()));
   }
+  // An import can commit while a request is queued or awaiting the response,
+  // even when no further HTTP request has checked the SQLite data version.
+  private syncedRating(key: string, spec: Spec) {
+    if (spec.provider !== 'filmarks' || this.closed) return;
+    let row;
+    try { row = this.sqlite.read(spec); } catch { return; }
+    if (!row?.synced || !row.source.fetchedAt || this.options.now().getTime() - Date.parse(row.source.fetchedAt) >= FILMARKS_MAX_AGE) return;
+    this.remember(key, { ...row, retryUntil: 0 });
+    return row.source;
+  }
   private async load({ key, spec, cached }: Queued): Promise<ProviderRating> {
+    const queued = this.syncedRating(key, spec);
+    if (queued) return queued;
     const needsRefresh = this.states.get(key)?.needsRefresh;
     let received = false;
     try {
@@ -348,6 +383,8 @@ export class MultiRatingService {
         ...(spec.method ? { method: spec.method, body: spec.body } : {}),
       });
       received = true;
+      const recent = this.syncedRating(key, spec);
+      if (recent) return recent;
       const value = spec.parse(response.bytes.toString('utf8')), fetchedAt = this.options.now().toISOString();
       let source: ProviderRating = { provider: spec.provider, ...value, maxScore: spec.maxScore, url: spec.link, fetchedAt, status: value.score === null ? 'unrated' : 'ready' };
       if (!validProviderRating(source)) throw new Error('评分来源响应无效');
@@ -362,6 +399,8 @@ export class MultiRatingService {
       const floor = spec.provider === 'filmarks' && error instanceof UpstreamError && error.failure === 403 ? HOUR : 60_000;
       const retry = error instanceof UpstreamError && error.retryAt ? Math.max(floor, error.retryAt - Date.now()) : floor;
       this.recordFailure(spec, key, error, received, retry);
+      const recent = this.syncedRating(key, spec);
+      if (recent) return recent;
       this.remember(key, { source, retryUntil: this.options.now().getTime() + retry, needsRefresh }); return source;
     }
   }

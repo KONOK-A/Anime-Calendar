@@ -62,7 +62,8 @@ export class ProviderRatings {
     if (!row) return null;
     const source = { provider, maxScore, url: link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
     if (!validProviderRating(source)) return null;
-    return { source, needsRefresh: provider === 'filmarks' && row.feed === 'filmarks-legacy' };
+    return { source, needsRefresh: provider === 'filmarks' && row.feed === 'filmarks-legacy',
+      synced: provider === 'filmarks' && row.feed === 'filmarks-sync' };
   }
 
   write(spec: ExternalRatingKey & { url: string }, source: ProviderRating) {

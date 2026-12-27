@@ -721,6 +721,9 @@ export class AnimeService {
       || this.retryPublicationAt > 0 && this.retryPublicationAt <= this.now().getTime()
       || !!(this.base || this.published) && !this.supplementTask && this.supplementsDue();
   }
+  checkRatingImports() {
+    if (this.ratingSources.checkImports()) this.seasonRatings.invalidate();
+  }
   get cardRatingVersion() { return this.detailRatingVersion + this.ratingSources.observationRevision; }
   currentCardRatings(version: number, until: number) {
     return version === this.cardRatingVersion && this.now().getTime() < until;

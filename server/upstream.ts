@@ -1,7 +1,7 @@
 /** One scheduler for JSON and image traffic; a task owns its deadline, not its HTTP callers. */
 export interface RequestOptions {
   kind?: 'json' | 'image'; background?: boolean; timeoutMs?: number; maxBytes?: number;
-  headers?: Record<string, string>; redirect?: RequestInit['redirect']; method?: 'GET' | 'POST'; body?: string;
+  headers?: Record<string, string>; redirect?: RequestInit['redirect']; retry?: boolean; method?: 'GET' | 'POST'; body?: string;
   rating?: { intervalMs: number; onStart: (at: number) => void };
 }
 export interface UpstreamResponse { status: number; headers: Headers; bytes: Buffer }
@@ -126,12 +126,16 @@ export class UpstreamClient {
           void response.body?.cancel();
           const raw = response.headers.get('retry-after');
           let delay = 250;
-          if (raw && [429, 503].includes(response.status)) {
+          let retryAfter: number | undefined;
+          if (raw && [403, 429, 503].includes(response.status)) {
             const seconds = Number(raw), until = Number.isFinite(seconds) && seconds >= 0 ? Date.now() + seconds * 1000 : Date.parse(raw);
-            if (Number.isFinite(until)) delay = Math.max(0, until - Date.now());
+            if (Number.isSafeInteger(until)) {
+              retryAfter = until;
+              delay = Math.max(0, until - Date.now());
+            }
           }
           if (response.status === 429 || response.status === 503 && raw) this.cooldowns.set(origin, Date.now() + Math.max(1000, delay));
-          const error = new UpstreamError(`上游返回 HTTP ${response.status}`, response.status === 429 ? 503 : 502, this.cooldowns.get(origin), response.status);
+          const error = new UpstreamError(`上游返回 HTTP ${response.status}`, response.status === 429 ? 503 : 502, this.cooldowns.get(origin) ?? retryAfter, response.status);
           if ([429, 502, 503, 504].includes(response.status) && (error.retryAt ?? 0) <= Date.now() + delay) Object.assign(error, { retryDelay: delay });
           throw error;
         }
@@ -167,7 +171,7 @@ export class UpstreamClient {
       const delay = 'retryDelay' in failure ? Number(failure.retryDelay) : !(failure instanceof UpstreamError) && !task.controller.signal.aborted ? 250 : undefined;
       // A retry is also a real provider request, even if the first attempt failed immediately.
       const next = delay === undefined ? undefined : Math.max(Date.now() + delay, dispatched + (task.options.rating?.intervalMs ?? 0));
-      if (task.attempt < 1 && next !== undefined && next < task.deadline && !this.closed) retryAt = next;
+      if (task.options.retry !== false && task.attempt < 1 && next !== undefined && next < task.deadline && !this.closed) retryAt = next;
       else this.finish(task, failure);
     }
     if (retryAt !== undefined) { task.attempt++; task.available = retryAt; this.queue.push(task); }
