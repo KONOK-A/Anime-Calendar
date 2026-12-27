@@ -20,6 +20,24 @@ afterEach(async () => {
 });
 
 describe('季度补充目录', () => {
+  it('相同名称的剧场版与电视版能并存，新增条目不借用本篇或另一卷的评分 ID', () => {
+    const original = { ...base.items[0]!, externalIds: { mal: 21, aniList: 11 } };
+    const movie = { ...subject, title: original.originalTitle, type: 'movie' as const, episodes: 1, malId: 21 };
+    const additions = readAdditions([movie]);
+    const disc = { ...original, type: 'ova' as const, id: 'bgm:72', bangumiId: 72, externalIds: { aniList: 11, mal: 73 } };
+    const catalog = supplementCatalog({ items: [original, disc, { ...disc, id: 'bgm:73', bangumiId: 73 }], warnings: [] }, additions);
+    expect(catalog.items.map(item => item.id)).toEqual(['bgm:1', 'bgm:72', 'bgm:73', 'bgm:11']);
+    expect(catalog.items.map(item => item.externalIds)).toEqual([original.externalIds, undefined, undefined, undefined]);
+    expect(disc.externalIds).toEqual({ aniList: 11, mal: 73 });
+  });
+
+  it('仅两来源的明确日期和媒介一致才新增单篇，标题相同不吞掉另一种形式', () => {
+    const movie = { ...subject, type: 'movie' as const, episodes: 1 };
+    const candidate = { ...work, type: movie.type, date: movie.begin, episodes: 1 };
+    expect(reconcile([{ ...base.items[0]!, originalTitle: movie.title }], [candidate], [movie]).additions).toHaveLength(1);
+    expect(reconcile([], [{ ...candidate, date: '' }], [movie]).additions).toHaveLength(0);
+    expect(reconcile([], [candidate], [{ ...movie, type: 'ova' }]).additions).toHaveLength(0);
+  });
   it('核实的独立条目具有稳定的 ID，不会从日期推断周播或从分集记录推断总集数', async () => {
     const data = readAdditions(JSON.parse(await readFile(new URL('../data/catalog-additions.json', import.meta.url), 'utf8')));
     const catalog = supplementCatalog(base, data);

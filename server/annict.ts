@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { isReleaseType, releaseTitle } from './release.js';
 import { seasonFrom } from '../shared/schedule.js';
 import type { Anime } from '../shared/types.js';
 import type { CacheStore } from './cache.js';
@@ -53,7 +54,7 @@ async function worksFor(season: string, access: string, upstream: UpstreamClient
       if (!isRecord(row) || !positive(row.id) || row.id <= previous || row.season_name !== name
         || typeof row.title !== 'string' || !row.title.trim() || typeof row.media !== 'string') throw Error('作品信息异常');
       previous = row.id;
-      if (row.media !== 'tv' && row.media !== 'web' || !eligibleTitle(row.title)) continue;
+      if (row.media !== 'tv' && row.media !== 'web' && !isReleaseType(row.media) || !eligibleTitle(row.title)) continue;
       const mal = /^\d+$/.test(String(row.mal_anime_id)) ? Number(row.mal_anime_id) : null;
       works.push({ id: row.id, title: row.title.trim(), type: row.media, season, mal: positive(mal) ? mal : null,
         site: webAddress(row.official_site_url), date: calendarDay(row.released_on) ? row.released_on : '',
@@ -92,13 +93,15 @@ async function monthSubjects(year: number, month: number, upstream: UpstreamClie
     for (const s of raw.data) {
       if (!isRecord(s) || !positive(s.id) || ids.has(s.id) || s.type !== 2) throw Error('条目标识异常');
       ids.add(s.id);
-      if (s.platform !== 'TV' && s.platform !== 'WEB' || typeof s.name !== 'string' || !s.name.trim() || !eligibleTitle(s.name)
+      const type = s.platform === 'TV' ? 'tv' : s.platform === 'WEB' ? 'web'
+        : s.platform === '剧场版' || s.platform === 'MOVIE' ? 'movie' : s.platform === 'OVA' ? 'ova' : null;
+      if (s.nsfw === true || !type || typeof s.name !== 'string' || !s.name.trim() || !(isReleaseType(type) ? releaseTitle : eligibleTitle)(s.name)
         || !calendarDay(s.date) || Number(s.date.slice(0, 4)) !== year || Number(s.date.slice(5, 7)) !== month) continue;
       // Compilations sometimes have an entirely new title. Check the description as well.
       if (typeof s.summary === 'string' && /特別編集版|総集編|总集篇|再編集版|再放送版|ベストエピソード投票|プロモーション映像/.test(s.summary.slice(0, 400))) continue;
       const site = Array.isArray(s.infobox) ? s.infobox.find(i => isRecord(i) && i.key === '官方网站')?.value : null;
       subjects.push({ bangumiId: s.id, title: s.name.trim(), titleCn: typeof s.name_cn === 'string' ? s.name_cn.trim() : '',
-        type: s.platform === 'TV' ? 'tv' : 'web', begin: s.date, officialSite: webAddress(site),
+        type, begin: s.date, officialSite: webAddress(site),
         sourceUrl: 'https://bgm.tv/subject/' + s.id, episodes: positive(s.eps) ? s.eps : null, preview: bangumiPreview(s) });
     }
   }
@@ -113,7 +116,7 @@ function readState(raw: unknown): State {
   for (const [season, batch] of Object.entries(raw.batches)) {
     if (!validSeason(season) || !isRecord(batch) || !positive(batch.at) || !isRecord(batch.months) ||
         !Array.isArray(batch.works) || !batch.works.length || !batch.works.every(w => isRecord(w) && positive(w.id)
-          && typeof w.title === 'string' && w.title.trim() && (w.type === 'tv' || w.type === 'web')
+          && typeof w.title === 'string' && w.title.trim() && (w.type === 'tv' || w.type === 'web' || isReleaseType(w.type))
           && w.season === season && (w.site === null || webAddress(w.site)) && (w.date === '' || calendarDay(w.date))
           && (w.mal === null || positive(w.mal)) && (w.episodes === null || positive(w.episodes)))) throw Error('补充缓存异常');
     const months: Batch['months'] = {};

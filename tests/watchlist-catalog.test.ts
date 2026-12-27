@@ -26,6 +26,45 @@ function ids(request: CatalogRequest) {
 }
 
 describe('追番目录分批补齐', () => {
+  it('网络特别篇改期后按最新排期显示首播日，取消时不再显示旧日期', () => {
+    const originalAt = '2026-11-01T15:30:00Z', at = '2026-11-02T15:30:00Z';
+    const item = anime('bgm:7', originalAt);
+    item.type = 'web';
+    item.edition = 'special';
+    item.scheduleSource = item.sourceUrl;
+    item.networkAiring = { rule: item.rule, begin: originalAt, platform: '星网', sourceUrl: item.sourceUrl, regions: ['JP'] };
+    const catalog = createWatchCatalog({ load: async request => view(request, []), onTitles: () => {} });
+    const request = watchWeekRequests(at, 'Asia/Shanghai')[0]!;
+    const event = { animeId: item.id, originalAt, at, sourceUrl: item.sourceUrl };
+    catalog.seedSchedule(view(request, [item], [], [{ ...event, status: 'scheduled' }]));
+    expect(catalog.releaseDay(item, 'Asia/Shanghai')).toBe('2026-11-02');
+    expect(catalog.releaseDay(item, 'Asia/Tokyo')).toBe('2026-11-03');
+    catalog.seedSchedule({ ...view(request, [item], [], [{ ...event, status: 'cancelled' }]), revision: 'new' });
+    expect(catalog.releaseDay(item, 'Asia/Tokyo')).toBe('');
+    catalog.dispose();
+  });
+
+  it('离线补齐特别篇后立即更新卡片类型和总集数，旧标题快照不能将其降级', () => {
+    const catalog = createWatchCatalog({ load: async request => view(request, []), onTitles: () => {} });
+    const title = { id: 'bgm:1', title: '星旅', originalTitle: '星旅', aliases: [], season: '2026-4', type: 'web' as const, episodes: 12 };
+    catalog.seed([title]);
+    catalog.seed([{ ...title, edition: 'special', episodes: 1 }]);
+    expect(catalog.titles.get(title.id)).toEqual({ ...title, edition: 'special', episodes: 1 });
+    catalog.seed([title]);
+    expect(catalog.titles.get(title.id)).toEqual({ ...title, edition: 'special', episodes: 1 });
+    catalog.dispose();
+  });
+
+  it('目录确认的特别篇和话数优先于旧标题与导入数据', () => {
+    const catalog = createWatchCatalog({ load: async request => view(request, []), onTitles: () => {} });
+    const title = { id: 'bgm:1', title: '星旅', originalTitle: '星旅', aliases: [], season: '2026-4', type: 'tv' as const, episodes: 12 };
+    catalog.seed([title]);
+    catalog.seedItems([{ ...anime(title.id), edition: 'special', reviewedEpisodes: 2 }]);
+    catalog.seed([{ ...title, edition: 'special', episodes: 1 }]);
+    expect(catalog.titles.get(title.id)).toMatchObject({ edition: 'special', episodes: 2 });
+    catalog.dispose();
+  });
+
   it('3000 部先查当前页，每批最多 50、同时最多两批，翻页不重复整库', async () => {
     const requested: string[][] = [];
     let inflight = 0, peak = 0;

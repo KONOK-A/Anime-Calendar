@@ -113,7 +113,7 @@ test('目录下拉菜单支持键盘取消、切换和主题变化', async ({ pa
   await page.keyboard.press('Space');
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
-  await expect(type).toHaveValue('web');
+  await expect(type).toHaveValue('special');
   await page.getByRole('combobox', { name: '页面主题' }).selectOption('dark');
   await type.click();
   await expect(page.getByRole('option', { name: 'Web 动画', exact: true })).toBeVisible();

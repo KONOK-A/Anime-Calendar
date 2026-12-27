@@ -19,10 +19,21 @@ afterEach(async () => {
   await closeTestServices();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
-async function boot(data = discoveryFixture(), paged = false, lateNight = false) {
+async function boot(data = discoveryFixture(), paged = false, lateNight = false, releases = false) {
   directory = await mkdtemp(join(tmpdir(), 'discovery-query-'));
   let now = Date.parse("2026-10-29T04:00:00Z");
   const catalog = structuredClone(rawCatalog);
+  if (releases) {
+    for (const [id, type, episodes] of [[11,'movie',3], [12,'ova',1], [13,'ova',null]] as const) {
+      data.rows.push({ ...data.rows[0], type, id, include:true, date:'2026-10-01', name:'星旅番外' + id, episodes,
+        ...(id === 12 && { edition:'oad' }) });
+      data.discovery.staff.push([id,12,67]);
+      data.discovery.cast.push([id,100,200,1,0]);
+    }
+    await writeFile(join(directory, 'catalog-facts.json'), JSON.stringify({ version: 1, facts: [
+      { animeId:'bgm:1', sourceUrl:'https://example.org/sp', edition:'special', episodes:2, episodesSource:'https://example.org/sp' },
+    ] }));
+  }
   if (lateNight) {
     const platform = catalog.items[0].sites.find(site => site.site === 'bilibili')!;
     platform.begin = '2026-10-29T15:30:00Z';
@@ -70,6 +81,42 @@ async function boot(data = discoveryFixture(), paged = false, lateNight = false)
   };
   return { service, query, fetchPath, advance: (days: number) => { now += days * 86400000; }, calls: () => calls - start };
 }
+
+it('按形式过滤先于分页，片名补匹配、关联和隐藏收藏一致，电影不计入集数或待定', async () => {
+  const { query, fetchPath, calls } = await boot(discoveryFixture(), false, false, true);
+  expect(await query('type=movie&studios=12')).toMatchObject({ total:1, items:[{ id:'bgm:11', type:'movie' }] });
+  expect(await query('type=ova&actors=200&idsOnly=1')).toMatchObject({ ids:['bgm:12','bgm:13'] });
+  expect(await query('type=ova&pick=bgm:11&pick=bgm:12')).toMatchObject({ total:2, items:[{id:'bgm:12',edition:'oad',releaseEpisodes:1}] });
+  expect(await query('type=special&includeTags=校园')).toMatchObject({ total:1, items:[{id:'bgm:1',type:'tv',edition:'special',releaseEpisodes:2}] });
+  expect((await (await fetchPath('search?q=星旅 OAD')).json()).items[0]).toMatchObject({id:'bgm:12',releaseEpisodes:1});
+  expect(await query('type=tv')).toMatchObject({ total:0 });
+  expect(await query('type=movie&episodes=short')).toMatchObject({total:0});
+  expect((await query('type=movie&episodes=short')).missingEpisodes).toBeUndefined();
+  expect((await query('type=movie&airing=unknown')).total).toBe(0);
+  expect(await query('type=ova&episodes=short')).toMatchObject({total:1,missingEpisodes:1,items:[{id:'bgm:12'}]});
+  for (const [q, id] of [['星旅 OAD', 'bgm:12'], ['剧场版星旅', 'bgm:11'], ['星旅 特别篇', 'bgm:1']]) {
+    expect((await query('q='+q)).items[0].id).toBe(id);
+    expect((await (await fetchPath('search?q='+q)).json()).items[0].id).toBe(id);
+  }
+  expect(calls()).toBe(0);
+});
+
+it('电影按评分排序时保留唯一来源的真实人数，低样本不改变原分', async () => {
+  const data = discoveryFixture();
+  data.rows.push({ ...data.rows[0], type:'movie', id:15, include:true, date:'1990-04-01', name:'旧城电影',
+    rating:{score:10, total:1, rank:null} });
+  const { query, calls } = await boot(data);
+  expect((await query('type=movie&sort=rating')).items).toMatchObject([{id:'bgm:15',score:10,singleSourceVotes:1}]);
+  expect(calls()).toBe(0);
+});
+
+it('仅有盘片发行日的多集 OVA 不属于播出待定，集数查询仍可用', async () => {
+  const data = discoveryFixture();
+  data.rows.push({ ...data.rows[0], type:'ova', id:14, include:true, date:'1990-04-01', name:'影碟系列', episodes:3 });
+  const { query } = await boot(data);
+  expect((await query('type=ova&episodes=short')).items).toMatchObject([{id:'bgm:14'}]);
+  expect((await query('type=ova&airing=unknown')).items).toEqual([]);
+});
 
 it('最近首播按季度卡片的网络日期和用户时区排序，资料取回和隐藏收藏顺序一致', async () => {
   const { query, fetchPath } = await boot(discoveryFixture(), false, true);
@@ -157,7 +204,7 @@ it('先筛完整作品集，再排序分页。未知值、人工修正和过期�
   expect((await query(base+'sort=recent')).items[0].id).toBe('bgm:124');
   expect((await query(base+'idsOnly=1')).ids).toHaveLength(25);
   expect((await query(base+'pick=bgm:110&pick=bgm:124&pick=bgm:1')).items.map(x=>x.id)).toEqual(['bgm:124','bgm:110']);
-  for (const v of ['yearTo=123','yearFrom=2025&yearTo=2010','sort=unknown','minScore=11','minScore=-1','type=movie','episode=12','episodes=bad','pick=bgm:2&idsOnly=1']) {
+  for (const v of ['yearTo=123','yearFrom=2025&yearTo=2010','sort=unknown','minScore=11','minScore=-1','type=trailer','episode=12','episodes=bad','pick=bgm:2&idsOnly=1']) {
     expect((await fetchPath('search?discover=1&'+base+v)).status).toBe(400);
   }
   advance(15);
@@ -202,6 +249,32 @@ it('同名角色按 ID 识别，声优和角色同时选择时核对配音组合
   const series = (await service.credits('bgm:2'))?.series;
   expect(series?.map(x=>x.id)).toEqual(['bgm:100','bgm:3','bgm:1','bgm:2']);
   expect((await service.credits('bgm:101'))?.series).toBeUndefined();
+});
+
+it('衍生与番外共用反向本篇标记，保留具体关系，真正冲突时不猜测', async () => {
+  const data = discoveryFixture();
+  data.discovery.related.push([1,11,11], [11,1,12], [12,1,12], [1,12,6], [1,13,6], [1,13,11]);
+  const { service } = await boot(data, false, false, true);
+  const main = (await service.credits('bgm:1'))!.series!;
+  expect(main.filter(r => r.id === 'bgm:11')).toMatchObject([{type:'movie',relation:'衍生'}]);
+  expect(main.find(r => r.id === 'bgm:12')?.relation).toBe('番外');
+  expect(main.find(r => r.id === 'bgm:13')?.relation).toBeUndefined();
+  const film = (await service.credits('bgm:11'))!.series!;
+  expect(film.find(r => r.id === 'bgm:1')?.relation).toBe('本篇');
+});
+
+it('正传和直接番外双向可达，不沿番外继续递归，往返不重复', async () => {
+  const data = discoveryFixture();
+  data.discovery.related.push([1,11,10], [11,1,10], [12,1,12], [12,13,3], [1,99,6]);
+  const { service } = await boot(data, false, false, true);
+  const main = (await service.credits('bgm:1'))!.series!;
+  expect(main.filter(r => r.id === 'bgm:11')).toMatchObject([{type:'movie',relation:'另一版本'}]);
+  expect(main.find(r => r.id === 'bgm:12')).toMatchObject({type:'ova',edition:'oad',relation:'番外'});
+  expect(main.some(r => r.id === 'bgm:13' || r.id === 'bgm:99')).toBe(false);
+  const extra = (await service.credits('bgm:12'))!.series!;
+  expect(extra.find(r => r.id === 'bgm:1')).toMatchObject({type:'tv',edition:'special',relation:'本篇'});
+  expect(extra.some(r => r.id === 'bgm:2')).toBe(false);
+  expect(extra.find(r => r.id === 'bgm:13')?.relation).toBe('续集');
 });
 
 it('合法的多标签排除可以超过一页，职位单独查人物时不返回全站作品', async () => {

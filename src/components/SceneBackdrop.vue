@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import type { AnimeType } from '../../shared/types';
 import { computed, ref, useId } from 'vue';
 import { dateKey, seasonLabel } from '../../shared/schedule';
 import { useAppState } from '../state';
 import { useMotionScope } from '../motion';
 
-const props = withDefaults(defineProps<{ animate?: boolean; variant?: 'feature' | 'detail'; mediaType?: 'tv' | 'web'; season?: string }>(), { animate: false, variant: 'feature' });
+const props = withDefaults(defineProps<{ animate?: boolean; variant?: 'feature' | 'detail'; mediaType?: AnimeType; mediaLabel?: string; season?: string }>(), { animate: false, variant: 'feature' });
 const state = useAppState(), element = ref<HTMLElement>();
 const gradient = `broadcast-light-${useId()}`;
 const inMotion = useMotionScope(element);
@@ -57,15 +58,29 @@ const calendar = computed(() => {
           <path class="broadcast-symbol-detail" d="M21 46V35a9 9 0 0 1 9-9h17M61 63h16a10 10 0 0 0 10-10v-6"/>
           <circle class="broadcast-dot end" cx="87" cy="29" r="2.5" stroke="none"/>
         </g>
-        <g v-else>
+        <g v-else-if="mediaType === 'web'">
           <rect x="11" y="11" width="86" height="65" rx="10"/>
           <path d="M11 29h86M21 20h1m6 0h1m6 0h1"/>
           <circle cx="54" cy="52" r="15"/>
           <path class="broadcast-symbol-detail" d="M39 52h30M54 37c-9 7-9 23 0 30m0-30c9 7 9 23 0 30"/>
           <circle class="broadcast-dot end" cx="89" cy="20" r="2.5" stroke="none"/>
         </g>
+        <g v-else-if="mediaType === 'movie'" data-symbol="movie">
+          <rect x="10" y="14" width="88" height="60" rx="9"/>
+          <path d="M10 27h88M10 61h88"/>
+          <path class="broadcast-symbol-detail" d="M21 21h5m10 0h5m10 0h5m10 0h5m10 0h5M21 67h5m10 0h5m10 0h5m10 0h5m10 0h5"/>
+          <path d="M27 53l15-14 12 10 9-8 16 12"/>
+          <circle cx="62" cy="35" r="2" stroke="none" :fill="`url(#${gradient})`"/>
+        </g>
+        <g v-else data-symbol="ova">
+          <circle cx="54" cy="44" r="37"/>
+          <circle cx="54" cy="44" r="9"/>
+          <circle cx="54" cy="44" r="4" class="broadcast-symbol-detail"/>
+          <path class="broadcast-symbol-detail" d="M24 43a30 30 0 0 1 23-28M84 45a30 30 0 0 1-23 28"/>
+          <path d="M39 40l-9-3m11-2-8-6m36 19 9 3m-11 2 8 6"/>
+        </g>
       </svg>
-      <strong>{{ mediaType.toUpperCase() }}</strong><span v-if="season">{{ seasonLabel(season) }}</span>
+      <strong>{{ mediaLabel || mediaType.toUpperCase() }}</strong><span v-if="season">{{ seasonLabel(season) }}</span>
     </div>
     <span class="broadcast-edge" />
   </div>

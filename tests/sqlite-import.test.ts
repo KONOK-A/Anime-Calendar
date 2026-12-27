@@ -7,7 +7,7 @@ import { AnimeService } from '../server/service.js';
 import { databaseName, openDatabase, transaction } from '../server/sqlite/database.js';
 import { readCatalog, registerAlias } from '../server/sqlite/catalog.js';
 import { importLocalCatalog } from '../server/sqlite/import.js';
-import { rawCalendar, rawCatalog } from './fixtures.js';
+import { film, rawCalendar, rawCatalog } from './fixtures.js';
 
 const now = new Date('2026-10-29T04:00:00Z');
 const at = now.toISOString(), sourceUrl = 'https://example.com/onair';
@@ -32,6 +32,65 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllGlobals();
   await rm(dir, { recursive: true, force: true });
+});
+
+async function legacyDatabase() {
+  await run();
+  const db = new DatabaseSync(path);
+  const schema = String(db.prepare("SELECT sql FROM sqlite_schema WHERE name='anime'").get()!.sql);
+  db.exec(`PRAGMA foreign_keys=OFF;
+    ${schema.replace('CREATE TABLE anime', 'CREATE TABLE old_anime').replace(",'movie','ova'", '')};
+    INSERT INTO old_anime SELECT * FROM anime;
+    DROP TABLE anime;
+    ALTER TABLE old_anime RENAME TO anime;
+    CREATE INDEX by_season ON anime(season,sort_order) WHERE listed=1;
+    PRAGMA user_version=1;`);
+  return db;
+}
+
+it('首次导入电影并重新启动后，按原公开 ID 读取电影详情', async () => {
+  await cache('catalog', { ...rawCatalog, items: [...rawCatalog.items, film] });
+  expect((await run()).listed).toBe(3);
+  const service = await AnimeService.open({ directory: dir, overridesPath: overrides, now: () => now,
+    fetcher: async () => Response.json({ id: 31, name: film.title, eps: 3 }) });
+  try {
+    expect(await service.detailForView('bgm:31', true)).toMatchObject({ type: 'movie', begin: '2026-03-31' });
+    expect(service.catalog()?.items.find(i => i.id === 'bgm:1')?.type).toBe('tv');
+  } finally { await service.drain(); service.close(); }
+});
+
+it('旧库只读打开不写入，迁移后外键、主 ID 和季度索引可用，重复打开不再迁移', async () => {
+  const legacy = await legacyDatabase();
+  const before = readCatalog(legacy);
+  legacy.close();
+  const reader = openDatabase(path, { readOnly: true });
+  expect(reader.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+  reader.close();
+  for (let i = 0; i < 2; i++) {
+    const db = openDatabase(path);
+    try {
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
+      expect(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys).toBe(1);
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='index' AND name='by_season'").get()).toBeTruthy();
+      expect(readCatalog(db)).toEqual(before);
+      expect(() => db.exec("UPDATE anime SET type='pv'")).toThrow();
+      db.exec("BEGIN; UPDATE anime SET type='movie'; UPDATE anime SET type='ova'; ROLLBACK");
+    } finally { db.close(); }
+  }
+});
+
+it('迁移末尾发现作品身份损坏，版本号和原表均回滚', async () => {
+  const legacy = await legacyDatabase();
+  legacy.exec("UPDATE public_ids SET main=0 WHERE public_id='bgm:1'");
+  const schema = legacy.prepare("SELECT sql FROM sqlite_schema WHERE name='anime'").get();
+  legacy.close();
+  expect(() => openDatabase(path).close()).toThrow('完整性');
+  inspect(db => {
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+    expect(db.prepare("SELECT sql FROM sqlite_schema WHERE name='anime'").get()).toEqual(schema);
+    expect(db.prepare('SELECT COUNT(*) n FROM anime').get()?.n).toBe(2);
+  });
 });
 
 it('离线导入保留目录顺序、共用评分编号、集数三态、休播与未匹配的放送 ID，重复运行不清理源文件', async () => {
@@ -67,7 +126,7 @@ it('离线导入保留目录顺序、共用评分编号、集数三态、休播�
     expect(db.prepare('SELECT * FROM public_ids ORDER BY public_id').all()).toEqual(before);
     expect(db.prepare("SELECT count(*) n FROM external_links WHERE provider='mal' AND external_key='7'").get()?.n).toBe(2);
     expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
   expect(network).not.toHaveBeenCalled();
@@ -196,7 +255,7 @@ it('拒绝误用其他数据库和未来版本，不覆盖原数据', () => {
   expect(inspect(db => db.prepare('SELECT name FROM unrelated').get()?.name)).toBe('test');
   const future = join(dir, 'future.sqlite');
   const newer = openDatabase(future);
-  newer.exec('PRAGMA user_version=2');
+  newer.exec('PRAGMA user_version=3');
   newer.close();
   expect(() => openDatabase(future)).toThrow('版本不匹配');
   const memory = openDatabase(':memory:');

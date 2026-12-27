@@ -27,8 +27,7 @@ export async function loadResources(directory: string | null, snapshot: CatalogS
     const row = archive.get(item);
     if (row && publishedAt && Date.parse(publishedAt) <= time) {
       const historical = isHistorical(item, row.date, archive.publishedAt, snapshot, now);
-      const { id, name, cn, aliases, type, date, end, include, rating, tags, episodes, summary } = row;
-      resources.push(['archive', key, publishedAt, JSON.stringify({ id, name, cn, aliases, type, date, end, include, rating, tags, episodes, summary })]);
+      resources.push(['archive', key, publishedAt, JSON.stringify(row)]);
       if (row.rating) archived.set(key, { historical, at: Date.parse(publishedAt), rating: row.rating });
     }
   }

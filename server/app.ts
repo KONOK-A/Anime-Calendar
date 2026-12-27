@@ -79,8 +79,16 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     catch { res.status(400).json({ error: '季度参数无效。' }); return; }
     const catalog = service.catalog();
     if (!catalog) { res.status(503).json({ error: '番剧数据还在准备中，请稍后再试。' }); return; }
+    let items = catalog.items.filter(item => item.season === season);
+    if (req.query.ids !== undefined) {
+      try {
+        const wanted = new Set(catalogIds(req.query.ids, items.length));
+        items = items.filter(item => wanted.has(item.id));
+        if (!items.length || items.length !== wanted.size) throw new Error();
+      } catch { res.status(400).json({ error: '请提供本季度的有效作品 ID。' }); return; }
+    }
     try {
-      const result = service.seasonRatings.get(season, catalog.items.filter(item => item.season === season), req.get('Prefer') === 'return=minimal');
+      const result = service.seasonRatings.get(season, items, req.get('Prefer') === 'return=minimal');
       if (result) res.json(result);
       else res.status(204).end();
     }

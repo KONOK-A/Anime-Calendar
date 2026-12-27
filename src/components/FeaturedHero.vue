@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
+import { formatLabel } from '../../shared/work-format';
 import { dateKey, formatClock, seasonLabel } from '../../shared/schedule';
 import type { AiringEvent } from '../../shared/types';
 import { featuredEvents, initialFeatured } from '../presentation';
@@ -76,7 +77,7 @@ const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : 
       <p class="frame-eyebrow"><span class="frame-airing-mark" /><span>今日放送</span><i />{{ date }}</p>
       <div class="frame-title-stage">
         <Transition name="frame-copy" appear :duration="titleDuration" @before-leave="leaveTitle" @before-enter="enterTitle">
-          <div v-if="anime" :key="anime.id" class="hero-work hero-work-rated"><div class="hero-title-rating"><h2><a class="frame-title-link" :href="`#/anime/${anime.id}`" :title="anime.title">{{ anime.title }}</a></h2><div class="hero-rating-slot"><RatingBadge v-if="ratingSummary?.score != null" :summary="ratingSummary" variant="hero" /></div></div><p v-if="anime.originalTitle !== anime.title" class="frame-original">{{ anime.originalTitle }}</p><p class="frame-meta"><span>{{ anime.type.toUpperCase() }}</span><i aria-hidden="true" /><span>{{ seasonLabel(anime.season) }}</span></p></div>
+          <div v-if="anime" :key="anime.id" class="hero-work hero-work-rated"><div class="hero-title-rating"><h2><a class="frame-title-link" :href="`#/anime/${anime.id}`" :title="anime.title">{{ anime.title }}</a></h2><div class="hero-rating-slot"><RatingBadge v-if="ratingSummary?.score != null" :summary="ratingSummary" variant="hero" /></div></div><p v-if="anime.originalTitle !== anime.title" class="frame-original">{{ anime.originalTitle }}</p><p class="frame-meta"><span>{{ formatLabel(anime) }}</span><i aria-hidden="true" /><span>{{ seasonLabel(anime.season) }}</span></p></div>
           <div v-else class="hero-work frame-empty"><h2>{{ state.browse.weekly.onlyFavorites ? '今天没有追番排期' : '今天没有排期' }}</h2></div>
         </Transition>
       </div>
@@ -89,7 +90,7 @@ const titleDuration = computed(() => state.appearance.reducedMotion.value ? 0 : 
     </div>
     <div class="frame-visual-stage">
       <SceneBackdrop animate />
-      <div class="frame-poster-stage"><Transition name="frame-poster" appear :duration="transitionDuration" @before-leave="leave" @before-enter="enter"><a v-if="anime" :key="anime.id" class="hero-poster" :href="`#/anime/${anime.id}`" :aria-label="`打开${anime.title}作品页`"><div class="frame-poster-image"><Poster :data-anime-id="anime.id" :id="anime.id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /><span class="frame-image-sheen" aria-hidden="true"><canvas v-if="enabled" ref="coating" /></span></div><span class="frame-poster-caption"><span>{{ anime.type.toUpperCase() }}</span><span v-if="saved">已追番</span></span></a></Transition></div>
+      <div class="frame-poster-stage"><Transition name="frame-poster" appear :duration="transitionDuration" @before-leave="leave" @before-enter="enter"><a v-if="anime" :key="anime.id" class="hero-poster" :href="`#/anime/${anime.id}`" :aria-label="`打开${anime.title}作品页`"><div class="frame-poster-image"><Poster :data-anime-id="anime.id" :id="anime.id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" priority /><span class="frame-image-sheen" aria-hidden="true"><canvas v-if="enabled" ref="coating" /></span></div><span class="frame-poster-caption"><span>{{ formatLabel(anime) }}</span><span v-if="saved">已追番</span></span></a></Transition></div>
       <div v-if="candidates.length > 1" class="hero-pagination" role="group" :aria-label="`切换今日作品：第${index + 1}部，共${candidates.length}部`"><button aria-label="上一部今日作品" @click="change(-1)"><Icon name="back" :size="16" /></button><span class="hero-slide-track" aria-hidden="true" :style="{ '--hero-slide': (index + 1) / candidates.length }" /><button aria-label="下一部今日作品" @click="change(1)"><Icon name="chevron" :size="16" /></button></div>
     </div>
     <span class="frame-edge-light" aria-hidden="true" />

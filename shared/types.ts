@@ -4,15 +4,19 @@ export interface AiringRule { anchor: string | null; frequency: 'once' | 'daily'
 export type ReleaseKind = 'regular' | 'member-advance';
 export interface CandidateExclusion { sourceUrl: string; broadcast?: string }
 export interface NetworkAiring { platform: string; regions: string[]; begin: string; rule: AiringRule; sourceUrl: string; rules?: AiringRule[]; note?: string; releaseKind?: ReleaseKind }
+export type AnimeType = 'tv' | 'web' | 'movie' | 'ova';
 export interface Anime {
   adaptation?: import('./adaptation.js').Adaptation | null;
   reviewedEpisodes?: number | null;
+  releaseEpisodes?: number;
+  onlineFilm?: boolean;
+  releaseRegion?: 'JP';
   filmarksUrl?: string;
   /** Japan calendar month/day; null means an announced break without a return date. */
   resumeDate?: string | null;
   resumeAt?: string;
   id: string; bangumiId: number | null; title: string; originalTitle: string; aliases: string[];
-  type: 'tv' | 'web'; begin: string; season: string; officialSite: string | null; externalIds?: { mal?: number; aniList?: number };
+  type: AnimeType; edition?: 'oad' | 'special'; begin: string; season: string; officialSite: string | null; externalIds?: { mal?: number; aniList?: number };
   platforms: Platform[]; rule: AiringRule; broadcastRule: AiringRule; networkAiring?: NetworkAiring; sourceUrl: string; scheduleNote?: string; scheduleSource?: string;
 }
 export interface EventOverride { basis?: 'estimated'; animeId: string; originalAt?: string; at: string; status: 'scheduled' | 'cancelled'; sourceUrl: string; note?: string; releaseKind?: ReleaseKind }
@@ -29,7 +33,8 @@ export interface SeasonRatings {
   schemaVersion: 1; scope: { type: 'ratings'; key: string; season: string }; ids: string[];
   entries: SeasonRatingEntry[]; total: number; processed: number; status: 'loading' | 'ready' | 'partial'; updatedAt: string | null;
 }
-export interface AnimeDetail extends Anime { summary: string; image: string | null; imageVariants?: { thumb: string | null; card: string | null; hero: string | null }; episodes: number | null; tags: string[]; staff: StaffCredit[]; rating: AnimeRating | null; detailFetchedAt: string | null; detailError: string | null; detailFetchFailed?: boolean; revalidating?: boolean }
+export interface SpecialEpisode { episodeId: number; title: string; sourceUrl: string }
+export interface AnimeDetail extends Anime { duration?: string; mainlandRelease?: { date: string; sourceUrl: string }; specials?: SpecialEpisode[]; summary: string; image: string | null; imageVariants?: { thumb: string | null; card: string | null; hero: string | null }; episodes: number | null; tags: string[]; staff: StaffCredit[]; rating: AnimeRating | null; detailFetchedAt: string | null; detailError: string | null; detailFetchFailed?: boolean; revalidating?: boolean }
 export interface SourceState { fetchedAt: string | null; error: string | null; revalidating?: boolean }
 export interface StaffCredit {
   role: string;
@@ -39,7 +44,9 @@ export interface StaffCredit {
   links?: (import('./discovery.js').Suggestion | null)[];
 }
 export interface CastCredit { linked?: boolean; id: number; name: string; originalName?: string; relation: '主角' | '配角'; actors: { id: number; name: string; label?: string; linked?: boolean }[] }
-export interface SeriesItem { id: string; title: string; season: string; relation?: '前传' | '续集' }
+export interface SeriesItem extends Pick<Anime, 'id' | 'title' | 'season' | 'type' | 'edition'> {
+  relation?: '前传' | '续集' | '总集篇' | '本篇' | '番外' | '另一版本' | '衍生';
+}
 export interface AnimeCredits { series?: SeriesItem[]; tags?: import('./discovery.js').DiscoveryTag[]; staff: StaffCredit[]; cast: CastCredit[]; sources: { staff: SourceState; cast: SourceState }; revalidating?: boolean }
 export interface CharacterName { id: number; name: string; originalName: string }
 export interface CharacterNames { names: CharacterName[]; error: string | null; revalidating?: boolean }

@@ -68,6 +68,18 @@ describe('服务端快照与来源更新', () => {
     expect(service.catalog()?.items).toHaveLength(90);
     expect(service.status().sources.catalog.error).toBeNull();
   });
+  it('新增电影不能掩盖旧电视和网络动画目录异常缩水', async () => {
+    const source = catalog(100);
+    const { service } = await setup(async url => Response.json(url.includes('/calendar') ? rawCalendar : source));
+    await service.refresh();
+    source.items.splice(70);
+    for (let i = 0; i < 40; i++) source.items.push({ ...source.items[0]!, type: 'movie', begin: '2026-03-31',
+      sites: [{ site: 'bangumi', id: String(900 + i) }] });
+    await service.refresh();
+    expect(service.status().sources.catalog.error).toContain('异常减少');
+    expect(service.item('bgm:100')).toBeDefined();
+    expect(service.item('bgm:900')).toBeUndefined();
+  });
   it('credits和角色名跨入口复用同一角色列表，过期详情返回旧值供后台更新', async () => {
     let calls = 0, release!: () => void, delayed = false;
     const { service, setTime } = await setup(async url => {

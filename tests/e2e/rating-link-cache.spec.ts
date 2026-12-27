@@ -45,7 +45,7 @@ async function prepare(page: import('@playwright/test').Page) {
 test('补齐同一作品关联后，卡片与详情不被旧未关联评分锁住', async ({ page }) => {
   const calls = await prepare(page); await page.goto('/#/season/2026/4');
   const card = page.locator('.catalog-page [data-anime-id="bgm:1"]');
-  await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', '综合评分 8.0 / 10');
+  await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
   const before = calls.ratingsCalls;
   await page.getByRole('button', { name: '刷新数据', exact: true }).click();
   await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
@@ -61,7 +61,7 @@ test('季度作品集合相同但关联改变时，评分排序重新取得完�
   const calls = await prepare(page); await page.goto('/#/season/2026/4');
   await page.getByRole('combobox', { name: '作品排序', exact: true }).selectOption('rating');
   const card = page.locator('.catalog-page [data-anime-id="bgm:1"]');
-  await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', '综合评分 8.0 / 10');
+  await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
   expect(calls.quarterCalls).toBe(1);
   await page.getByRole('button', { name: '刷新数据', exact: true }).click();
   await expect(card.locator('.card-rating')).toHaveAttribute('aria-label', '综合评分 8.3 / 10');

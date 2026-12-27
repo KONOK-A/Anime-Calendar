@@ -10,6 +10,12 @@ const summary: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-30T00
 ] };
 
 describe('跨页面评分展示', () => {
+  it('其余站点未匹配时，稳定的单站评分也标明唯一来源', () => {
+    const only: RatingSummary = { ...summary, count: 1, score: 8, sources: summary.sources.map((row, index) =>
+      index ? { ...row, status: 'unlinked', score: null, votes: null, url: null } : row) };
+    expect(ratingCaption(only)).toBe('Bangumi 评分');
+    expect(ratingCaption(summary)).toBe('综合评分');
+  });
   it('Filmarks 短时回退说明上次更新时间，到期后不再展示日期、分数或人数', () => {
     const film = { ...summary.sources[2]!, fetchedAt: '2026-10-30T18:00:00Z', error: '暂时不可用' };
     const cached = ratingSourceRows({ ...summary, sources: [film] })[2]!;

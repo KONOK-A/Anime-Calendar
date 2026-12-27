@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AiringRule, Anime, CatalogBase, NetworkAiring, RuleOverride } from '../shared/types.js';
+import { calendarDay, isReleaseType, releaseTitle } from './release.js';
 import { seasonFrom } from '../shared/schedule.js';
 import { isEligibleNetwork } from '../shared/airing-policy.js';
 
@@ -55,14 +56,18 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       premieres.push(Date.parse(premiere)); sharedAnchors.set(key, premieres);
     }
   }
-  for (const raw of input.items) {
+  // Process series first so that an alternate disc listing cannot take over a TV ID.
+  const releases = (raw: unknown) => isRecord(raw) && isReleaseType(raw.type);
+  for (const raw of [...input.items.filter(row => !releases(row)), ...input.items.filter(releases)]) {
     if (!isRecord(raw)) { warnings.push('目录含无效条目'); continue; }
-    if (raw.lang !== 'ja' || (raw.type !== 'tv' && raw.type !== 'web')) continue;
+    if (raw.lang !== 'ja' || (raw.type !== 'tv' && raw.type !== 'web' && !isReleaseType(raw.type))) continue;
     const originalTitle = text(raw.title);
     if (!originalTitle || !Array.isArray(raw.sites)) { warnings.push(`条目缺少标题或站点：${originalTitle || '未知'}`); continue; }
     const sites = raw.sites.filter(isRecord);
     const bgm = sites.find(x => x.site === 'bangumi');
     const bangumiId = bgm && /^\d+$/.test(String(bgm.id)) && Number(bgm.id) > 0 ? Number(bgm.id) : null;
+    const release = isReleaseType(raw.type);
+    if (release && (!bangumiId || !releaseTitle(originalTitle))) continue;
     const externalIds: NonNullable<Anime['externalIds']> = {};
     for (const site of sites) {
       const externalId = Number(site.id);
@@ -85,7 +90,11 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
     const translate = isRecord(raw.titleTranslate) ? raw.titleTranslate : {};
     const translations = Object.values(translate).flatMap(value => Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())) : []);
     const chinese = Array.isArray(translate['zh-Hans']) ? translate['zh-Hans'].find(x => typeof x === 'string' && x.trim()) : null;
-    const begin = text(raw.begin), premiere = instant(begin), broadcastRule = parseRule(text(raw.broadcast), begin, text(raw.end));
+    // Movie/OVA timestamps frequently encode an imprecise day. The matching
+    // Archive row supplies the actual release date before publication.
+    const begin = !release || calendarDay(raw.begin) ? text(raw.begin) : '';
+    const premiere = instant(begin);
+    const broadcastRule = release ? parseRule('', '', '') : parseRule(text(raw.broadcast), begin, text(raw.end));
     const candidates: NetworkAiring[] = [];
     let excludedNetwork = false;
     const platforms = sites.flatMap(site => {
@@ -101,6 +110,7 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       const regions = Array.isArray(site.regions) ? site.regions : Array.isArray(entry.regions) ? entry.regions : [];
       const name = site.site === 'gamer' ? '巴哈姆特动画疯（台湾）' : site.site === 'gamer_hk' ? '巴哈姆特动画疯（港澳）' : text(entry.title) || text(site.site);
       const platform = { name, url, regions: regions.filter((x): x is string => typeof x === 'string') };
+      if (release) return [platform];
       const releaseKind = site.releaseKind === 'regular' || site.releaseKind === 'member-advance' ? site.releaseKind : undefined;
       const rawPeriod = text(site.broadcast);
       const rule = parseNetworkRule(rawPeriod, text(site.begin), text(site.end), begin, broadcastRule);

@@ -35,6 +35,12 @@ export function seasonDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, sea
   return result;
 }
 
+// Labels describe the destination, relative to the currently open work.
+const directions: Record<number, [SeriesItem['relation'], SeriesItem['relation']]> = {
+  2: ['前传', '续集'], 3: ['续集', '前传'], 4: ['总集篇', '本篇'], 5: ['本篇', '总集篇'],
+  6: ['番外', '本篇'], 12: ['本篇', '番外'], 10: ['另一版本', '另一版本'], 11: ['衍生', '本篇'],
+};
+
 function relatedWorks(db: DatabaseSync, subject: number): SeriesItem[] | undefined {
   // UNION (not UNION ALL) visits each ID once, including reciprocal and cyclic links.
   const listed = (column: 'subject_id' | 'related_id') => `
@@ -42,19 +48,33 @@ function relatedWorks(db: DatabaseSync, subject: number): SeriesItem[] | undefin
     JOIN anime target ON target.id=link.anime_id AND target.listed=1`;
   const rows = db.prepare(`WITH RECURSIVE series(id) AS (
     VALUES (CAST(? AS INTEGER))
-    UNION SELECT r.related_id FROM series JOIN discovery_related r ON r.subject_id=series.id ${listed('related_id')}
-    UNION SELECT r.subject_id FROM series JOIN discovery_related r ON r.related_id=series.id ${listed('subject_id')}
-  ) SELECT series.id AS subject,p.public_id,a.title,a.season,r.relation
-    FROM series JOIN external_links l ON l.provider='bangumi' AND l.external_key=CAST(series.id AS TEXT)
+    UNION SELECT r.related_id FROM series JOIN discovery_related r ON r.subject_id=series.id AND r.relation IN (2,3) ${listed('related_id')}
+    UNION SELECT r.subject_id FROM series JOIN discovery_related r ON r.related_id=series.id AND r.relation IN (2,3) ${listed('subject_id')}
+  ), direct(id, relation, reversed) AS (
+    SELECT related_id,relation,0 FROM discovery_related WHERE subject_id=?
+    UNION ALL SELECT subject_id,relation,1 FROM discovery_related WHERE related_id=?
+  ), works(id) AS (SELECT id FROM series UNION SELECT id FROM direct)
+    SELECT p.public_id,a.title,a.season,a.type,json_extract(a.extra_json,'$.edition') AS edition,r.relation,r.reversed
+    FROM works JOIN external_links l ON l.provider='bangumi' AND l.external_key=CAST(works.id AS TEXT)
     JOIN anime a ON a.id=l.anime_id AND a.listed=1
     JOIN public_ids p ON p.anime_id=a.id AND p.main=1
-    LEFT JOIN discovery_related r ON r.subject_id=? AND r.related_id=series.id
-    ORDER BY a.season, a.begin_raw, p.public_id`).all(subject, subject);
+    LEFT JOIN direct r ON r.id=works.id
+    ORDER BY a.season, a.begin_raw, p.public_id`).all(subject, subject, subject);
+  // Both 番外 (6) and 衍生 (11) point back to 本篇 (12). Use the
+  // reverse-only 番外 fallback only if no explicit 衍生 link exists.
+  const spinoffs = new Set(rows.filter(row => row.relation === 11 && !row.reversed).map(row => row.public_id));
   const unique = new Map<string, SeriesItem>();
   for (const row of rows) {
+    if (row.reversed && row.relation === 12 && spinoffs.has(row.public_id)) continue;
     const id = String(row.public_id);
-    const relation = row.relation === 2 ? '前传' : row.relation === 3 ? '续集' : undefined;
-    unique.set(id, { id, title: String(row.title), season: String(row.season), relation: unique.has(id) ? undefined : relation });
+    const relation = directions[Number(row.relation)]?.[row.reversed ? 1 : 0];
+    const existing = unique.get(id);
+    if (existing) {
+      if (existing.relation !== relation) delete existing.relation;
+    } else {
+      unique.set(id, { id, title: String(row.title), season: String(row.season), relation,
+        type: row.type as SeriesItem['type'], ...(row.edition && { edition: row.edition as SeriesItem['edition'] }) });
+    }
   }
   if (unique.size > 1) return [...unique.values()];
 }

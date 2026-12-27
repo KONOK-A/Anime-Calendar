@@ -297,7 +297,7 @@ it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有�
   expect(restored.item('bgm:1')?.title).toBe('更新标题');
   expect(restored.status().warnings.join()).toContain('历史资料');
   expect(restored.catalogRatings(restored.catalog()!.items).ratings['bgm:2']).toEqual({
-    score: 8, refreshAt: +now + ARCHIVE_RATING_AGE, expiresAt: +now + ARCHIVE_RATING_AGE,
+    score: 8, provider: 'bangumi', refreshAt: +now + ARCHIVE_RATING_AGE, expiresAt: +now + ARCHIVE_RATING_AGE,
   });
   expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 8 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', episodes: 12, rating: { score: 8 } });

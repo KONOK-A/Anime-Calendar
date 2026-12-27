@@ -3,6 +3,7 @@ import { positive } from './catalog-supplement.js';
 import { isRecord } from './normalize.js';
 
 export const discoveryVersion = 1;
+const seriesRelations = new Set([2, 3, 4, 5, 6, 10, 11, 12]);
 // The optional weekly payload stores only names, IDs and usable relationships.
 export type EntityRow = [id: number, name: string, original: string, aliases: string[]];
 export type TagRow = [subject: number, tag: DiscoveryTag, votes: number | null];
@@ -28,7 +29,7 @@ export function validateDiscovery(raw: unknown): DiscoveryArchive {
       && positive(row[0]) && positive(row[1]) && (row[2] === 0 || positive(row[2])) && (row[3] === 1 || row[3] === 2)
       && (row[4] === 0 || positive(row[4])))
     || !Array.isArray(raw.tags) || !raw.tags.length || !raw.tags.every(row => Array.isArray(row) && positive(row[0]) && isDiscoveryTag(row[1]) && (row[2] === null || positive(row[2])))
-    || !Array.isArray(raw.related) || !raw.related.length || !raw.related.every(row => ids(row, 3) && (row[2] === 2 || row[2] === 3))) {
+    || !Array.isArray(raw.related) || !raw.related.length || !raw.related.every(row => ids(row, 3) && seriesRelations.has(row[2]!))) {
     throw Error('快照关联资料不完整');
   }
   // A broken voice export would otherwise look like a valid list of silent roles.
@@ -77,7 +78,7 @@ function entity(id: number, raw: Record<string, unknown>): EntityRow | null {
 
 type ReadMember = (name: string, accept: (row: Record<string, unknown>) => void) => Promise<void>;
 
-export async function extractDiscovery(read: ReadMember, subjects: Set<number>, tags: TagRow[]): Promise<DiscoveryArchive> {
+export async function extractDiscovery(read: ReadMember, subjects: Set<number>, tags: TagRow[]) {
   const staff: DiscoveryArchive['staff'] = [], cast: DiscoveryArchive['cast'] = [], related: DiscoveryArchive['related'] = [];
   const people = new Set<number>(), characters = new Set<number>();
   await read('subject-persons', ({ subject_id: s, person_id: p, position }) => {
@@ -108,10 +109,14 @@ export async function extractDiscovery(read: ReadMember, subjects: Set<number>, 
   for (const [s, work] of roles) for (const [c, role] of work) {
     if (!voiced.has(s + ':' + c)) cast.push([s, c, 0, role, 0]);
   }
+  const recuts = new Set<number>();
   await read('subject-relations', ({ subject_id: s, related_subject_id: other, relation_type: type }) => {
-    if (positive(s) && subjects.has(s) && positive(other) && subjects.has(other) && s !== other && (type === 2 || type === 3)) {
-      related.push([s, other, type]);
-    }
+    if (!positive(s) || !positive(other) || s === other || !positive(type) || !seriesRelations.has(type)) return;
+    // A compilation can reference a full version outside our catalog. Keep
+    // that evidence even though the other work will have no public link.
+    if (type === 4 && subjects.has(other)) recuts.add(other);
+    if (type === 5 && subjects.has(s)) recuts.add(s);
+    if (subjects.has(s) && subjects.has(other)) related.push([s, other, type]);
   });
   async function names(name: string, wanted: Set<number>) {
     const result: EntityRow[] = [];
@@ -122,6 +127,7 @@ export async function extractDiscovery(read: ReadMember, subjects: Set<number>, 
     });
     return result;
   }
-  return { version: discoveryVersion, people: await names('person', people), characters: await names('character', characters),
+  const discovery: DiscoveryArchive = { version: discoveryVersion, people: await names('person', people), characters: await names('character', characters),
     staff, cast, tags, related };
+  return { discovery, recuts };
 }

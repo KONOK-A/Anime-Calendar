@@ -19,7 +19,7 @@ export interface RatingSummary {
 }
 export const ratingProviders: RatingProvider[] = ['bangumi', 'mal', 'filmarks', 'anilist'];
 export function singleRatingProvider(summary: RatingSummary) {
-  if (summary.count === 1 && (summary.sources.length < ratingProviders.length || summary.sources.some(source => source.status === 'unavailable'))) {
+  if (summary.count === 1) {
     return summary.sources.find(row => row.status === 'ready')?.provider;
   }
 }

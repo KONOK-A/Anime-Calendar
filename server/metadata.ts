@@ -1,5 +1,6 @@
 import type { Anime, AnimeDetail, CatalogSnapshot } from '../shared/types.js';
 import { getAiringStatus } from '../shared/schedule.js';
+import { watchMode } from '../shared/work-format.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { bangumiRating, coverVariants } from './bangumi-preview.js';
 import { infoboxStaff } from './credits.js';
@@ -20,8 +21,15 @@ export function metadata(input: unknown, id: number): Metadata {
 }
 
 export function isHistorical(item: Anime, date: string, publishedAt: string, snapshot: CatalogSnapshot, now: Date) {
-  if (!date || !publishedAt || item.resumeDate !== undefined || snapshot.activeIds.includes(item.id)
+  if (!publishedAt || item.resumeDate !== undefined || snapshot.activeIds.includes(item.id)
     || snapshot.overrides.active.some(a => a.animeId === item.id && a.active)) return false;
+  // A released film has no season finale. The snapshot still expires under
+  // the same age policy as completed series, independent of streaming dates.
+  const total = item.reviewedEpisodes === undefined ? item.releaseEpisodes : item.reviewedEpisodes;
+  if (watchMode(item, total ?? null) === 'single' && /^\d{4}-\d\d-\d\d$/.test(item.begin)) {
+    return item.begin <= publishedAt.slice(0, 10);
+  }
+  if (!date) return false;
   // Preserve older catalogs that don't specify end dates. In the current
   // year require a confirmed end, including network dates and exceptions.
   const year = publishedAt.slice(0, 4);

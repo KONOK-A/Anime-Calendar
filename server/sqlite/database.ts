@@ -4,13 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 
 export const databaseName = 'anime-calendar.sqlite';
 const applicationId = 0x414e494d; // ANIM
-const schemaVersion = 1;
+const schemaVersion = 2;
 
-const schema = `
-CREATE TABLE anime (
+const animeTable = (name: 'anime' | 'anime_v2') => `
+CREATE TABLE ${name} (
   id INTEGER PRIMARY KEY,
   title TEXT NOT NULL, original_title TEXT NOT NULL,
-  type TEXT NOT NULL CHECK(type IN ('tv','web')),
+  type TEXT NOT NULL CHECK(type IN ('tv','web','movie','ova')),
   season TEXT NOT NULL, begin_raw TEXT NOT NULL, official_site TEXT, source_url TEXT NOT NULL,
   sort_order INTEGER NOT NULL, listed INTEGER NOT NULL CHECK(listed IN (0,1)),
   active INTEGER NOT NULL CHECK(active IN (0,1)),
@@ -19,8 +19,9 @@ CREATE TABLE anime (
   reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1)),
   episodes INTEGER CHECK(episodes IS NULL OR (episodes>0 AND reviewed=1)),
   extra_json TEXT NOT NULL CHECK(json_type(extra_json)='object')
-) STRICT;
-CREATE INDEX by_season ON anime(season,sort_order) WHERE listed=1;
+) STRICT;`;
+const seasonIndex = 'CREATE INDEX by_season ON anime(season,sort_order) WHERE listed=1;';
+const schema = `${animeTable('anime')}${seasonIndex}
 
 CREATE TABLE public_ids (
   public_id TEXT PRIMARY KEY, anime_id INTEGER NOT NULL REFERENCES anime(id),
@@ -83,6 +84,23 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
+// SQLite cannot widen a CHECK constraint in place. Keep all child references
+// pointing at "anime" while replacing the parent inside a single transaction.
+function migrateCatalog(db: DatabaseSync) {
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    transaction(db, () => {
+      db.exec(`${animeTable('anime_v2')}
+        INSERT INTO anime_v2 SELECT * FROM anime;
+        DROP TABLE anime;
+        ALTER TABLE anime_v2 RENAME TO anime;
+        ${seasonIndex}`);
+      checkDatabase(db);
+      db.exec(`PRAGMA user_version=${schemaVersion}`);
+    });
+  } finally { db.exec('PRAGMA foreign_keys=ON'); }
+}
+
 export function openDatabase(path: string, options: { readOnly?: boolean } = {}): DatabaseSync {
   const readOnly = options.readOnly ?? false;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000, readOnly });
@@ -91,6 +109,8 @@ export function openDatabase(path: string, options: { readOnly?: boolean } = {})
     const owner = db.prepare('PRAGMA application_id').get()!.application_id;
     if (!readOnly && version === 0 && owner === 0 && !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       transaction(db, () => db.exec(schema + `PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion};`));
+    } else if (owner === applicationId && version === 1) {
+      if (!readOnly) migrateCatalog(db);
     } else if (owner !== applicationId || version !== schemaVersion) {
       throw new Error('数据库标识或版本不匹配，已停止操作。');
     }

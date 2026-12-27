@@ -132,7 +132,7 @@ test('季度评分：等待和部分结果都保留首播列表，评分完整�
     await page.getByRole('combobox', { name: '作品排序' }).selectOption('rating');
     await expect.poll(() => calls).toBe(1);
     await expect(results).toContainText('正在加载评分');
-    await expect(results).toContainText('评分加载中，暂按首播顺序');
+    await expect(results).toContainText('评分加载中，暂按时间顺序');
     await expect(cards).toHaveCount(24);
     await expect(cards.first()).toHaveAttribute('data-anime-id', 'bgm:1000');
     await expect(cards.first()).toBeVisible();
@@ -153,7 +153,7 @@ test('季度评分：等待和部分结果都保留首播列表，评分完整�
   }
   await expect(cards).toHaveCount(24);
   await expect(cards.first()).toHaveAttribute('data-anime-id', 'bgm:1024');
-  await expect(results).not.toContainText('评分加载中，暂按首播顺序');
+  await expect(results).not.toContainText('评分加载中，暂按时间顺序');
 });
 
 test('季度评分：评分排序与搜索/类型筛选配合，详情返回和重载恢复排序与页码', async ({ page }) => {
@@ -178,7 +178,7 @@ test('季度评分：服务失败保留首播列表，快速切换季度不会�
   await expect(cards).toHaveCount(24);
   await expect(cards.first()).toHaveAttribute('data-anime-id', 'bgm:1000');
   await expect(cards.first()).toBeVisible();
-  await expect(page.locator('.catalog-results')).toContainText('暂按首播顺序');
+  await expect(page.locator('.catalog-results')).toContainText('暂按时间顺序');
   await expect(page.locator('.catalog-results')).not.toContainText('评分加载中');
   await expect(page.getByRole('button', { name: '重试', exact: true })).toBeVisible();
   const sort = page.getByRole('combobox', { name: '作品排序' });

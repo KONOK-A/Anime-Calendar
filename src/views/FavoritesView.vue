@@ -7,7 +7,7 @@ import { useAppState } from '../state';
 import { WATCHLIST_PAGE_SIZE } from '../browse';
 import { markDisclosureInput, useListMotion } from '../motion';
 import { dateKey, seasonLabel } from '../../shared/schedule';
-import { createCatalogMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
+import { createWorkMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
 import WatchEntry from '../watchlist/WatchEntry.vue';
 import WatchImprint from '../watchlist/WatchImprint.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
@@ -151,9 +151,9 @@ function planDate(id: string) {
   return entry && entry.status !== 'completed' && entry.status !== 'dropped' ? entry.plannedDate : null;
 }
 const match = computed(() => {
-  const matches = normalizeSearchTitle(browse.query) ? createCatalogMatcher(browse.query) : null;
+  const matches = normalizeSearchTitle(browse.query) ? createWorkMatcher(browse.query) : null;
   return scope.value.filter(id => {
-    return (!matches || matches(searchIndex.value.get(id)!) >= 0)
+    return (!matches || matches(searchIndex.value.get(id)!, title(id)) >= 0)
       && (!browse.status || (orderingRecords.value.get(id)?.status ?? 'wanted') === browse.status)
       && (!browse.season || title(id)?.season === browse.season);
   }).sort((a, b) => {

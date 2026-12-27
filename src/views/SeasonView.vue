@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { getAiringStatus, seasonLabel } from '../../shared/schedule';
-import { createCatalogMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
+import { formatLabels, supportsAiringFilter, workFormat } from '../../shared/work-format';
+import { createWorkMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
 import { matchesTags, MAX_CREDIT_SELECTION, type SeasonDiscovery, type Suggestion } from '../../shared/discovery';
-import type { SearchCriteria } from '../discovery';
+import { useFormatNotice, type SearchCriteria } from '../discovery';
 import SeasonChoices from '../components/SeasonChoices.vue';
 import AnimeCard from '../components/AnimeCard.vue';
 import SeasonImprint from '../components/SeasonImprint.vue';
@@ -35,28 +36,33 @@ const years = computed(() => [...new Set([year.value, String(new Date(state.now.
 watch(season, value => { state.browse.seasons[value] ??= { query: '', type: '', page: 1 }; }, { immediate: true });
 const view = computed(() => state.browse.seasons[season.value]!);
 const query = computed({ get: () => view.value.query, set: value => { view.value.query = value; } });
-const type = computed({ get: () => view.value.type, set: value => { view.value.type = value; } });
+const { notice: formatNotice, update: notifyFormat } = useFormatNotice();
+const type = computed({ get: () => view.value.type, set: value => {
+  const cleared = value === 'movie' && !!view.value.airing;
+  if (cleared) view.value.airing = '';
+  notifyFormat(cleared);
+  view.value.type = value;
+} });
 const page = computed({ get: () => view.value.page, set: value => { view.value.page = value; } });
 const sort = computed<SeasonSort>({ get: () => view.value.sort ?? 'premiere', set: value => { view.value.sort = value; } });
 const seasonItems = computed(() => (state.catalog.value?.items ?? []).filter(item => item.season === season.value));
-const seasonIds = computed(() => seasonItems.value.map(item => item.id).sort().join(','));
-const seasonRatingIdentity = computed(() => seasonItems.value.map(ratingItemIdentity).sort().join(','));
+// Sort the public matches before pagination. Never send a private favorites exclusion list.
+const rankingIds = computed(() => candidates.value.map(item => item.id).sort());
+const needsRanking = computed(() => sort.value === 'rating' && filtered.value.length > 1);
+const seasonRatingIdentity = computed(() => needsRanking.value ? candidates.value.map(ratingItemIdentity).sort().join(',') : '');
 const ratingOwner = {}, ratings = state.seasonRatings;
-const usableRatings = computed(() => ratings.snapshot.value?.scope.season === season.value && ratings.snapshot.value.ids.slice().sort().join(',') === seasonIds.value);
+const usableRatings = computed(() => ratings.snapshot.value?.scope.season === season.value && ratings.snapshot.value.ids.slice().sort().join(',') === rankingIds.value.join(','));
 const displayedSort = computed<SeasonSort>(() => sort.value === 'rating' && usableRatings.value ? 'rating' : 'premiere');
 const summaries = computed(() => {
   const items = new Map(seasonItems.value.map(item => [item.id, item]));
   return new Map(usableRatings.value ? ratings.snapshot.value!.entries.map(entry => [entry.id, entry.summary ?? resolveRatingSummary(undefined, undefined, entry.rating, items.get(entry.id)?.sourceUrl ?? '', entry.fetchedAt)]) : []);
 });
 const scores = computed(() => new Map(usableRatings.value ? ratings.snapshot.value!.entries.map(entry => [entry.id, entry.summary ?? entry.rating]) : []));
-function loadRatings() { return ratings.load(season.value, seasonItems.value.map(item => item.id), ratingOwner, seasonItems.value); }
+function loadRatings() { return ratings.load(season.value, rankingIds.value, ratingOwner, seasonItems.value); }
 function retryRatings() {
   void loadRatings();
   sortPicker.value?.focus();
 }
-watch([sort, season, seasonRatingIdentity, () => state.loading.value], () => {
-  if (sort.value === 'rating' && !state.loading.value && seasonItems.value.length) void loadRatings(); else ratings.cancel(ratingOwner);
-}, { immediate: true });
 onUnmounted(() => ratings.cancel(ratingOwner));
 const searchTerm = computed(() => normalizeSearchTitle(query.value) ? query.value.trim() : '');
 const discovery = ref<SeasonDiscovery>();
@@ -132,19 +138,26 @@ const saved = computed(() => new Set(state.favorites.value));
 const candidates = computed(() => {
   const { airing, adaptation } = view.value;
   const snapshot = state.catalog.value;
-  const match = createCatalogMatcher(searchTerm.value);
+  const match = createWorkMatcher(searchTerm.value);
   return seasonItems.value.filter(item =>
-    matchesExtra(item.id) && (!type.value || item.type === type.value)
-    && (!airing || snapshot && getAiringStatus(item, snapshot, state.now.value) === airing)
+    matchesExtra(item.id) && (!type.value || workFormat(item) === type.value)
+    && (!airing || snapshot && supportsAiringFilter(item) && getAiringStatus(item, snapshot, state.now.value) === airing)
     && (!adaptation || adaptationById.value.get(item.id) === adaptation)
-    && (!searchTerm.value || match(names.value.get(item.id)!) >= 0));
+    && (!searchTerm.value || match(names.value.get(item.id)!, item) >= 0));
 });
-const matching = computed(() => {
-  const filtered = view.value.hideSaved ? candidates.value.filter(item => !saved.value.has(item.id)) : candidates.value;
-  return sortSeasonAnime(filtered, displayedSort.value, scores.value, state.timezone.value);
-});
+const filtered = computed(() => view.value.hideSaved ? candidates.value.filter(item => !saved.value.has(item.id)) : candidates.value);
+const matching = computed(() => sortSeasonAnime(filtered.value, displayedSort.value, scores.value, state.timezone.value, state.catalog.value?.overrides.events));
+watch([season, seasonRatingIdentity, () => state.loading.value], (_, __, cleanup) => {
+  if (!needsRanking.value || state.loading.value) { ratings.cancel(ratingOwner); return; }
+  // Don't start an upstream ranking for every intermediate search keystroke.
+  if (searchTerm.value) {
+    ratings.cancel(ratingOwner);
+    const timer = window.setTimeout(loadRatings, 180);
+    cleanup(() => window.clearTimeout(timer));
+  } else void loadRatings();
+}, { immediate: true });
 const ratingStatus = computed(() => {
-  if (sort.value !== 'rating' || !matching.value.length) return '';
+  if (!needsRanking.value) return '';
   if (!ratings.loading.value) return ratings.error.value ?? '';
   if (usableRatings.value) return '';
   const { processed, total } = ratings.progress.value;
@@ -238,8 +251,8 @@ async function changePage(value: number) {
           <a class="catalog-search-link" :href="searchLink" role="link" @click="explainSelectionLimit"
             :tabindex="searchLink ? undefined : 0" @keydown.enter="explainSelectionLimit">全站搜索<Icon name="chevron" :size="13" /></a>
         </div>
-        <select v-model="type" class="catalog-picker type-picker" aria-label="作品类型"><option value="">全部类型</option><option value="tv">TV 动画</option><option value="web">Web 动画</option></select>
-        <select ref="sortPicker" v-model="sort" class="catalog-picker sort-picker" aria-label="作品排序"><option value="premiere">首播顺序</option><option value="rating">评分从高到低</option></select>
+        <select v-model="type" class="catalog-picker type-picker" aria-label="作品类型"><option value="">全部类型</option><option v-for="(name, key) in formatLabels" :key="key" :value="key">{{ key === 'tv' ? 'TV 动画' : key === 'web' ? 'Web 动画' : name }}</option></select>
+        <select ref="sortPicker" v-model="sort" class="catalog-picker sort-picker" aria-label="作品排序"><option value="premiere">时间顺序</option><option value="rating">评分从高到低</option></select>
         <div class="catalog-density" role="group" aria-label="每行作品数量" :style="{ '--density-index': state.catalogColumns.value - 4 }"><span class="density-marker" aria-hidden="true" />
           <button v-for="option in columnOptions" :key="option.count" type="button" :aria-label="`每行显示${option.count}部`" :title="option.label" :aria-pressed="state.catalogColumns.value === option.count" @click="state.setCatalogColumns(option.count)">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><g v-for="row in option.rows" :key="row"><rect v-for="column in option.columns" :key="column" :x="3 + (column - 1) * (21 / option.columns)" :y="3 + (row - 1) * (21 / option.rows)" :width="21 / option.columns - 3" :height="21 / option.rows - 3" rx="1" /></g></svg>
@@ -260,8 +273,9 @@ async function changePage(value: number) {
         <div class="catalog-result-tools">
           <p class="catalog-result-meta">
             <span aria-live="polite">{{ hasFilters && !waitingForChoices && !state.loading.value && state.catalog.value ? `找到 ${matching.length} 部作品` : '' }}</span>
-            <span v-if="activeFilters.length && !filtersOpen">{{ activeFilters.join(' · ') }}</span>
-            <span v-if="sort === 'rating' && matching.length">{{ displayedSort === 'rating' ? '评分从高到低' : ratings.loading.value ? '评分加载中，暂按首播顺序' : '暂按首播顺序' }}</span>
+            <span v-if="formatNotice" role="status">{{ formatNotice }}</span>
+            <span v-else-if="activeFilters.length && !filtersOpen">{{ activeFilters.join(' · ') }}</span>
+            <span v-if="needsRanking">{{ displayedSort === 'rating' ? '评分从高到低' : ratings.loading.value ? '评分加载中，暂按时间顺序' : '暂按时间顺序' }}</span>
           </p>
           <div class="rating-status">
             <span aria-live="polite">{{ ratingStatus }}</span>
@@ -275,7 +289,7 @@ async function changePage(value: number) {
         <button type="button" class="text-button" @click="retryDiscovery++">重试</button>
       </div>
       <div v-show="filtersOpen" id="season-filters" class="season-filter-panel" @keydown.esc="collapseFilters">
-        <div role="group" aria-label="播出状态">
+        <div v-if="type !== 'movie'" role="group" aria-label="播出状态">
           <span>播出状态</span>
           <button v-for="(label, key) in airingChoices" :key="key" type="button" :aria-pressed="(view.airing ?? '') === key" @click="view.airing = key">{{ label }}</button>
         </div>

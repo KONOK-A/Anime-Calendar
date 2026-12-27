@@ -3,8 +3,8 @@ import { databaseName, openDatabase } from './sqlite/database.js';
 import { mkdir, mkdtemp, rmdir, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ARCHIVE_FILE, readArchive } from './archive.js';
-import { buildArchive, publishArchive } from './archive-builder.js';
+import { ARCHIVE_FILE, archiveVersion, readArchive } from './archive.js';
+import { buildArchive, catalogReleaseIds, publishArchive } from './archive-builder.js';
 import { downloadRelease, latestRelease, verifyRelease } from './archive-download.js';
 import { configureNetwork } from './network.js';
 import { runtimeConfig } from './runtime.js';
@@ -15,7 +15,7 @@ async function update() {
   await configureNetwork();
   const release = await latestRelease();
   const old = await readArchive(join(dataDirectory, ARCHIVE_FILE)).catch(() => null);
-  if (old?.digest === release.digest && old.discovery) {
+  if (old?.version === archiveVersion && old.digest === release.digest && old.discovery) {
     console.log('Bangumi Archive 已是最新快照，跳过下载。');
     return;
   }
@@ -26,7 +26,7 @@ async function update() {
   try {
     if (localFile) await verifyRelease(release, zip);
     else await downloadRelease(release, zip);
-    const linked = new Set<number>();
+    const linked = await catalogReleaseIds(dataDirectory);
     const path = join(dataDirectory, databaseName);
     if (existsSync(path)) {
       const db = openDatabase(path, { readOnly: true });

@@ -9,7 +9,7 @@ import { writeSources } from './sources.js';
 import type { loadResources } from './resources.js';
 
 type Preview = BangumiPreview & { at: number; imageAt: number };
-type History = Pick<ArchiveRow, 'summary' | 'tags' | 'episodes' | 'date' | 'rating'>;
+type History = Pick<ArchiveRow, 'summary' | 'tags' | 'episodes' | 'date' | 'rating' | 'duration'>;
 
 // The API keeps using the last committed view throughout a refresh, including
 // the time spent waiting on other publishers. Install this result only after COMMIT.

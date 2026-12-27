@@ -29,6 +29,32 @@ afterEach(async () => {
   for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
+it('上游未换包，提取版本升级后仍能重建网络番外、电影及制作信息，缺包时沿用 SQLite', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'discovery-upgrade-'));
+  directories.push(directory);
+  const open = () => AnimeService.open({ directory, overridesPath: join(directory, 'overrides.json'),
+    now: () => new Date('2026-12-21T00:00:00Z'), fetcher: async url => Response.json(url.endsWith('/calendar') ? rawCalendar : rawCatalog) });
+  await publishArchive(directory, upgraded);
+  service = await open();
+  await service.refresh();
+  expect(service.item('bgm:99')).toBeUndefined();
+  await service.drain(); service.close();
+  const movie = archiveRow({ type: 2, platform: 3, name: '旧日的长旅', id: 99, nsfw: false, meta_tags: ['日本'],
+    date: '2008-07-01', infobox: '|上映年度=2008年7月1日\n|片长=100分' }, publishedAt)!;
+  await publishArchive(directory, { ...upgraded, version: 2, rows: [...upgraded.rows, movie] });
+  for (const missing of [false, true]) {
+    if (missing) await unlink(join(directory, ARCHIVE_FILE));
+    service = await open();
+    expect(service.item('bgm:99')).toMatchObject({ type: 'movie', season: '2008-3' });
+    expect(service.searchDiscovery({ filters: { studios: [10] } })?.items.map(i => i.id)).toEqual(['bgm:99']);
+    if (missing) {
+      await service.refresh();
+      expect(service.item('bgm:99')).toBeDefined();
+      expect(await service.detail('bgm:99')).toMatchObject({ duration: '100 分钟' });
+    } else { await service.drain(); service.close(); }
+  }
+});
+
 it('同一摘要可补建关联，未变时不重写，重启与写入失败保留已提交关系', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'discovery-'));
   directories.push(directory);

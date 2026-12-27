@@ -124,7 +124,7 @@ test('首页真正未关联的来源保留未关联结果，不反复取分', as
   const { card } = await prepare(page, false); let requests = 0;
   await page.route(ratingPath, route => { requests++; return route.fulfill({ json: partial('unlinked') }); });
   await page.goto('/#/weekly');
-  await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', '综合评分 8.0 / 10');
+  await expect(card.locator('.rating-badge')).toHaveAttribute('aria-label', 'Bangumi 评分 8.0 / 10');
   await page.clock.runFor(5000);
   expect(requests).toBe(1);
   await expect(page).toHaveURL(/#\/weekly$/);

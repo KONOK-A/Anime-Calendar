@@ -25,9 +25,12 @@ const members: Record<string, object[]> = {
     { subject_id: 1, character_id: 12, type: 1 }, { subject_id: 2, character_id: 12, type: 2 },
     { subject_id: 1, character_id: 99, type: 2 },
   ],
-  'subject-relations': [{ subject_id: 1, related_subject_id: 2, relation_type: 3 }, { subject_id: 1, related_subject_id: 3, relation_type: 1 }],
+  'subject-relations': [{ subject_id: 1, related_subject_id: 2, relation_type: 3 }, { subject_id: 1, related_subject_id: 3, relation_type: 1 },
+    { subject_id: 1, related_subject_id: 5, relation_type: 6 }, { subject_id: 2, related_subject_id: 4, relation_type: 10 },
+    { subject_id: 1, related_subject_id: 4, relation_type: 8 }, { subject_id: 6, related_subject_id: 2, relation_type: 5 }],
   subject: Array.from({ length: 6000 }, (_, i) => ({
     type: 2, platform: 1, nsfw: false, id: i + 1, name: '虚构' + i,
+    ...(i === 5 && { platform: 3, meta_tags: ['日本'], date: '2012-07-01', infobox: '|上映年度=2012年7月1日' }),
     ...(!i && { meta_tags: ['日本', '校园'], tags: [{ name: '推理', count: 30 }, { name: '星工房', count: 900 }] }),
   })),
 };
@@ -43,6 +46,22 @@ vi.mock('yauzl', () => ({
 }));
 
 describe('Archive discovery', () => {
+  it('补录候选和基础源关联不要求都有日本标签，无关的境外电影不进入提取物', async () => {
+    const original = members.subject;
+    const links = members['subject-relations'];
+    try {
+      members['subject-relations'] = [...links, { subject_id: 7002, related_subject_id: 7003, relation_type: 5 }];
+      members.subject = [...original, ...[7001, 7002, 7003].map(id => ({
+        type:2, platform:3, nsfw:false, id, name:'独立影片'+id,
+        infobox:'|上映年度=2020年2月2日', date:'2020-02-02', meta_tags:id===7001 ? ['日本'] : [],
+      }))];
+      const data = await buildArchive('sample', {digest: '1'.repeat(64), publishedAt: '2026-12-15T21:00:00Z', filename: '', url: '', size: 1 },
+        new Set([7002]));
+      expect(data.rows.filter(r => r.id >= 7001).map(r => r.id)).toEqual([7001,7002]);
+      expect(data.rows.find(r=>r.id===7002)?.recut).toBe(true);
+      expect(data.discovery?.related.some(([a]) => a === 7002)).toBe(false);
+    } finally { members.subject = original; members['subject-relations'] = links; }
+  });
   it('按职位、条目和角色建立关联，区分同名主体、不同版本和无配音角色', async () => {
     const data = await buildArchive('sample', { digest: '1'.repeat(64), publishedAt: '2026-12-15T21:00:00Z', filename: '', url: '', size: 1 });
     const index = validateArchive(JSON.parse(JSON.stringify(data))).discovery;
@@ -53,7 +72,9 @@ describe('Archive discovery', () => {
     expect(index?.cast).toEqual(expect.arrayContaining([[1,12,12,1,0], [1,12,13,1,3], [2,12,13,2,0], [1,99,0,2,0]]));
     expect(index?.cast).toHaveLength(4);
     expect(index?.tags).toEqual([[1,'校园',null], [1,'推理',30]]);
-    expect(index?.related).toEqual([[1,2,3]]);
+    expect(data.version).toBe(3);
+    expect(index?.related).toEqual([[1,2,3], [1,5,6], [2,4,10], [6,2,5]]);
+    expect(data.rows.find(row => row.id === 6)?.include).toBe(false);
     expect(data.rows[0].tags).toContain('星工房');
   });
 });

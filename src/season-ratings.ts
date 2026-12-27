@@ -35,6 +35,9 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
   function load(season: string, requestedIds: string[], owner: object = defaultOwner, items: readonly RatingItem[] = []): Promise<void> {
     expire(Date.now());
     const ids = [...requestedIds].sort(), key = `ratings:${season}`, byId = new Map(items.map(item => [item.id, item]));
+    const subset = items.length > ids.length;
+    const params = new URLSearchParams({ season });
+    if (subset) params.set('ids', ids.join(','));
     const wanted = `${key}|${ids.map(id => ratingItemIdentity(byId.get(id) ?? { id })).join(',')}`;
     if (signature === wanted && loading.value) { owners.add(owner); return readyPromise; }
     cancel(); signature = wanted; const round = version; controller = new AbortController();
@@ -47,8 +50,12 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
     void (async () => {
       const stored = await cache.read('views', key, (value): value is SeasonRatings => isSeasonRatings(value) && value.entries.every(entry => ratingMatchesItem(entry.summary, byId.get(entry.id))));
       if (!current()) return;
-      if (stored && complete(stored.data) && matches(stored.data, season, ids) && (!snapshot.value?.updatedAt || !stored.data.updatedAt || Date.parse(stored.data.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
-        snapshot.value = expireSeasonRatings(stored.data, Date.now());
+      // A filtered result may reuse the full edition but must never replace it.
+      if (stored && complete(stored.data) && matches(stored.data, season, subset ? [...byId.keys()].sort() : ids) && (!snapshot.value?.updatedAt || !stored.data.updatedAt || Date.parse(stored.data.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
+        const selected = new Set(ids);
+        const data = subset ? { ...stored.data, ids, total: ids.length, processed: ids.length,
+          entries: stored.data.entries.filter(entry => selected.has(entry.id)) } : stored.data;
+        snapshot.value = expireSeasonRatings(data, Date.now());
         snapshotSignature = wanted; settle();
       }
       // After the first usable ranking only the final update can change the UI.
@@ -61,7 +68,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           active.signal.addEventListener('abort', abort, { once: true });
         });
         if (!current()) return;
-        const response = await fetcher(`/api/catalog/ratings?season=${encodeURIComponent(season)}`, {
+        const response = await fetcher(`/api/catalog/ratings?${params}`, {
           headers: finalOnly ? { Prefer: 'return=minimal' } : {},
           signal: AbortSignal.any([active.signal, AbortSignal.timeout(15_000)]),
         });
@@ -95,7 +102,8 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           });
           snapshot.value = expireSeasonRatings({ ...value, entries }, Date.now());
           snapshotSignature = wanted;
-          void cache.write('views', key, snapshot.value, null); settle();
+          if (!subset) void cache.write('views', key, snapshot.value, null);
+          settle();
         }
         if (value.status !== 'loading') { if (value.status === 'partial') error.value = '部分评分暂时没拿到，已先显示其余结果'; return; }
         finalOnly = !!snapshot.value;

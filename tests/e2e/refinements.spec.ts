@@ -92,17 +92,17 @@ test('季度、追番和番表卡片显示有效评分，无投票作品不显�
   await page.goto('/#/season/2026/4');
   const catalog = page.locator('.catalog-page');
   const rated = catalog.locator('.anime-card[data-anime-id="bgm:1"]');
-  await expect(rated.getByLabel('综合评分 7.8 / 10', { exact: true })).toBeVisible();
+  await expect(rated.getByLabel('Bangumi 评分 7.8 / 10', { exact: true })).toBeVisible();
   const unrated = catalog.locator('.anime-card[data-anime-id="bgm:2"]');
   await expect(unrated.locator('.poster-ready')).toBeVisible();
   await expect(unrated.locator('.card-rating')).toHaveCount(0);
   await rated.getByRole('button', { name: '追番星旅', exact: true }).click();
   await page.getByRole('link', { name: /我的追番/ }).click();
   await page.getByRole('button', { name: '全部作品', exact: true }).click();
-  await expect(page.locator('.collection-grid').getByLabel('综合评分 7.8 / 10', { exact: true })).toBeVisible();
+  await expect(page.locator('.collection-grid').getByLabel('Bangumi 评分 7.8 / 10', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '本周番表', exact: true }).click();
   if (info.project.name === 'mobile') await page.getByRole('button', { name: '星期一', exact: false }).click();
-  await expect(page.locator('.weekly-grid').getByLabel('综合评分 7.8 / 10', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('.weekly-grid').getByLabel('Bangumi 评分 7.8 / 10', { exact: true }).first()).toBeVisible();
 });
 
 test('旧服务没有评分字段或接口时显示可重试状态，不伪装成零分', async ({ page }) => {

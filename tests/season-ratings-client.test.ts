@@ -9,6 +9,27 @@ import type { Anime } from '../shared/types';
 const snapshot = (season = '2026-4'): SeasonRatings => ({ schemaVersion: 1, scope: { type: 'ratings', key: `ratings:${season}`, season }, ids: ['bgm:1'], entries: [{ id: 'bgm:1', rating: { score: 8, total: 20, rank: null }, fetchedAt: '2026-10-30T00:00:00Z', error: null }], total: 1, processed: 1, status: 'ready', updatedAt: '2026-10-30T00:00:00Z' });
 afterEach(() => vi.useRealTimers());
 describe('评分摘要加载与缓存', () => {
+  it('筛选排名只请求匹配的作品，先利用整季快照且不覆盖它', async () => {
+    const cache = new DataCache(() => {}, undefined);
+    const ids = ['bgm:1','bgm:2','bgm:3'];
+    const full = { ...snapshot(), ids, entries: ids.map(id => ({...snapshot().entries[0]!, id})), total:3, processed:3 };
+    await cache.write('views','ratings:2026-4',full,null);
+    const calls: string[] = [];
+    const pending = Promise.withResolvers<Response>();
+    const client = createSeasonRatings(cache, async url => { calls.push(String(url)); return pending.promise; });
+    const selected = ids.slice(1);
+    const loaded = client.load('2026-4',selected,{},ids.map(id => ({id})));
+    try {
+      await vi.waitFor(() => expect(calls.length).toBe(1));
+      expect(new URL(calls[0]!, 'http://localhost').searchParams.get('ids')).toBe('bgm:2,bgm:3');
+      expect(client.snapshot.value?.entries.map(e => e.id)).toEqual(selected);
+    } finally {
+      pending.resolve(Response.json({ ...full, ids:selected, entries:full.entries.slice(1), total:2, processed:2 }));
+      await loaded;
+    }
+    await vi.waitFor(() => expect(client.loading.value).toBe(false));
+    expect((await cache.read('views','ratings:2026-4',isSeasonRatings))?.data.ids).toEqual(ids);
+  });
   it('离线读取旧季榜时按各站实际时间剔除过期分，重新排序且保留其它站点', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-07T01:00:00Z'));
     const fresh = new Date().toISOString(), cache = new DataCache(() => {}, undefined);

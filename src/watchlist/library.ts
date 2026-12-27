@@ -14,6 +14,7 @@ export interface WatchBackupPreview extends ParsedWatchBackup {
 }
 
 interface LibraryOptions {
+  singleWork(id: string): boolean | undefined;
   favorites: Ref<string[]>;
   storage: Pick<Storage, 'getItem' | 'setItem'>;
   lock(work: () => void | Promise<void>): Promise<void>;
@@ -107,8 +108,18 @@ export function useWatchLibrary(options: LibraryOptions) {
     return commit(async () => withRecord(id, await store.record(id, change)));
   }
 
+  function editRecord(previous: WatchRecord, patch: WatchRecordPatch, at: string, total?: number | null) {
+    const single = options.singleWork(previous.id);
+    if (single !== false) {
+      // The catalogue may have resolved an episode draft to a standalone work.
+      const complete = single && patch.status === 'completed';
+      patch = { ...patch, watched: complete && !previous.watched ? 1 : previous.watched };
+    }
+    return updateWatchRecord(previous, patch, at, total);
+  }
+
   function patchRecord(id: string, patch: WatchRecordPatch, total?: number | null) {
-    return mutateRecord(id, previous => updateWatchRecord(previous ?? defaultWatchRecord(id), patch, stamp(), total));
+    return mutateRecord(id, previous => editRecord(previous ?? defaultWatchRecord(id), patch, stamp(), total));
   }
 
   function changeRecords(snapshot: WatchSnapshot, ids: string[], patch: WatchRecordPatch, total?: number | null) {
@@ -116,7 +127,7 @@ export function useWatchLibrary(options: LibraryOptions) {
     const at = stamp();
     for (const id of new Set(ids)) {
       const previous = records.get(id) ?? defaultWatchRecord(id);
-      records.set(id, updateWatchRecord(previous, patch, at, total));
+      records.set(id, editRecord(previous, patch, at, total));
     }
     return { ...snapshot, records: [...records.values()] };
   }
@@ -128,17 +139,22 @@ export function useWatchLibrary(options: LibraryOptions) {
 
   async function incrementWatch(id: string, total?: number | null) {
     let previous: WatchRecord | undefined;
+    const single = options.singleWork(id);
+    if (single === undefined) return false;
     let saved!: WatchRecord;
     const ok = await mutateRecord(id, current => {
       previous = current;
-      if (previous && (previous.archived || !['wanted', 'watching'].includes(previous.status))) {
+      if (single !== options.singleWork(id) || previous && (previous.archived || !['wanted', 'watching'].includes(previous.status))) {
         throw new Error('观看状态已改变，请核对后再试');
       }
-      saved = updateWatchRecord(previous ?? defaultWatchRecord(id), { watched: (previous?.watched ?? 0) + 1 }, stamp(), total);
+      const patch: WatchRecordPatch = single
+        ? { status: 'completed', watched: previous?.watched || 1 }
+        : { watched: (previous?.watched ?? 0) + 1 };
+      saved = updateWatchRecord(previous ?? defaultWatchRecord(id), patch, stamp(), total);
       return saved;
     });
     if (!ok) return false;
-    notify(saved.status === 'completed' ? `已看完 · ${saved.watched} 集` : `已看 ${saved.watched} 集`, 'info', {
+    notify(single ? '已标记看完' : saved.status === 'completed' ? `已看完 · ${saved.watched} 集` : `已看 ${saved.watched} 集`, 'info', {
       label: '撤销',
       run: () => {
         void mutateRecord(id, current => {
@@ -205,8 +221,18 @@ export function useWatchLibrary(options: LibraryOptions) {
   const titleQueue = new Map<string, WatchTitle>();
   let titleTimer: ReturnType<typeof setTimeout> | undefined;
   let titleWriteWarning = false;
-  function rememberWatchTitles(titles: WatchTitle[]) {
+  async function saveTitles(titles: WatchTitle[]) {
+    try {
+      await store.mergeTitles(titles);
+    } catch {
+      if (!disposed && !titleWriteWarning) { titleWriteWarning = true; notify('部分作品信息缓存失败'); }
+    }
+  }
+
+  function rememberWatchTitles(titles: WatchTitle[], immediate = false) {
     if (disposed) return;
+    // A newly bookmarked title must survive an immediate reload, even offline.
+    if (immediate) return saveTitles(titles);
     for (const title of titles) {
       const previous = titleQueue.get(title.id);
       titleQueue.set(title.id, title.episodes === null && previous?.episodes ? { ...title, episodes: previous.episodes } : title);
@@ -218,12 +244,8 @@ export function useWatchLibrary(options: LibraryOptions) {
       titleQueue.clear();
       void ensureWatchLibrary().then(async () => {
         if (disposed || watchStorageError.value) return;
-        try {
-          const retained = new Set([...favorites.value, ...watchlist.value.records.map(row => row.id), ...watchlist.value.memberships.map(row => row.animeId)]);
-          await store.mergeTitles(queue.filter(title => retained.has(title.id)));
-        } catch {
-          if (!disposed && !titleWriteWarning) { titleWriteWarning = true; notify('部分作品信息缓存失败'); }
-        }
+        const retained = new Set([...favorites.value, ...watchlist.value.records.map(row => row.id), ...watchlist.value.memberships.map(row => row.animeId)]);
+        await saveTitles(queue.filter(title => retained.has(title.id)));
       });
     }, 120);
   }

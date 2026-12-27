@@ -1,3 +1,4 @@
+import { formatLabels, type WorkFormat } from '../shared/work-format';
 import { reactive, watch } from 'vue';
 import type { SeasonSort } from './season-sort';
 import { WATCH_STATUSES, type WatchStatus } from './watchlist/model';
@@ -7,7 +8,7 @@ import { SEARCH_QUERY_LIMIT } from '../shared/catalog-search';
 
 export const WATCHLIST_PAGE_SIZE = 12;
 
-export interface SeasonBrowse { query: string; type: '' | 'tv' | 'web'; page: number; sort?: SeasonSort;
+export interface SeasonBrowse { query: string; type: '' | WorkFormat; page: number; sort?: SeasonSort;
   airing?: '' | 'upcoming' | 'airing' | 'paused' | 'ended' | 'unknown';
   adaptation?: '' | import('../shared/adaptation').Adaptation;
   hideSaved?: boolean;
@@ -67,8 +68,8 @@ export function useBrowseState(notify: (text: string) => void) {
       for (const [season, entry] of Object.entries(saved.seasons ?? {})) {
         if (!/^\d{4}-[1-4]$/.test(season) || !entry || typeof entry !== 'object') continue;
         const value = entry as Partial<SeasonBrowse>;
-        state.seasons[season] = { query: typeof value.query === 'string' ? value.query.slice(0, 500) : '', type: value.type === 'tv' || value.type === 'web' ? value.type : '', page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 1, sort: value.sort === 'rating' ? 'rating' : 'premiere',
-          airing: value.airing && ['upcoming','airing','paused','ended','unknown'].includes(value.airing) ? value.airing : '',
+        state.seasons[season] = { query: typeof value.query === 'string' ? value.query.slice(0, 500) : '', type: value.type && Object.hasOwn(formatLabels, value.type) ? value.type : '', page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 1, sort: value.sort === 'rating' ? 'rating' : 'premiere',
+          airing: value.type !== 'movie' && value.airing && ['upcoming','airing','paused','ended','unknown'].includes(value.airing) ? value.airing : '',
           adaptation: value.adaptation && ['漫改','小说改','原创','游戏改'].includes(value.adaptation) ? value.adaptation : '',
           hideSaved: value.hideSaved === true,
           tags: Array.isArray(value.tags) ? value.tags.filter(isDiscoveryTag) : [],

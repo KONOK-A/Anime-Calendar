@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { sortSeasonAnime } from '../src/season-sort';
 import type { Anime, AnimeRating } from '../shared/types';
 import { summarizeRatings } from '../shared/scores';
-import { createCatalogMatcher, normalizeSearchTitle } from '../shared/catalog-search';
+import { createCatalogMatcher, createWorkMatcher, normalizeSearchTitle } from '../shared/catalog-search';
 const items = Array.from({ length: 25 }, (_, index) => ({ id: `bgm:${index + 1}`, begin: `2026-10-${String(index + 1).padStart(2, '0')}` }) as Anime);
 const rating = (score: number): AnimeRating => ({ score, total: 20, rank: null });
 describe('季度目录排序', () => {
@@ -35,6 +35,23 @@ describe('季度目录排序', () => {
 });
 
 describe('全站、追番和季度共用标题匹配', () => {
+  it('缩写命中对应作品形式和独立标题词，不误中英文单词的局部字母', () => {
+    function matches(query: string, title: string, fields: Partial<Anime> = {}) {
+      const work = { ...items[0]!, title, originalTitle: title, type: 'tv' as const, aliases: [], ...fields };
+      return createWorkMatcher(query)([title, ...work.aliases].map(normalizeSearchTitle), work) >= 0;
+    }
+    expect(matches('OAD', 'RELOADED')).toBe(false);
+    expect(matches('OVA', 'Nova')).toBe(false);
+    expect(matches('SP', 'SPY FAMILY')).toBe(false);
+    expect(matches('OAD', '星旅', {type:'ova', edition:'oad'})).toBe(true);
+    expect(matches('ＯＶＡ', '星旅', {type:'ova'})).toBe(true);
+    expect(matches('sp', '星旅', {edition:'special'})).toBe(true);
+    expect(matches('星旅 SP', '星旅', {edition:'special'})).toBe(true);
+    expect(matches('星旅 OAD','星旅 ROAD')).toBe(false);
+    expect(matches('OVA', '星旅', {aliases:['Star OVA Vol. 2']})).toBe(true);
+    expect(matches('SPY', 'SPY FAMILY')).toBe(true);
+    expect(matches('ROAD', 'CROSSROAD')).toBe(true);
+  });
   it('忽略标点、空格、全角与大小写，允许同一标题内多个分词', () => {
     const names = ['魔法少女育成计划 restart', '魔法少女育成計画restart'].map(normalizeSearchTitle);
     for (const query of ['魔法少女育成计划restart', '魔法少女 · 育成计划 ＲＥＳＴＡＲＴ', '少女 計画', 'restart 魔法']) {

@@ -2,6 +2,7 @@ import { computed, inject, onUnmounted, reactive, ref, shallowReactive, shallowR
 import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, CharacterNames, Timezone } from '../shared/types';
 import { SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search';
 import { discoveryParams, type DiscoveryQuery, type DiscoveryResult, type SeasonDiscovery } from '../shared/discovery';
+import { isRelease, watchMode } from '../shared/work-format';
 import { getAiringStatus, seasonFrom } from '../shared/schedule';
 import { exportBackup, FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
 import { useTheme } from './theme';
@@ -114,7 +115,7 @@ export function createAppState() {
   }
 
   function notify(text: string, kind: 'info' | 'error' = 'info', action?: NoticeAction) { notice.value = { text, kind, action }; }
-  const library = useWatchLibrary({ favorites, storage, lock: favoritesLock, notify });
+  const library = useWatchLibrary({ favorites, storage, lock: favoritesLock, notify, singleWork });
   const referenceViews = shallowRef<CatalogView[]>([]), watchReferenceLoading = ref(false), watchReferenceError = ref<string | null>(null);
   const watchReference = computed(() => watchReferenceEvents(referenceViews.value, now.value, timezone.value));
   const pendingWatchIds = computed(() => {
@@ -122,7 +123,7 @@ export function createAppState() {
     for (const view of referenceViews.value) {
       if (!view.catalog || view.scope.type !== 'weekly') continue;
       for (const item of view.catalog.items) {
-        if (getAiringStatus(item, view.catalog, now.value) === 'unknown') ids.add(item.id);
+        if (!isRelease(item) && getAiringStatus(item, view.catalog, now.value) === 'unknown') ids.add(item.id);
       }
     }
     return ids;
@@ -169,14 +170,29 @@ export function createAppState() {
 
   // A fresh catalogue can carry a correction before the cached detail expires.
   function episodeCount(id: string): number | null {
-    const reviewed = knownItems.get(id)?.reviewedEpisodes;
-    return reviewed !== undefined ? reviewed : details.get(id)?.episodes ?? null;
+    const item = knownItems.get(id) ?? watchCatalog.items.get(id);
+    if (item?.type === 'movie') return null;
+    if (item?.reviewedEpisodes !== undefined) return item.reviewedEpisodes;
+    const detail = details.get(id);
+    if (detail || item?.releaseEpisodes) return detail?.episodes ?? item?.releaseEpisodes ?? null;
+    const title = watchCatalog.titles.get(id);
+    return title && isRelease(title) && title.type !== 'movie' ? title.episodes : null;
   }
 
-  function rememberFavoriteItem(id: string) {
-    const detail = details.get(id);
-    const item = knownItems.get(id) ?? watchCatalog.items.get(id) ?? detail;
-    if (item) library.rememberWatchTitles([watchTitle(item, episodeCount(id))]);
+  // An ID-only library entry is not yet known to be episodic.
+  function singleWork(id: string): boolean | undefined {
+    const item = knownItems.get(id) ?? watchCatalog.items.get(id) ?? details.get(id) ?? watchCatalog.titles.get(id);
+    return item && watchMode(item, episodeCount(id)) === 'single';
+  }
+
+  function rememberFavoriteItem(target: string | CatalogSearchItem, immediate = false) {
+    const id = typeof target === 'string' ? target : target.id;
+    const full = knownItems.get(id) ?? watchCatalog.items.get(id) ?? details.get(id);
+    const item = full ?? (typeof target === 'string' ? undefined : { ...target, aliases: watchCatalog.titles.get(id)?.aliases ?? [] });
+    if (!item) return;
+    const title = watchTitle(item, full ? episodeCount(id) : item.releaseEpisodes);
+    watchCatalog.seed([title]);
+    return library.rememberWatchTitles([title], immediate);
   }
 
   async function loadWatchReference(force = false) {
@@ -623,16 +639,17 @@ export function createAppState() {
     }
     await Promise.all(tasks);
   }
-  async function toggleFavorite(id: string) {
+  async function toggleFavorite(target: string | CatalogSearchItem) {
+    const id = typeof target === 'string' ? target : target.id;
     const adding = !favorites.value.includes(id);
-    await favoritesLock(() => {
+    await favoritesLock(async () => {
       const latest = readFavorites(storage);
       if (latest.error) { notify(latest.error, 'error'); return; }
       const next = adding ? [...new Set([...latest.ids, id])] : latest.ids.filter(x => x !== id);
       const result = saveFavorites(storage, next);
       if (!result.saved) { notify(result.error!, 'error'); return; }
+      if (adding) await rememberFavoriteItem(target, true);
       favorites.value = next;
-      if (adding) rememberFavoriteItem(id);
     });
   }
   async function relinkFavorite(id: string, target: CatalogSearchItem): Promise<boolean> {
@@ -654,7 +671,7 @@ export function createAppState() {
           const memberships = snapshot.memberships.filter(row => row.animeId !== id || !assigned.has(row.listId))
             .map(row => row.animeId === id ? { ...row, animeId: target.id } : row);
           const titles = snapshot.titles.filter(row => row.id !== id);
-          if (!titles.some(row => row.id === target.id)) titles.push(watchTitle({ ...target, aliases: [] }));
+          if (!titles.some(row => row.id === target.id)) titles.push(watchTitle({ ...target, aliases: [] }, target.releaseEpisodes));
           return { ...snapshot, titles, memberships, records: snapshot.records.map(row => row.id === id ? { ...row, id: target.id } : row) };
         });
         if (!done) {
@@ -675,7 +692,7 @@ export function createAppState() {
     const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
     const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return { catalog, status, seasons, searchCatalog, searchDiscovery, seasonDiscovery, loadSearchYears, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return { catalog, status, seasons, searchCatalog, searchDiscovery, seasonDiscovery, loadSearchYears, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, singleWork, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');

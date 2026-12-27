@@ -30,9 +30,30 @@ if (!('url' in platform) || !platform.url) throw new Error('缺少平台样本')
 const bilibiliUrl = platform.url;
 const fact = { animeId: 'bgm:1', adaptation: '小说改', sourceUrl: 'https://example.com/books', episodes: 12, episodesSource: 'https://example.com/episodes' };
 describe('按作品核对的原作、集数与播放入口', () => {
+  it('特别篇的归类不改变已有集数，附属剧情只在详情中列出', async () => {
+    const extra = { episodeId: 123, title: '雾中车站', sourceUrl: 'https://example.com/bonus' };
+    const { service } = await setup([{ ...fact, edition: 'special' },
+      { animeId: 'bgm:2', sourceUrl: 'https://example.com/extras', specials: [extra] }]);
+    expect(service.item('bgm:1')).toMatchObject({ type: 'tv', edition: 'special', reviewedEpisodes: 12, adaptation: '小说改' });
+    expect(service.item('bgm:2')).not.toHaveProperty('specials');
+    expect(await service.detail('bgm:2')).toMatchObject({ specials: [extra] });
+    expect(service.catalog()?.items).toHaveLength(2);
+  });
+
+  it('核对资料必须包含有效的发行事实', () => {
+    for (const invalid of [{ releaseDate: '2026-02-29' }, { distinctRelease: true }, { edition: 'demo' }, { specials: [{ episodeId: 0, title: 'SP' }] }]) {
+      expect(() => normalizeCatalogFacts({ version: 1, facts: [{ ...fact, ...invalid }] })).toThrow();
+    }
+  });
   it('项目数据保留分季和地区特例，绘本不标为漫画', async () => {
     const data = JSON.parse(await readFile(new URL('../data/catalog-facts.json', import.meta.url), 'utf8'));
     const facts = normalizeCatalogFacts(data);
+    for (const id of [92509,1879,3780,10954,47684,118107,166348,212240]) {
+      expect(facts.get('bgm:' + id)?.edition).toBe('oad');
+    }
+    for (const id of [24546,66523,112822]) expect(facts.get('bgm:' + id)?.edition).not.toBe('oad');
+    expect(facts.get('bgm:735484')).toMatchObject({ distinctRelease: true, edition: 'oad', releaseDate: '2016-01-04' });
+    expect(facts.get('bgm:2910')).toMatchObject({ distinctRelease: true, releaseDate: '2012-01-18' });
     expect(facts.get('bgm:664389')?.episodes).toBe(12);
     expect(facts.get('bgm:679732')?.episodes).toBe(22);
     expect(facts.get('bgm:484835')?.episodes).toBeNull();

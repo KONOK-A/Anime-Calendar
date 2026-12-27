@@ -1,4 +1,5 @@
-import type { AiringEvent, Anime, CatalogSnapshot, RuleOverride, Timezone } from './types.js';
+import type { AiringEvent, Anime, CatalogSnapshot, EventOverride, RuleOverride, Timezone } from './types.js';
+import { isRelease } from './work-format.js';
 import { isEligibleNetwork, isMemberAdvance } from './airing-policy.js';
 
 const DAY = 86_400_000;
@@ -26,8 +27,31 @@ export function networkPremiere(item: Anime): string | undefined {
   return airing.begin;
 }
 
-export function premiereDate(item: Anime, zone: Timezone): string {
-  for (const date of [networkPremiere(item), item.begin]) {
+// A theatrical or disc date is not a streaming event. For these works a
+// named platform and a reviewed, one-off network rule must agree.
+export function releaseAiring(item: Anime, events?: readonly EventOverride[]) {
+  const airing = item.networkAiring;
+  if (!isRelease(item) || !item.scheduleSource || airing?.sourceUrl !== item.scheduleSource || !airing.platform
+      || isMemberAdvance(airing) || airing.rule.frequency !== 'once' || !airing.rule.anchor) return;
+  if (!events?.length) return airing;
+  // A later episode can have its own change. Match the original premiere instant only.
+  const first = Date.parse(airing.begin || airing.rule.anchor);
+  const change = events.find(event => event.animeId === item.id && event.basis !== 'estimated' && !isMemberAdvance(event)
+    && Date.parse(event.originalAt ?? event.at) === first);
+  if (!change) return airing;
+  if (change.status === 'scheduled') return { ...airing, begin: change.at };
+}
+
+export function premiereDate(item: Anime, zone: Timezone, events?: readonly EventOverride[]): string {
+  let network = isRelease(item) ? undefined : networkPremiere(item);
+  const original = item.onlineFilm || item.edition === 'special' && item.type === 'web' ? releaseAiring(item) : undefined;
+  if (original) {
+    const launch = releaseAiring(item, events);
+    if (!launch) return ''; // Cancelled: don't fall back to the superseded date.
+    // Keep a film's verified calendar day unless its online premiere actually moved.
+    if (!item.onlineFilm || Date.parse(launch.begin) !== Date.parse(original.begin)) network = launch.begin;
+  }
+  for (const date of [network, item.begin]) {
     if (!date || !Number.isFinite(Date.parse(date))) continue;
     if (/^\d{4}-\d\d-\d\d$/.test(date)) {
       if (new Date(date).toISOString().startsWith(date)) return date;
@@ -74,6 +98,7 @@ export function getAiringStatus(item: Anime, snapshot: CatalogSnapshot, now: str
 }
 
 export function isPendingSchedule(item: Anime, snapshot: CatalogSnapshot, now: string, season: string, active = isActive(item, snapshot)) {
+  if (isRelease(item)) return false;
   if (!active && item.season !== season) return false;
   if (snapshot.overrides.active.findLast(entry => entry.animeId === item.id)?.active === false) return false;
   const rule = item.rule;
@@ -120,13 +145,15 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
   const eventKeys = new Set<string>();
   const overrides = snapshot.overrides.events.filter(event => !isMemberAdvance(event));
   for (const anime of snapshot.items) {
-    if (isMemberAdvance(anime.networkAiring)) continue;
+    const release = isRelease(anime);
+    if (isMemberAdvance(anime.networkAiring) || release && !releaseAiring(anime)) continue;
     const canRepeat = active.has(anime.id);
     const reviewed = !canRepeat && anime.scheduleSource && !snapshot.overrides.active.some(row => row.animeId === anime.id && !row.active)
       ? snapshot.overrides.rules?.find(row => row.animeId === anime.id && row.kind === 'network' && !isMemberAdvance(row)) : undefined;
-    const rules = anime.networkAiring?.rules?.length ? anime.networkAiring.rules : [anime.rule];
+    const rules = anime.networkAiring?.rules?.length ? anime.networkAiring.rules : [release ? anime.networkAiring!.rule : anime.rule];
     for (const rule of rules) {
       const { anchor, frequency } = rule;
+      if (release && frequency !== 'once') continue;
       if (!anchor || frequency === 'unknown' || frequency === 'unsupported') continue;
       const first = Date.parse(anchor), final = rule.end ? Date.parse(rule.end) : Infinity;
       // Confirmed premieres can precede inclusion in the active calendar. Never extrapolate them.
@@ -136,7 +163,8 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
       if (!isEligibleNetwork(anime.id, { rule, sourceUrl: anime.networkAiring?.sourceUrl ?? anime.scheduleSource ?? anime.sourceUrl, releaseKind: anime.networkAiring?.releaseKind }, snapshot.overrides.rules)) continue;
       let time = interval ? first + Math.max(0, Math.ceil((start - first) / interval)) * interval : first;
       while (time < end && time <= final) {
-        const overridden = overrides.some(x => x.animeId === anime.id && (Date.parse(x.at) === time || Date.parse(x.originalAt ?? '') === time));
+        const overridden = overrides.some(x => x.animeId === anime.id && (!release || x.basis !== 'estimated')
+          && (Date.parse(x.at) === time || Date.parse(x.originalAt ?? '') === time));
         const key = `${anime.id}|${time}`;
         if (time >= start && !overridden && !eventKeys.has(key)) {
           events.push({ animeId: anime.id, at: new Date(time).toISOString(), basis: interval ? 'estimated' : 'source', status: 'scheduled', sourceUrl: anime.scheduleSource ?? anime.networkAiring?.sourceUrl ?? anime.sourceUrl });
@@ -147,10 +175,12 @@ export function buildSchedule(snapshot: CatalogSnapshot, window: { start: string
       }
     }
   }
-  const ids = new Set(snapshot.items.map(x => x.id));
+  const byId = new Map(snapshot.items.map(x => [x.id, x]));
   for (const override of overrides) {
+    const item = byId.get(override.animeId);
+    if (!item || isRelease(item) && (!releaseAiring(item) || override.basis === 'estimated')) continue;
     const time = Date.parse(override.at);
-    if (ids.has(override.animeId) && time >= start && time < end) events.push({ animeId: override.animeId, at: new Date(time).toISOString(), basis: override.basis ?? 'official', status: override.status, sourceUrl: override.sourceUrl, note: override.basis === 'estimated' ? undefined : override.note });
+    if (time >= start && time < end) events.push({ animeId: override.animeId, at: new Date(time).toISOString(), basis: override.basis ?? 'official', status: override.status, sourceUrl: override.sourceUrl, note: override.basis === 'estimated' ? undefined : override.note });
   }
   return events.sort((a, b) => a.at.localeCompare(b.at) || a.animeId.localeCompare(b.animeId));
 }

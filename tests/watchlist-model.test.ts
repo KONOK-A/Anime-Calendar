@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { releaseCases } from './fixtures';
 import {
   defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, mergeWatchBackup,
   normalizeWatchDate, parseWatchBackup, updateWatchRecord, watchTitle,
@@ -10,6 +11,30 @@ const animeId = 'bgm:1';
 const list = (id: string, name = '补番'): WatchList => ({ id, name, description: '', pinned: false, createdAt: at });
 
 describe('追番记录与备份', () => {
+  it('完整备份可以保留电影、随书作品和电视特别篇的标题与清单', () => {
+    const titles = releaseCases.map(row => watchTitle({ ...row, originalTitle: row.title, aliases: [], season: '2026-1' }, row.episodes));
+    const saved = { ...emptyWatchSnapshot(), titles, lists: [list('films')], memberships: [{ animeId: 'bgm:31', listId: 'films' }] };
+    const data = exportWatchBackup(titles.map(t => t.id), saved, at);
+    const restored = parseWatchBackup(data).snapshot;
+    expect(restored).toEqual(saved);
+    expect(restored.titles.map(t => t.edition)).toEqual([undefined, undefined, 'oad', 'special', undefined]);
+    expect(() => parseWatchBackup(data.replace('"oad"', '"special"'))).toThrow('类型');
+  });
+  it('新旧备份按 ID 补齐特别篇、OAD 和集数，反复导入仍保留个人进度与本地标题', () => {
+    const title = watchTitle({ id: animeId, title: '星旅', originalTitle: '星旅', aliases: ['别名'], season: '2026-4', type: 'web' }, 12);
+    const disc = { ...title, id: 'bgm:2', type: 'ova' as const, episodes: null };
+    const legacy = { ...emptyWatchSnapshot(), titles: [title, disc], records: [updateWatchRecord(defaultWatchRecord(animeId), { watched: 3 }, at)] };
+    const incoming: WatchSnapshot = { ...emptyWatchSnapshot(), titles: [
+      { ...title, title: '新版名称', edition: 'special', episodes: 1 },
+      { ...disc, edition: 'oad', episodes: 2 },
+    ] };
+    const merged = mergeWatchBackup(legacy, incoming).snapshot;
+    expect(merged.titles).toEqual([{ ...title, edition: 'special', episodes: 1 }, { ...disc, edition: 'oad', episodes: 2 }]);
+    expect(merged.records).toEqual(legacy.records);
+    expect(mergeWatchBackup(merged, legacy).snapshot).toEqual(merged);
+    expect(mergeWatchBackup(merged, incoming, 'backup').snapshot).toEqual(merged);
+  });
+
   it('旧收藏默认未记录，第一次填写正数时进入在看', () => {
     const initial = defaultWatchRecord(animeId);
     expect(initial).toMatchObject({ status: 'wanted', watched: null, plannedDate: null, updatedAt: '' });

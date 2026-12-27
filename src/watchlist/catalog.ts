@@ -1,8 +1,9 @@
 import { computed, ref, shallowReactive, shallowRef } from 'vue';
-import { buildSchedule, dateKey, getAiringStatus, weekWindow } from '../../shared/schedule';
+import { isRelease } from '../../shared/work-format';
+import { buildSchedule, dateKey, getAiringStatus, premiereDate, weekWindow } from '../../shared/schedule';
 import type { AiringEvent, Anime, CatalogSnapshot, CatalogView, Timezone } from '../../shared/types';
 import { catalogRequests, type CatalogRequest } from '../catalog-requests';
-import { watchTitle, type WatchTitle } from './model';
+import { mergeTitleFacts, watchTitle, type WatchTitle } from './model';
 
 interface WatchCatalogOptions {
   load(request: CatalogRequest, signal: AbortSignal, force: boolean): Promise<CatalogView>;
@@ -169,17 +170,25 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
     }
   }
 
+  function releaseDay(item: Anime, zone: Timezone) {
+    return premiereDate(item, zone, schedule.value?.overrides.events);
+  }
+
   function airingStatus(id: string, now: string) {
     const item = items.get(id), snapshot = schedule.value;
     return item && snapshot ? getAiringStatus(item, snapshot, now) : 'unknown';
   }
 
-  function airingEnded(id: string, now: string) { return airingStatus(id, now) === 'ended'; }
+  function airingEnded(id: string, now: string) {
+    // Today's verified release remains in the agenda through local midnight.
+    const item = items.get(id);
+    return !(item && isRelease(item)) && airingStatus(id, now) === 'ended';
+  }
 
   function rememberItem(item: Anime): WatchTitle | undefined | null {
     const previous = titles.get(item.id);
     let title: WatchTitle;
-    try { title = watchTitle(item, item.reviewedEpisodes === undefined ? previous?.episodes : item.reviewedEpisodes); }
+    try { title = watchTitle(item, item.reviewedEpisodes === undefined ? item.releaseEpisodes ?? previous?.episodes : item.reviewedEpisodes); }
     catch { return null; }
     items.set(item.id, item);
     if (JSON.stringify(previous) === JSON.stringify(title)) return;
@@ -216,7 +225,13 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
     for (const value of values) {
       const previous = titles.get(value.id);
       if (!previous) titles.set(value.id, value);
-      else if (value.episodes !== null && previous.episodes !== value.episodes) titles.set(value.id, { ...previous, episodes: value.episodes });
+      else {
+        const item = items.get(value.id);
+        if (!item || item.edition === value.edition && item.reviewedEpisodes === undefined && item.releaseEpisodes === undefined) {
+          const updated = mergeTitleFacts(previous, value, true);
+          if (updated !== previous) titles.set(value.id, updated);
+        }
+      }
       reconcile(value.id);
     }
     enqueuePump();
@@ -224,8 +239,7 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
 
   function seedItems(values: Anime[]) {
     for (const item of values) {
-      if (!titles.has(item.id)) rememberItem(item);
-      else if (!items.has(item.id)) items.set(item.id, item);
+      if (items.get(item.id) !== item) rememberItem(item);
       reconcile(item.id);
     }
     enqueuePump();
@@ -250,5 +264,5 @@ export function createWatchCatalog(options: WatchCatalogOptions) {
     deactivate();
   }
 
-  return { titles, items, missing, failed, pending, indexing, seedSchedule, airingStatus, airingEnded, activate, prioritize, seed, seedItems, refresh, deactivate, dispose };
+  return { titles, items, missing, failed, pending, indexing, seedSchedule, releaseDay, airingStatus, airingEnded, activate, prioritize, seed, seedItems, refresh, deactivate, dispose };
 }

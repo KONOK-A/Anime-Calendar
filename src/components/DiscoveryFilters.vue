@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { formatLabels } from '../../shared/work-format';
 import { adaptations, airingLabels, episodeLabels, tagGroups, type DiscoveryTag, type Suggestion } from '../../shared/discovery';
 import { hasFilters, restoreCriteria, searchFilters, setChoice, type SearchCriteria } from '../discovery';
 import { useAppState } from '../state';
@@ -16,7 +17,7 @@ const current = computed(() => props.mobile ? draft.value : props.modelValue);
 const sheet = ref<HTMLDialogElement>();
 const advancedStart = ref<HTMLElement>();
 const excluding = ref(false);
-const advanced = ref(!!(current.value.type || current.value.adaptation || current.value.minScore || current.value.episodes ||
+const advanced = ref(!!(current.value.adaptation || current.value.minScore || current.value.episodes ||
   current.value.selected?.some(item => item.kind === 'staff')));
 const matches = ref<number>();
 const failed = ref(false), missing = ref(false), yearError = ref(false);
@@ -24,7 +25,6 @@ const yearsRequest = new AbortController();
 const years = computed(() => [...new Set(state.seasons.value.map(s => s.season.slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse());
 const options = (label: string) => [{ value: '', label }, ...years.value.map(y => ({ value: y, label: y + ' 年' }))];
 const from = computed(() => options('最早')), to = computed(() => options('最新'));
-const types = { tv: 'TV', web: 'WEB' } as const;
 const scores = [6, 6.5, 7, 7.5, 8, 8.5, 9];
 const choice = (tag: DiscoveryTag) => current.value.selected?.find(item => item.kind === 'tag' && item.id === tag);
 function tagState(tag: DiscoveryTag) {
@@ -32,7 +32,8 @@ function tagState(tag: DiscoveryTag) {
   return item?.kind === 'tag' ? item.exclude ? 'exclude' : 'include' : undefined;
 }
 function update(changes: SearchCriteria, reset = false) {
-  const value = reset ? {} : { ...current.value, ...changes };
+  const value: SearchCriteria = reset ? {} : { ...current.value, ...changes };
+  if (value.type === 'movie') { delete value.airing; delete value.episodes; }
   if (reset) excluding.value = false;
   if (props.mobile) draft.value = value;
   else emit('update:modelValue', value);
@@ -127,7 +128,15 @@ onBeforeUnmount(() => { yearsRequest.abort(); if (props.mobile) sheet.value?.clo
           </div>
         </div>
         <div class="filter-divider"></div>
-        <div class="filter-row">
+        <div class="filter-row type-choice" role="group" aria-label="作品形式">
+          <span>作品形式</span>
+          <div class="choices">
+            <button type="button" :aria-pressed="!current.type" @click="update({type:undefined})">全部</button>
+            <button v-for="(name,key) in formatLabels" :key="key" type="button" :aria-pressed="key === current.type"
+              @click="update({type:key === current.type ? undefined : key})">{{ name }}</button>
+          </div>
+        </div>
+        <div class="filter-row year-choice">
           <span>目录年份</span>
           <span v-if="yearError">年份暂不可用</span>
           <div v-else class="years">
@@ -136,7 +145,7 @@ onBeforeUnmount(() => { yearsRequest.abort(); if (props.mobile) sheet.value?.clo
             <WatchSelect :model-value="String(current.yearTo ?? '')" :options="to" label="结束年份" @update:model-value="setYear('yearTo', $event)" />
           </div>
         </div>
-        <div class="filter-row airing-choice" role="group" aria-label="播出状态">
+        <div v-if="current.type !== 'movie'" class="filter-row airing-choice" role="group" aria-label="播出状态">
           <span>播出状态</span>
           <div class="choices">
             <button type="button" :aria-pressed="!current.airing" @click="update({airing:undefined})">全部</button>
@@ -149,14 +158,6 @@ onBeforeUnmount(() => { yearsRequest.abort(); if (props.mobile) sheet.value?.clo
             <span>主创</span>
             <DiscoveryLookup :choice="current.selected?.find(item => item.kind === 'staff')" @select="chooseStaff" />
           </div>
-          <div class="filter-row type-choice" role="group" aria-label="作品形式">
-            <span>作品形式</span>
-            <div class="choices">
-              <button type="button" :aria-pressed="!current.type" @click="update({type:undefined})">全部</button>
-              <button v-for="(name,key) in types" :key="key" type="button" :aria-pressed="key === current.type"
-                @click="update({type:key === current.type ? undefined : key})">{{ name }}</button>
-            </div>
-          </div>
           <div class="filter-row adaptation-choice" role="group" aria-label="原作类型">
             <span>原作类型</span>
             <div class="choices">
@@ -165,7 +166,7 @@ onBeforeUnmount(() => { yearsRequest.abort(); if (props.mobile) sheet.value?.clo
                 @click="update({adaptation:name === current.adaptation ? undefined : name})">{{ name }}</button>
             </div>
           </div>
-          <div class="filter-row episode-choice" role="group" aria-label="条目集数">
+          <div v-if="current.type !== 'movie'" class="filter-row episode-choice" role="group" aria-label="条目集数">
             <span>条目集数</span>
             <div class="choices">
               <button type="button" :aria-pressed="!current.episodes" @click="update({episodes:undefined})">不限</button>
@@ -277,13 +278,14 @@ footer .reset { margin-left: auto; }
   .discovery-panel button:not(.button), .filter-tools label, .years :deep(.watch-select-trigger) { min-height: 44px; }
 }
 @media (min-width: 960px) {
-  .filter-body { display: grid; grid-template-columns: 42% minmax(0, 1fr); column-gap:20px; }
+  .filter-body { display: grid; grid-template-columns: 46% minmax(0, 1fr); column-gap:20px; }
   .filter-row, .filter-tools { grid-column: 1 / -1; }
   .filter-row { grid-template-columns: 74px minmax(0, 1fr); padding-block: 2px; }
   .filter-divider { grid-column: 1 / -1; margin-block: 5px 8px; }
-  .filter-divider + .filter-row, .type-choice, .episode-choice { grid-column: 1; }
+  .year-choice, .staff-choice, .episode-choice { grid-column: 1; }
   .airing-choice, .adaptation-choice, .score-choice { grid-column: 2; }
   .episode-choice .choices, .score-choice .choices { gap:1px; }
+  .filter-body:has(.type-choice):not(:has(.airing-choice)) .score-choice { grid-column: 1 / -1; }
   .episode-choice button, .score-choice button { padding-inline: 8px; }
   .filter-row .years { gap: 8px; }
   .years :deep(.watch-select) { width: 108px; }
@@ -299,13 +301,13 @@ dialog.discovery-panel {
 }
 dialog::backdrop { background: rgb(11 24 55 / .38); }
 :global(html:has(.discovery-panel[open])) { overflow: hidden; }
-dialog .panel-content { display: flex; flex-direction: column; max-height: min(90dvh,800px); padding: 0; }
+dialog .panel-content { display: flex; flex-direction: column; height: min(90dvh,800px); padding: 0; }
 dialog header, dialog footer { flex: none; margin: 0; padding: 10px 16px; }
 dialog header { border-bottom: 1px solid var(--line); padding-right: 9px; }
 dialog header strong { font-size: 17px; }
 dialog .tag-mode { margin-left: auto; padding: 0; background: transparent; }
 dialog .tag-mode button[aria-pressed="true"] { box-shadow: none; background: var(--soft); }
-dialog .filter-body { padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
+dialog .filter-body { flex: 1; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
 dialog .filter-row { display: block; }
 dialog .filter-tools { border: 0; margin-top: 0; justify-content: space-between; }
 dialog .filter-body { font-size: 14px; }
@@ -313,6 +315,7 @@ dialog .filter-row > span { display: block; margin: 3px 0 5px; }
 dialog .choices { gap: 0; }
 dialog .filter-row:nth-child(-n+3) .choices { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); column-gap: 3px; }
 dialog .filter-row:nth-child(-n+3) .choices button { padding-inline: 0; }
+dialog .type-choice .choices { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
 dialog .episode-choice .choices { display: grid; grid-template-columns: repeat(2, 1fr); }
 dialog .score-choice .choices { display: grid; grid-template-columns: repeat(4, 1fr); }
 dialog .choices button { padding-inline: 8px; }
@@ -320,7 +323,7 @@ dialog .choices button, dialog header button { min-width: 44px; }
 @media (max-width: 360px) {
   dialog .filter-body { font-size: 13px; }
   dialog .airing-choice .choices { display: grid; grid-template-columns: repeat(3, 1fr); }
-  dialog .type-choice .choices { display: grid; grid-template-columns: repeat(3, 1fr); }
+  dialog .type-choice .choices button { padding-inline: 2px; }
 }
 @media (max-height: 520px) {
   dialog footer, dialog header { padding-block: 4px; }

@@ -63,6 +63,15 @@ describe('原文简介折叠拆分', () => {
     expect(splitSynopsis('中文简介。\r\n\r\n[简介原文]\r\n原文の物語。')).toEqual({ summary: '中文简介。', original: '原文の物語。' });
     expect(splitSynopsis('译文\n【日文原文】\n物語')).toEqual({ summary: '译文', original: '物語' });
   });
+  it('将独占末行的简介来源与正文分离，保留原始链接，正文中的网址仍是普通文本', () => {
+    const url = 'https://zh.wikipedia.org/wiki/%E5%8D%83';
+    expect(splitSynopsis('一段简介。\r\n\r\n简介来源于：' + url)).toEqual({
+      summary: '一段简介。', original: '', source: { href: url, host: 'zh.wikipedia.org' },
+    });
+    for (const text of ['正文中简介来源于：' + url, '正文\n简介来源于：javascript:void(0)', '正文\n简介来源于：https://example.org/path\n后记']) {
+      expect(splitSynopsis(text)).toEqual({ summary: text, original: '' });
+    }
+  });
   it('没有标记不猜测语言，只有原文标记也不会丢掉内容', () => {
     expect(splitSynopsis('中文里的角色名（ロメリア）保留。')).toEqual({ summary: '中文里的角色名（ロメリア）保留。', original: '' });
     expect(splitSynopsis('物語の日本語简介')).toEqual({ summary: '物語の日本語简介', original: '' });

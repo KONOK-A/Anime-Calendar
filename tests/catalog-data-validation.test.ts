@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isCatalogView, isCurrentCatalogView } from '../src/data-validation.js';
+import { isAnimeDetail, isCatalogView, isCurrentCatalogView } from '../src/data-validation.js';
 import { DataCache } from '../src/data-cache.js';
 import { normalizeCatalog } from '../server/normalize.js';
-import { rawCatalog } from './fixtures.js';
+import { rawCatalog, releaseCases } from './fixtures.js';
+import { searchCatalog } from '../server/catalog-search.js';
 
 function view() {
   const base = normalizeCatalog(rawCatalog);
@@ -13,6 +14,20 @@ function view() {
   };
 }
 describe('持久页面缓存格式', () => {
+  it('同页恢复不同形式的作品，详情与搜索保留版本，矛盾的版本无效', () => {
+    const current = view();
+    const entries = releaseCases.map(row => ({ ...current.catalog.items[0]!, ...row }));
+    current.catalog.items.push(...entries);
+    expect(isCatalogView(current)).toBe(true);
+    expect(searchCatalog(current.catalog.items, '随书动画', 1).items[0]).toMatchObject({ type: 'ova', edition: 'oad' });
+    for (const item of entries) expect(isAnimeDetail({ ...item, summary: '', image: null, staff: [], tags: [], rating: null,
+      detailFetchedAt: null, detailError: null })).toBe(true);
+    for (const invalid of [{ type: 'movie', edition: 'oad' }, { type: 'ova', edition: 'special' }, { type: 'pv' }, { edition: 'bonus' }]) {
+      const bad = view();
+      Object.assign(bad.catalog.items[0]!, invalid);
+      expect(isCatalogView(bad)).toBe(false);
+    }
+  });
   it('内存视图也必须满足当前常规排期政策，不能绕过持久缓存检查', async () => {
     const cache = new DataCache(() => {}), original = view();
     Object.assign(original.catalog, { schedulePolicy: 'streaming' });

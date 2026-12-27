@@ -1,3 +1,4 @@
+import { isMedia } from '../../shared/work-format';
 import type { Anime } from '../../shared/types';
 import { parseBackup } from '../favorites';
 
@@ -30,7 +31,8 @@ export interface WatchTitle {
   originalTitle: string;
   aliases: string[];
   season: string;
-  type: 'tv' | 'web';
+  type: Anime['type'];
+  edition?: Anime['edition'];
   episodes: number | null;
 }
 
@@ -143,7 +145,7 @@ function checkedMembership(raw: unknown): WatchMembership {
 
 function checkedTitle(raw: unknown): WatchTitle {
   const value = object(raw);
-  if (value.type !== 'tv' && value.type !== 'web') throw new Error('作品类型无效。');
+  if (!isMedia(value)) throw new Error('作品类型无效。');
   const season = boundedText(value.season, 12, '季度');
   if (season !== 'unknown' && !/^\d{4}-[1-4]$/.test(season)) throw new Error('作品季度无效。');
   if (!Array.isArray(value.aliases) || value.aliases.length > maxAliases) throw new Error('作品别名格式无效。');
@@ -152,15 +154,15 @@ function checkedTitle(raw: unknown): WatchTitle {
     id, title: boundedText(value.title, maxTitle, '作品名').trim() || id,
     originalTitle: boundedText(value.originalTitle, maxTitle, '作品原名'),
     aliases: [...new Set(value.aliases.map(alias => boundedText(alias, maxTitle, '作品别名')))],
-    season, type: value.type, episodes: count(value.episodes, '总集数', 1),
+    season, type: value.type, ...(value.edition && { edition: value.edition }), episodes: count(value.episodes, '总集数', 1),
   };
 }
 
-export function watchTitle(anime: Pick<Anime, 'id' | 'title' | 'originalTitle' | 'aliases' | 'season' | 'type'>, episodes: number | null = null): WatchTitle {
+export function watchTitle(anime: Pick<Anime, 'id' | 'title' | 'originalTitle' | 'aliases' | 'season' | 'type' | 'edition'>, episodes: number | null = null): WatchTitle {
   return checkedTitle({
     id: anime.id, title: anime.title.slice(0, maxTitle), originalTitle: anime.originalTitle.slice(0, maxTitle),
     aliases: anime.aliases.slice(0, maxAliases).map(alias => alias.slice(0, maxTitle)),
-    season: anime.season, type: anime.type,
+    season: anime.season, type: anime.type, edition: anime.edition,
     episodes: episodes !== null && Number.isSafeInteger(episodes) && episodes > 0 && episodes <= WATCH_LIMITS.watched ? episodes : null,
   });
 }
@@ -224,6 +226,19 @@ function differentRecord(left: WatchRecord, right: WatchRecord) {
     left.personalScore !== right.personalScore || left.note !== right.note || left.archived !== right.archived;
 }
 
+// Legacy backups lack editions. Keep local names, aliases and personal data.
+export function mergeTitleFacts(current: WatchTitle, incoming: WatchTitle, refreshEpisodes = false) {
+  if (current.type !== incoming.type) return current;
+  if (!current.edition && incoming.edition) {
+    return { ...current, edition: incoming.edition, episodes: incoming.episodes ?? current.episodes };
+  }
+  if (current.edition === incoming.edition && (refreshEpisodes || current.episodes === null)
+      && incoming.episodes !== null && incoming.episodes !== current.episodes) {
+    return { ...current, episodes: incoming.episodes };
+  }
+  return current;
+}
+
 export type WatchConflictPolicy = 'local' | 'backup';
 export function mergeWatchBackup(current: WatchSnapshot, incoming: WatchSnapshot, policy: WatchConflictPolicy = 'local') {
   const records = new Map(current.records.map(record => [record.id, record]));
@@ -250,7 +265,10 @@ export function mergeWatchBackup(current: WatchSnapshot, incoming: WatchSnapshot
     lists.set(list.id, { ...list, name: availableListName(list.name, taken) });
     addedLists++;
   }
-  for (const title of incoming.titles) if (!titles.has(title.id)) titles.set(title.id, title);
+  for (const title of incoming.titles) {
+    const existing = titles.get(title.id);
+    titles.set(title.id, existing ? mergeTitleFacts(existing, title) : title);
+  }
   for (const membership of incoming.memberships) memberships.set(watchMembershipKey(membership), membership);
   const snapshot = validateWatchSnapshot({
     records: [...records.values()], lists: [...lists.values()], memberships: [...memberships.values()], titles: [...titles.values()],

@@ -11,6 +11,7 @@ const busy = ref(false);
 void state.ensureWatchLibrary();
 const record = computed(() => state.watchlist.value.records.find(row => row.id === props.id) ?? defaultWatchRecord(props.id));
 const statusLabel = computed(() => record.value.status === 'completed' ? '已看完' : WATCH_STATUS_LABELS[record.value.status]);
+const single = computed(() => state.singleWork(props.id));
 const total = computed(() => state.episodeCount(props.id));
 const fraction = computed(() => total.value ? Math.min((record.value.watched ?? 0) / total.value, 1) : 0);
 const canAdvance = computed(() => !record.value.archived && ['wanted', 'watching'].includes(record.value.status) && record.value.watched !== WATCH_LIMITS.watched);
@@ -27,7 +28,7 @@ async function advance(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="detail-progress" role="group" aria-label="我的观看进度">
+  <div class="detail-progress" :class="{ single }" role="group" aria-label="我的观看进度">
     <span v-if="state.watchStorageError.value" class="progress-error">进度读取失败</span>
     <span v-else-if="!state.watchReady.value">正在读取进度…</span>
     <template v-else>
@@ -35,12 +36,14 @@ async function advance(event: MouseEvent) {
         <strong :class="{ completed: record.status === 'completed' }">
           {{ statusLabel }}
         </strong>
+        <template v-if="!single">
         <span v-if="record.watched !== null">{{ record.status === 'completed' ? '' : '已看 ' }}{{ record.watched }}<template v-if="total"> / {{ total }}</template> 集</span>
         <span v-else-if="total">共 {{ total }} 集</span>
         <span v-else>未记录进度</span>
         <div v-if="total" class="progress-track" aria-hidden="true"><i :style="{ transform: 'scaleX(' + fraction + ')' }" /></div>
+        </template>
       </div>
-      <button v-if="canAdvance" type="button" class="advance" :aria-disabled="busy || undefined" @click="advance">+1 集</button>
+      <button v-if="canAdvance" type="button" class="advance" :aria-disabled="busy || undefined" @click="advance">{{ single ? '标记看完' : '+1 集' }}</button>
     </template>
     <button ref="edit" type="button" class="edit" aria-label="编辑追番记录" title="编辑追番记录"
       @click="state.openWatchEditor(id, undefined, $event)"><Icon name="edit" :size="15" />编辑</button>
@@ -50,6 +53,8 @@ async function advance(event: MouseEvent) {
 <style scoped>
 .detail-progress{display:flex;align-items:center;width:300px;max-width:100%;flex-wrap:wrap;gap:4px;font-size:13px;color:var(--muted);margin:10px 0 0}
 .progress-copy{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 10px;min-width:144px;flex:1;margin-right:12px;font-variant-numeric:tabular-nums}
+.detail-progress.single{width:auto;gap:8px}
+.single .progress-copy{display:block;min-width:0;flex:none;margin-right:6px}
 .progress-copy strong{color:var(--ink);display:flex;align-items:center;gap:3px;font-weight:650}
 .progress-copy .completed{color:var(--accent)}
 .progress-track{height:3px;border-radius:3px;overflow:hidden;background:var(--line);grid-column:1/-1}

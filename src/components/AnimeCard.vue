@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { AiringEvent, Anime, AnimeRating } from '../../shared/types';
+import { formatLabel, isRelease } from '../../shared/work-format';
 import { dateKey, formatClock, premiereDate } from '../../shared/schedule';
 import type { RatingSummary } from '../../shared/scores';
 import { resolveAdaptation } from '../../shared/adaptation';
@@ -53,7 +54,7 @@ const nextLabel = computed(() => {
   return `${day} ${formatClock(props.nextEvent.at, state.timezone.value)}`;
 });
 const nextWeekday = computed(() => props.nextEvent ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, weekday: 'long' }).format(new Date(props.nextEvent.at)).replace('星期', '周') : '');
-const beginDate = computed(() => premiereDate(props.anime, state.timezone.value) || '日期待定');
+const beginDate = computed(() => premiereDate(props.anime, state.timezone.value, state.catalog.value?.overrides.events) || '日期待定');
 const visible = ref(false), posterRevealed = ref(false);
 const needsDetail = computed(() => !props.anime.bangumiId || props.anime.adaptation === undefined);
 watch([visible, () => props.anime.id, () => props.summaryOverride !== undefined, needsDetail], ([shown, id, ranked, withDetail], _, cleanup) => {
@@ -87,7 +88,7 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
           <button v-if="!showNextAiring" class="copy-title-button" type="button" :aria-label="`复制${anime.title}片名`" title="复制片名" @click="copyTitle"><Icon name="copy" :size="14" /></button>
         </div>
         <p v-if="!compact && anime.originalTitle !== anime.title" class="original-title" :title="anime.originalTitle">{{ anime.originalTitle }}</p>
-        <div class="card-tags"><span class="card-type">{{ anime.type.toUpperCase() }}</span><span v-if="adaptation" class="card-adaptation">{{ adaptation }}</span><span v-if="event && anime.season !== state.currentSeason.value" class="continuing">续播</span><span v-if="!event && !showNextAiring" class="card-begin">{{ beginDate.replaceAll('-', '.') }}</span></div>
+        <div class="card-tags"><span class="card-type">{{ formatLabel(anime) }}</span><span v-if="adaptation" class="card-adaptation">{{ adaptation }}</span><span v-if="event && !isRelease(anime) && anime.season !== state.currentSeason.value" class="continuing">续播</span><span v-if="!event && !showNextAiring" class="card-begin">{{ beginDate.replaceAll('-', '.') }}</span></div>
       </div>
       <div v-if="showNextAiring" class="next-airing" :class="{ pending: !nextEvent }"><span><Icon name="clock" :size="13" />下次放送</span><p v-if="nextEvent"><span class="next-date">{{ nextLabel.split(' ')[0] }}</span>{{ ' ' }}<time :datetime="nextEvent.at">{{ formatClock(nextEvent.at, state.timezone.value) }}</time></p><p v-else>{{ nextLabel }}</p><small v-if="nextEvent" class="next-weekday">{{ nextWeekday }}<span v-if="nextEvent.basis !== 'estimated'"> · {{ nextEvent.basis === 'official' ? '官方公告' : '单次放送' }}</span></small></div>
     </div>

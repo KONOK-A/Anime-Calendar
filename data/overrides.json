@@ -145,6 +145,56 @@
   ],
   "rules": [
     {
+      "animeId": "bgm:470660", "kind": "network", "broadcast": "R/2026-09-18T15:00:00Z/P0D", "end": "2026-09-18T15:00:00Z",
+      "platform": "Prime Video", "regions": ["JP"], "sourceUrl": "https://chainsawman.dog/news/260825_01/",
+      "note": "日本 Prime Video 正式订阅首发，9 月 19 日 00:00，院线上映日另计。"
+    },
+    {
+      "animeId": "bgm:664856", "kind": "network", "broadcast": "R/2026-07-10T00:00:00Z/P0D", "end": "2026-07-10T00:00:00Z",
+      "platform": "dアニメストア 等", "regions": ["JP"], "sourceUrl": "https://bananya.jp/news/?p=1310",
+      "note": "日本各平台 7 月 10 日 09:00 起陆续上线。"
+    },
+    {
+      "animeId": "bgm:492352", "kind": "network", "broadcast": "R/2024-12-23T18:00:00Z/P0D", "end": "2024-12-23T18:00:00Z",
+      "platform": "ABEMA", "regions": ["JP"], "sourceUrl": "https://www.tbs.co.jp/anime/5hanayome/news/news20241223_01.html",
+      "note": "ABEMA 于 12 月 23 日 27:00 首次网络播出，全两话同场。"
+    },
+    {
+      "animeId": "bgm:331921", "kind": "network", "broadcast": "R/2021-04-01T15:00:00Z/P0D", "end": "2021-04-01T15:00:00Z",
+      "platform": "Prime Video", "regions": ["JP"], "sourceUrl": "https://tendebu.jp/story/detail.php?id=1000915",
+      "note": "日本 Prime Video 4 月 1 日 24:00 首发。"
+    },
+    {
+      "animeId": "bgm:80993", "kind": "network", "broadcast": "R/2021-11-29T03:00:00Z/P0D", "end": "2021-12-13T03:00:00Z", "broadcasts": ["R/2021-12-06T03:00:00Z/P0D", "R/2021-12-13T03:00:00Z/P0D"],
+      "platform": "dアニメストア / U-NEXT 等", "regions": ["JP"], "sourceUrl": "https://shingeki.tv/news/archives/6636",
+      "note": "三话分别在 11 月 29 日、12 月 6 日和 13 日中午首次配信。"
+    },
+    {
+      "animeId": "bgm:110049", "kind": "network", "broadcast": "R/2021-12-20T03:00:00Z/P0D", "end": "2021-12-20T03:00:00Z",
+      "platform": "dアニメストア / U-NEXT 等", "regions": ["JP"], "sourceUrl": "https://shingeki.tv/news/archives/6636",
+      "note": "前后篇同日中午首次配信。"
+    },
+    {
+      "animeId": "bgm:221781", "kind": "network", "broadcast": "R/2021-12-27T03:00:00Z/P0D", "end": "2022-01-03T03:00:00Z", "broadcasts": ["R/2022-01-03T03:00:00Z/P0D"],
+      "platform": "dアニメストア / U-NEXT 等", "regions": ["JP"], "sourceUrl": "https://shingeki.tv/news/archives/6636",
+      "note": "前两话同日上线，最后一话次年 1 月 3 日上线。"
+    },
+    {
+      "animeId": "bgm:88473", "kind": "network", "broadcast": "R/2014-01-04T14:30:00Z/P0D", "end": "2014-01-04T14:30:00Z",
+      "platform": "ニコニコ動画", "regions": ["JP"], "sourceUrl": "https://www.mushishi-anime.com/hihamukage/",
+      "note": "日本 1 月 4 日 23:30 同步网络放送，不含播后交流。"
+    },
+    {
+      "animeId": "bgm:299202", "kind": "network", "broadcast": "R/2020-06-18T07:00:00Z/P0D", "end": "2020-06-18T07:00:00Z",
+      "platform": "Netflix", "regions": [], "sourceUrl": "https://media.netflix.com/en/only-on-netflix/81281872",
+      "note": "Netflix 公告时间为 07:00 GMT，各地区以平台为准。"
+    },
+    {
+      "animeId": "bgm:361280", "kind": "network", "broadcast": "R/2022-04-28T07:00:00Z/P0D", "end": "2022-04-28T07:00:00Z",
+      "platform": "Netflix", "regions": [], "sourceUrl": "https://media.netflix.com/en/only-on-netflix/81345945",
+      "note": "Netflix 公告时间为 07:00 GMT，各地区以平台为准。"
+    },
+    {
       "animeId": "bgm:551304", "kind": "network", "broadcast": "R/2026-10-25T11:30:00Z/P0D", "end": "2026-10-25T11:30:00Z",
       "platform": "Netflix / U-NEXT 等", "regions": ["JP"], "sourceUrl": "https://watakon-anime.com/onair/",
       "note": "特別篇共 3 集，2026 年 10 月 25 日日本时间 20:30 起上线，按单次配信处理。"

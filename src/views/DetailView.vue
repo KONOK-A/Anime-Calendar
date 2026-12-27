@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRef, watch } from 'vue';
 import { useAppState } from '../state';
-import { buildSchedule, dateKey, formatClock, getAiringStatus, networkPremiere, premiereDate, seasonLabel } from '../../shared/schedule';
+import { buildSchedule, dateKey, formatClock, getAiringStatus, networkPremiere, premiereDate, releaseAiring, seasonLabel } from '../../shared/schedule';
+import { formatLabel, isRelease, releaseLabel, watchMode } from '../../shared/work-format';
+import { adaptationFromTags } from '../../shared/adaptation';
 import { splitSynopsis } from '../../shared/synopsis';
 import type { AiringRule } from '../../shared/types';
 import DetailProgress from '../components/DetailProgress.vue';
@@ -24,14 +26,35 @@ const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } =
 const anime = computed(() => state.catalog.value?.items.find(x => x.id === props.id));
 const detail = computed(() => state.details.get(props.id));
 const episodeCount = computed(() => state.episodeCount(props.id));
+const release = computed(() => anime.value && isRelease(anime.value));
+const single = computed(() => anime.value && watchMode(anime.value, episodeCount.value) === 'single');
+const launch = computed(() => anime.value && releaseAiring(anime.value, state.catalog.value?.overrides.events));
 const detailError = computed(() => state.detailErrors.get(props.id) || detail.value?.detailError);
 const ratingSummary = computed(() => resolveRatingSummary(undefined, state.ratingSummaries.get(props.id), detail.value?.rating, anime.value?.sourceUrl ?? '', detail.value?.detailFetchedAt));
 const synopsis = computed(() => splitSynopsis(detail.value?.summary ?? ''));
 const credits = computed(() => state.credits.get(props.id));
-const tags = computed(() => (detail.value?.tags ?? []).map(label => {
-  const id = discoveryTag(label);
-  return { label, id: id && credits.value?.tags?.includes(id) ? id : undefined };
-}));
+const tags = computed(() => {
+  const labels = detail.value?.tags ?? [];
+  const seen = new Set([anime.value?.title, anime.value?.originalTitle]);
+  // Prefer the linked display name when the same person appears in both languages.
+  if (release.value) for (const row of credits.value?.staff ?? []) {
+    row.links?.forEach((link, index) => {
+      const name = row.names[index];
+      if (link && name && name !== link.label && labels.includes(link.label)) seen.add(name);
+    });
+  }
+  return labels.filter(label => {
+    if (!release.value) return true;
+    if (/^(?:剧场版|劇場版|动画电影|电影|TV|WEB|特别篇|特別篇|SP|OVA|OAD|\d{4}(?:年\d{1,2}月)?)$/i.test(label)) return false;
+    const key = discoveryTag(label) ?? adaptationFromTags([label]) ?? label;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map(label => {
+    const id = discoveryTag(label);
+    return { label, id: id && credits.value?.tags?.includes(id) ? id : undefined };
+  });
+});
 function discover(choice: Suggestion) {
   state.browse.scroll['#/search'] = 0;
   state.browse.search = { query: '', page: 1, criteria: { selected: [choice] } };
@@ -106,6 +129,10 @@ const airingSummary = computed(() => {
   const item = anime.value, snapshot = state.catalog.value;
   if (!item || !snapshot) return '';
   const now = state.now.value, zone = state.timezone.value;
+  if (release.value) {
+    const date = premiereDate(item, zone, snapshot.overrides.events);
+    return releaseLabel(item) + (date ? ' · ' + date.replaceAll('-', '.') : '日期待定');
+  }
   if (airingStatus.value === 'ended') return '已完结';
   if (airingStatus.value === 'paused') {
     if (item.resumeAt) return '暂停更新 · ' + dateLabel(item.resumeAt) + ' 恢复配信';
@@ -141,7 +168,7 @@ function expandCharacters(event: Event) {
 <template>
   <section class="detail-page"><a :href="state.browse.detailFrom" class="back-link"><Icon name="back" :size="16" />{{ backLabel }}</a>
     <div v-if="anime && entryReady" class="detail-layout">
-      <header ref="hero" class="detail-hero" :data-lit="lit" :data-motion="running ? 'running' : 'paused'"
+      <header ref="hero" class="detail-hero" :class="{ 'detail-movie': anime.type === 'movie' }" :data-lit="lit" :data-motion="running ? 'running' : 'paused'"
         @load.capture="onImageEvent" @error.capture="onImageEvent">
         <div class="detail-image-wash" aria-hidden="true">
           <img v-if="detail?.image" :key="`${id}:${detail.image}`" :data-anime-id="id"
@@ -153,7 +180,7 @@ function expandCharacters(event: Event) {
             <canvas ref="sun" class="cover-sun" />
           </div>
         </div>
-        <SceneBackdrop variant="detail" :media-type="anime.type" :season="anime.season" />
+        <SceneBackdrop variant="detail" :media-type="anime.type" :media-label="formatLabel(anime)" :season="anime.season" />
         <div class="detail-cover">
           <div :key="id" class="detail-print">
             <Poster :data-anime-id="id" :id="id" :revision="detail?.detailFetchedAt" size="hero" :image="detail?.image"
@@ -161,14 +188,15 @@ function expandCharacters(event: Event) {
             <span v-if="enabled" class="frame-image-sheen" aria-hidden="true"><canvas ref="coating" /></span>
           </div>
         </div>
-        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ anime.type.toUpperCase() }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="episodeCount">{{ episodeCount }} 集</span></div><h1>{{ anime.title }}</h1><p class="detail-original">{{ anime.originalTitle }}</p>
+        <div class="detail-heading"><div class="detail-kicker"><span class="type-badge">{{ formatLabel(anime) }}</span><span>{{ seasonLabel(anime.season) }}</span><span v-if="anime.type === 'movie' && detail?.duration">{{ detail.duration }}</span><span v-else-if="!single && episodeCount">{{ episodeCount }} 集</span></div><h1 :class="{ 'group-title': release && anime.title.includes(' ') }" :lang="/[ぁ-ヿ]/u.test(anime.title) ? 'ja' : undefined">{{ anime.title }}</h1>
+          <p v-if="anime.originalTitle && anime.originalTitle !== anime.title" class="detail-original">{{ anime.originalTitle }}</p>
           <div class="detail-metrics">
             <div class="detail-rating-row"><RatingBadge :summary="ratingSummary" variant="detail" :loading="state.ratingsLoading.has(id)" /></div>
-            <p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
+            <p class="detail-airing-summary"><Icon name="clock" :size="17" />{{ airingSummary }}<span v-if="!release && anime.networkAiring && airingStatus === 'airing'" class="network-badge">网络配信</span><small v-if="!release && anime.networkAiring?.rules && airingStatus === 'airing'">{{ ruleLabel }}</small></p>
           </div>
           <DetailProgress v-if="saved" :id="id" :key="id" />
           <div class="detail-actions"><button ref="followButton" class="button primary follow-button" :class="{ followed: saved }" :aria-pressed="saved" @click="toggleSaved"><Icon :name="saved ? 'check' : 'bookmark'" :size="18" />{{ saved ? '已追番' : '加入追番' }}</button><button v-if="anime.platforms.length" class="button website-button" @click="showPlatforms">查看播放平台<Icon name="chevron" :size="15" /></button><a v-if="anime.officialSite" class="button website-button" :href="anime.officialSite" target="_blank" rel="noopener noreferrer">作品官网<Icon name="external" :size="15" /></a></div>
-          <div class="detail-tags">
+          <div v-if="tags.length" class="detail-tags">
             <span v-for="tag in tags" :key="tag.label">
               <button v-if="tag.id" type="button" data-discover
                 :title="'查找' + tag.id + '作品'" @click="discover({kind:'tag', id:tag.id, label:tag.id})">{{ tag.label }}</button>
@@ -179,9 +207,32 @@ function expandCharacters(event: Event) {
       </header>
       <RatingPanel :key="id" :summary="ratingSummary" :loading="state.ratingsLoading.has(id)" :error="state.ratingErrors.get(id)" @retry="state.loadRatings(id, true)" />
       <div class="detail-content">
-        <section class="detail-section story-section"><h2>故事简介</h2><p v-if="synopsis.summary" class="synopsis">{{ synopsis.summary }}</p><details v-if="synopsis.original" :key="`original-${id}`" class="synopsis-original"><summary @click="markDisclosureInput">简介原文</summary><p class="synopsis" lang="ja">{{ synopsis.original }}</p></details><div v-if="!detail?.summary && state.detailLoading.has(id)" class="loading-copy">加载中…</div><p v-else-if="!detail?.summary && !detailError" class="muted">暂无简介</p><div v-if="detailError" class="inline-error"><p>{{ detailError }}</p><button class="text-button" aria-label="重试加载作品详情" :disabled="state.detailLoading.has(id)" @click="retryDetail">重试</button></div></section>
-        <aside class="detail-reference" aria-label="放送与播放平台">
-        <section class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>{{ airingStatus === 'ended' ? '原配信时间' : '网络配信' }}</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ episodeCount ? `${episodeCount} 集` : '未知' }}</dd></div></dl>
+        <section class="detail-section story-section">
+          <h2>故事简介</h2>
+          <p v-if="synopsis.summary" class="synopsis">{{ synopsis.summary }}</p>
+          <a v-if="synopsis.source" class="synopsis-source" :href="synopsis.source.href" target="_blank" rel="noopener noreferrer">
+            简介来源 · {{ synopsis.source.host }}<Icon name="external" :size="12" />
+          </a>
+          <details v-if="synopsis.original" :key="`original-${id}`" class="synopsis-original"><summary @click="markDisclosureInput">简介原文</summary><p class="synopsis" lang="ja">{{ synopsis.original }}</p></details><div v-if="!detail?.summary && state.detailLoading.has(id)" class="loading-copy">加载中…</div><p v-else-if="!detail?.summary && !detailError" class="muted">暂无简介</p><div v-if="detailError" class="inline-error"><p>{{ detailError }}</p><button class="text-button" aria-label="重试加载作品详情" :disabled="state.detailLoading.has(id)" @click="retryDetail">重试</button></div>
+          <details v-if="detail?.specials?.length" :key="id" class="story-specials">
+            <summary @click="markDisclosureInput">特别篇 · {{ detail.specials.length }}</summary>
+            <ul><li v-for="episode in detail.specials" :key="episode.episodeId">
+              <a :href="episode.sourceUrl" target="_blank" rel="noopener noreferrer">{{ episode.title }}<Icon name="external" :size="13" /></a>
+            </li></ul>
+          </details>
+        </section>
+        <aside v-if="!release || launch || detail?.mainlandRelease || anime.platforms.length" class="detail-reference" :aria-label="release ? '发行与播放平台' : '放送与播放平台'">
+        <section v-if="launch || detail?.mainlandRelease" class="detail-section airing-section">
+          <h2>发行信息</h2>
+          <dl class="detail-facts">
+            <div v-if="!anime.onlineFilm && !(launch && anime.type === 'web')"><dt>{{ releaseLabel(anime) }}</dt><dd>{{ premiereDate(anime, state.timezone.value, state.catalog.value?.overrides.events) || '待定' }}</dd></div>
+            <div v-if="detail?.mainlandRelease"><dt>中国大陆上映</dt><dd><a :href="detail.mainlandRelease.sourceUrl" target="_blank" rel="noopener noreferrer">{{ detail.mainlandRelease.date }} <Icon name="external" :size="13" /></a></dd></div>
+            <div v-if="launch"><dt>网络首发</dt><dd>{{ dateLabel(launch.begin) }} <small>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间' : '日本时间' }}</small></dd></div>
+            <div v-if="launch"><dt>配信平台</dt><dd><a :href="launch.sourceUrl" target="_blank" rel="noopener noreferrer">{{ launch.platform }} <Icon name="external" :size="13" /></a>
+              <small v-if="launch.regions.length">（{{ launch.regions.join(' / ') }}）</small></dd></div>
+          </dl>
+        </section>
+        <section v-else-if="!release" class="detail-section airing-section"><h2>放送信息</h2><dl class="detail-facts"><div><dt>{{ airingStatus === 'ended' ? '原配信时间' : '网络配信' }}</dt><dd>{{ ruleLabel }}</dd></div><div v-if="anime.networkAiring"><dt>配信平台</dt><dd><a :href="anime.networkAiring.sourceUrl" target="_blank" rel="noopener noreferrer">{{ anime.networkAiring.platform }}</a>（{{ anime.networkAiring.regions.length ? anime.networkAiring.regions.join(' / ') : '地区以平台为准' }}）</dd></div><div v-if="anime.networkAiring"><dt>网络首播</dt><dd>{{ dateLabel(anime.networkAiring.begin) }}</dd></div><div v-if="anime.broadcastRule.anchor || anime.broadcastRule.raw"><dt>原放送时间</dt><dd>{{ broadcastLabel }}</dd></div><div><dt>原放送首播</dt><dd>{{ dateLabel(anime.begin) }}</dd></div><div><dt>时区</dt><dd>{{ state.timezone.value === 'Asia/Shanghai' ? '北京时间 UTC+8' : '日本时间 UTC+9' }}</dd></div><div><dt>总集数</dt><dd>{{ episodeCount ? `${episodeCount} 集` : '未知' }}</dd></div></dl>
           <details class="schedule-basis">
             <summary @click="markDisclosureInput">排期依据</summary>
             <div class="detail-disclosure-copy">
@@ -190,7 +241,7 @@ function expandCharacters(event: Event) {
             </div>
           </details>
         </section>
-        <section class="detail-section platforms-section"><h2 ref="platformsHeading" class="platforms-heading" tabindex="-1"><span ref="platformHighlight" class="platform-arrival" aria-hidden="true" />播放平台 <span class="heading-count">{{ anime.platforms.length }}</span></h2><div v-if="anime.platforms.length" class="platform-list"><a v-for="platform in anime.platforms" :key="`${platform.name}:${platform.url}:${platform.regions.join(',')}`" :href="platform.url" target="_blank" rel="noopener noreferrer"><span><strong>{{ platform.name }}</strong><small>{{ platform.regions.length ? `地区：${platform.regions.join(' / ')}` : '地区以平台为准' }}</small></span><Icon name="external" :size="16" /></a></div><p v-else class="muted">暂无播放平台信息，可以去官网看看。</p></section>
+        <section v-if="!release || anime.platforms.length" class="detail-section platforms-section"><h2 ref="platformsHeading" class="platforms-heading" tabindex="-1"><span ref="platformHighlight" class="platform-arrival" aria-hidden="true" />播放平台 <span class="heading-count">{{ anime.platforms.length }}</span></h2><div v-if="anime.platforms.length" class="platform-list"><a v-for="platform in anime.platforms" :key="`${platform.name}:${platform.url}:${platform.regions.join(',')}`" :href="platform.url" target="_blank" rel="noopener noreferrer"><span><strong>{{ platform.name }}</strong><small>{{ platform.regions.length ? `地区：${platform.regions.join(' / ')}` : '地区以平台为准' }}</small></span><Icon name="external" :size="16" /></a></div><p v-else class="muted">暂无播放平台信息，可以去官网看看。</p></section>
         </aside>
         <section class="detail-section credits-section" aria-label="制作与角色配音">
           <div class="credit-columns">
@@ -229,7 +280,7 @@ function expandCharacters(event: Event) {
             <li v-for="item in visibleSeries" :key="item.id">
               <component :is="item.id === anime.id ? 'div' : 'a'" :href="item.id === anime.id ? undefined : '#/anime/' + item.id"
                 :aria-current="item.id === anime.id ? 'page' : undefined" class="series-item">
-                <span>{{ seasonLabel(item.season) }}</span>
+                <span>{{ seasonLabel(item.season) }}<em v-if="item.type">{{ formatLabel(item) }}</em></span>
                 <strong>{{ item.title }}</strong>
                 <small v-if="item.id === anime.id">当前作品</small>
                 <small v-else>{{ item.relation }}<Icon name="chevron" :size="13" /></small>
@@ -279,6 +330,8 @@ function expandCharacters(event: Event) {
 .detail-section h2{display:flex;align-items:center;gap:10px;margin-bottom:15px}
 .detail-section h2:before{content:'';width:3px;height:18px;flex-shrink:0;border-radius:2px;background:linear-gradient(180deg,var(--frame-blue),var(--frame-violet) 52%,var(--frame-rose))}
 .detail-section .heading-count{font:500 13px/1.5 system-ui;color:var(--muted);font-variant-numeric:tabular-nums}
+.synopsis-source{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;overflow-wrap:anywhere;color:var(--muted);font-size:12px;margin-top:6px}
+.synopsis-source:hover{color:var(--accent)}
 .synopsis{font-size:15px;line-height:2;max-width:46em;overflow-wrap:anywhere;text-wrap:pretty}
 .detail-facts{font-size:14px;gap:0;line-height:1.7}
 .detail-facts>div{grid-template-columns:100px minmax(0,1fr);padding-block:9px;border-bottom:1px solid color-mix(in srgb,var(--line) 56%,transparent)}
@@ -286,7 +339,7 @@ function expandCharacters(event: Event) {
 .detail-facts>div:last-child{border-bottom:0}
 .detail-facts dd{font-variant-numeric:tabular-nums}
 .schedule-basis{margin-top:7px}
-.detail-section :is(.schedule-basis,.more-cast,.synopsis-original)>summary{
+.detail-section :is(.schedule-basis,.more-cast,.synopsis-original,.story-specials)>summary{
   list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--accent);width:fit-content;
 }
 .detail-section summary::-webkit-details-marker{display:none}
@@ -358,7 +411,9 @@ function expandCharacters(event: Event) {
   .detail-hero :deep(.broadcast-geometry){width:min(27%,210px);right:0;top:0;transform:none}
 }
 @media(max-width:767px){
- .detail-heading h1,.detail-original{text-wrap:balance}
+ .detail-heading h1,.detail-original{text-wrap:balance;overflow-wrap:anywhere}
+ .detail-heading .group-title:not([lang="ja"]){word-break:keep-all}
+ .detail-heading h1[lang="ja"]{line-break:strict;text-wrap:pretty}
  .detail-entry-loading{grid-template-columns:92px minmax(0,1fr);gap:16px;min-height:230px;padding:20px 17px;border-radius:18px}.entry-cover{width:92px}
  .detail-hero{display:grid;grid-template-columns:92px minmax(0,1fr);padding:20px 17px;gap:6px 16px;min-height:0;align-items:start;border-radius:18px}.detail-cover{grid-column:1;grid-row:1 / span 4;width:92px;padding:4px;margin-top:0;border-radius:10px}.detail-print,.detail-cover :deep(.poster){border-radius:5px}
  .detail-heading{display:contents}.detail-heading>*,.detail-metrics>*{position:relative;z-index:1}.detail-kicker{grid-column:2;grid-row:1}.detail-heading h1{grid-column:2;grid-row:2}.detail-original{grid-column:2;grid-row:3}.detail-rating-row{grid-column:2;grid-row:4}.detail-airing-summary{grid-column:1 / -1;grid-row:5}.detail-progress,.detail-actions,.detail-tags{grid-column:1 / -1}
@@ -366,6 +421,11 @@ function expandCharacters(event: Event) {
  .detail-actions{margin-top:14px;gap:7px}.detail-actions .button{min-height:44px;padding:7px 10px;font-size:11px;gap:5px}.detail-tags{gap:5px;min-height:24px;margin-top:12px}.detail-tags>span{font-size:10px;padding:1px 5px}
  .detail-kicker,.detail-original,.detail-rating-row{margin:0}.detail-airing-summary{margin-top:4px}.detail-airing-summary>svg{display:block}.detail-actions{margin-top:6px}.detail-tags{margin-top:2px}
  .detail-section h2{font-size:23px}.synopsis{font-size:14px;line-height:2}.detail-facts{font-size:13px}.detail-facts>div{grid-template-columns:90px minmax(0,1fr)}.platform-list{grid-template-columns:repeat(2,minmax(0,1fr))}.platform-list a{padding:11px;gap:6px}.platform-list strong{font-size:13px}.platform-list small{font-size:11px}
+}
+@media(max-width:359px){
+ .detail-movie{padding-inline:15px;column-gap:12px}
+ .detail-movie .detail-kicker{gap:4px}
+ .detail-movie .detail-kicker .type-badge{padding-inline:4px}
 }
 @media(prefers-reduced-motion:reduce){.platform-list a:hover{transform:none}.synopsis-original[open]>.synopsis,.more-cast[open]>.cast-list{animation:none}}
 </style>

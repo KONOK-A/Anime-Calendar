@@ -49,7 +49,8 @@ export class MultiRatingService {
 
   /** Search is a read-only consumer. Don't fill the interactive LRU with every title. */
   searchScores(items: Anime[], bangumi: (item: Anime) => BangumiRatingState) {
-    const result = new Map<string, number | null>();
+    const scores = new Map<string, number | null>();
+    const singleSourceVotes = new Map<string, number>();
     const byId = new Map(items.map(item => [item.id, item]));
     const remote = new Map<string, SourceResult[]>();
     const now = this.options.now().getTime();
@@ -73,10 +74,13 @@ export class MultiRatingService {
       // Match the card provider order even at a decimal rounding boundary.
       sources?.sort((a, b) => providers.indexOf(a.source.provider as Spec['provider']) - providers.indexOf(b.source.provider as Spec['provider']));
       const bgm = bangumi(item);
-      result.set(item.id, sources ? expireFilmarks(this.combine(item, bgm, sources), now).score
-        : bgm.rating ? meanRating([bgm.rating.score]) : null);
+      const summary = sources ? expireFilmarks(this.combine(item, bgm, sources), now) : undefined;
+      scores.set(item.id, summary ? summary.score : bgm.rating ? meanRating([bgm.rating.score]) : null);
+      // People can vote on multiple sites. Only a single source has an unambiguous count.
+      const votes = summary ? summary.count === 1 && summary.sources.find(row => row.status === 'ready')?.votes : bgm.rating?.total;
+      if (votes) singleSourceVotes.set(item.id, votes);
     }
-    return result;
+    return { scores, singleSourceVotes };
   }
 
   /** Populate cold keys only. Reads never schedule remote work or reset an in-flight retry. */

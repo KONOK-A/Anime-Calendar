@@ -15,7 +15,10 @@ for (let index = 0; index < total; index++) {
     id, bangumiId, title: index === 0 ? '远星旧卷' : `追番库作品 ${index + 1}`,
     originalTitle: index === 0 ? '旧星の記録' : `原題 ${index + 1}`,
     aliases: index === 0 ? ['远星密钥'] : [`目录别名 ${index + 1}`],
-    type: 'tv', begin: '2025-01-01', season: index < 40 ? '2025-1' : '2026-4', officialSite: null,
+    type: index % 5 === 1 ? 'movie' : index % 5 === 2 ? 'ova' : 'tv',
+    ...(index % 5 === 2 && { edition: 'oad', releaseEpisodes: 1 }),
+    ...(index % 5 === 3 && { edition: 'special', reviewedEpisodes: 2 }),
+    begin: '2025-01-01', season: index < 40 ? '2025-1' : '2026-4', officialSite: null,
     platforms: [], rule: unknown, broadcastRule: unknown, sourceUrl: `https://bgm.tv/subject/${bangumiId}`,
   });
 }
@@ -78,6 +81,9 @@ test('3000 部追番分批建索引，全库别名搜索与分页不重复拉取
   const batch = page.locator('.watch-library .watch-batch');
   const checkedRows = rows.getByRole('checkbox', { checked: true });
   await expect(rows).toHaveCount(12);
+  await expect(rows.filter({ hasText: '电影' }).first().getByText('标记看完')).toBeVisible();
+  await expect(rows.filter({ hasText: 'OAD' }).first().getByText('标记看完')).toBeVisible();
+  await expect(rows.filter({ hasText: '特别篇' }).first().getByText('+1 集')).toBeVisible();
   await expect(summary).toBeVisible();
   await expect(pageNumber).toHaveText('1 / 250');
   await expect.poll(() => new Set(batches.flat()).size, { timeout: 15_000 }).toBe(total);

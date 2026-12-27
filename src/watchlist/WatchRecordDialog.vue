@@ -15,7 +15,11 @@ const chosenStatus = ref<WatchStatus>(), watched = ref<number | string>(''), pla
 const membership = ref<string[]>([]);
 const title = computed(() => state.details.get(props.id) ?? state.watchCatalog.titles.get(props.id) ?? state.catalog.value?.items.find(item => item.id === props.id));
 const episodes = computed(() => state.episodeCount(props.id));
-const watchedCount = computed(() => watched.value === '' ? null : Number(watched.value));
+const episodic = computed(() => state.singleWork(props.id) === false);
+const watchedCount = computed(() => {
+  if (!episodic.value) return original.watched;
+  return watched.value === '' ? null : Number(watched.value);
+});
 const countIsValid = computed(() => watchedCount.value === null || Number.isSafeInteger(watchedCount.value) && watchedCount.value >= 0 && watchedCount.value <= WATCH_LIMITS.watched);
 const canDecrease = computed(() => countIsValid.value && (watchedCount.value ?? 0) > 0);
 const canIncrease = computed(() => countIsValid.value && (watchedCount.value ?? 0) < WATCH_LIMITS.watched);
@@ -127,7 +131,7 @@ onUnmounted(() => {
                 </label>
               </div>
             </fieldset>
-            <div class="watch-record-wide watch-record-progress">
+            <div v-if="episodic" class="watch-record-wide watch-record-progress">
               <div class="watch-record-field watch-record-progress-caption">
                 <label for="watch-record-watched">已看集数</label>
                 <div v-if="episodes" class="watch-record-total">

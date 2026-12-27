@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildSchedule, dateKey, effectiveActiveIds, formatClock, getAiringStatus, isPendingSchedule, premiereDate, weekWindow } from '../shared/schedule.js';
+import { buildSchedule, dateKey, effectiveActiveIds, formatClock, getAiringStatus, isPendingSchedule, premiereDate, releaseAiring, weekWindow } from '../shared/schedule.js';
 import type { CatalogSnapshot } from '../shared/types.js';
 import { normalizeCatalog } from '../server/normalize.js';
 import { rawCatalog } from './fixtures.js';
@@ -10,6 +10,85 @@ function snapshot(): CatalogSnapshot {
 const window = { start: '2026-10-25T16:00:00Z', end: '2026-11-01T16:00:00Z' };
 
 describe('排期与时区', () => {
+  it('电影只展示已核实的常规网络档，时区可跨周，重复、抢先档与旧片库不计入', () => {
+    const data = snapshot(), item = data.items[0]!;
+    data.items = [item];
+    const sourceUrl = 'https://example.org/network', at = '2026-11-01T15:30:00.000Z';
+    const once = { raw:'R/' + at + '/P0D', anchor:at, frequency:'once' as const, end:at };
+    item.type = 'movie'; item.begin = '2026-03-31'; item.scheduleSource = sourceUrl; item.rule = once;
+    item.networkAiring = { platform:'星网', regions:['JP'], begin:at, rule:once, sourceUrl, rules:[once,once] };
+    const jp = weekWindow(at,'Asia/Tokyo'), cn = weekWindow(at,'Asia/Shanghai');
+    expect(buildSchedule(data, cn)).toMatchObject([{ animeId:item.id,at }]);
+    expect(buildSchedule(data, jp)).toMatchObject([{ animeId:item.id,at }]);
+    expect(dateKey(at,'Asia/Tokyo')).toBe('2026-11-02');
+    expect(dateKey(at,'Asia/Shanghai')).toBe('2026-11-01');
+    expect(premiereDate(item,'Asia/Tokyo')).toBe('2026-03-31');
+    const special = { ...item, type:'web' as const, edition:'special' as const };
+    expect(premiereDate(special,'Asia/Shanghai')).toBe('2026-11-01');
+    expect(premiereDate(special,'Asia/Tokyo')).toBe('2026-11-02');
+    expect(buildSchedule(data, weekWindow('2026-11-09','Asia/Tokyo'))).toEqual([]);
+    item.networkAiring.releaseKind = 'member-advance';
+    expect(buildSchedule(data, jp)).toEqual([]);
+    item.networkAiring.releaseKind = 'regular';
+    data.overrides.events.push({ animeId:item.id, originalAt:at, at:'2026-11-02T15:30:00Z', status:'scheduled', sourceUrl });
+    expect(buildSchedule(data, jp)).toMatchObject([{animeId:item.id,at:'2026-11-02T15:30:00.000Z'}]);
+    data.overrides.events[0]!.status = 'cancelled';
+    expect(buildSchedule(data, jp).filter(e=>e.status==='scheduled')).toEqual([]);
+    data.overrides.events = [];
+    delete item.scheduleSource;
+    expect(buildSchedule(data, jp)).toEqual([]);
+    item.scheduleSource = sourceUrl;
+    delete item.networkAiring;
+    expect(buildSchedule(data, jp)).toEqual([]);
+  });
+  it('只按已核实首发对应的改期更新发行详情和 WEB 特别篇日期，独立分集、发售日与影院日期不受影响', () => {
+    const data = snapshot(), item = data.items[0]!;
+    data.items = [item];
+    const sourceUrl = 'https://example.org/launch', first = '2026-10-28T15:30:00.000Z', next = '2026-10-31T15:30:00Z';
+    const once = (at: string) => ({ raw:'R/' + at + '/P0D', anchor:at, frequency:'once' as const, end:at });
+    item.type = 'web'; item.edition = 'special'; item.begin = first; item.scheduleSource = sourceUrl;
+    item.rule = once(first);
+    item.networkAiring = { platform:'星网', regions:['JP'], begin:first, rule:item.rule, sourceUrl, rules:[item.rule, once(next)] };
+    const events = data.overrides.events;
+    events.push({ animeId:item.id, originalAt:first, at:'2026-10-30T02:00:00Z', basis:'estimated', status:'scheduled', sourceUrl });
+    expect(releaseAiring(item, events)?.begin).toBe(first);
+    expect(buildSchedule(data,window)[0]?.at).toBe(first);
+    events.pop();
+    events.push({ animeId:item.id, originalAt:next, at:'2026-11-01T03:00:00Z', status:'scheduled', sourceUrl });
+    expect(releaseAiring(item, events)?.begin).toBe(first);
+    const moved = '2026-10-29T15:30:00Z';
+    events.push({ animeId:item.id, originalAt:'2026-10-28T15:30:00Z', at:moved, status:'scheduled', sourceUrl });
+    expect(releaseAiring(item, events)?.begin).toBe(moved);
+    expect(premiereDate(item,'Asia/Shanghai',events)).toBe('2026-10-29');
+    expect(premiereDate(item,'Asia/Tokyo',events)).toBe('2026-10-30');
+    expect(buildSchedule(data,window).map(row => row.at)).toEqual(['2026-10-29T15:30:00.000Z','2026-11-01T03:00:00.000Z']);
+    for (const type of ['movie','ova'] as const) {
+      const work = { ...item, type, edition:undefined, begin:'2026-03-25' };
+      expect(releaseAiring(work,events)?.begin).toBe(moved);
+      expect(premiereDate(work,'Asia/Shanghai',events)).toBe('2026-03-25');
+    }
+    const online = { ...item, type:'movie' as const, edition:undefined, onlineFilm:true, begin:'2026-10-28' };
+    expect(premiereDate(online,'Asia/Shanghai')).toBe('2026-10-28');
+    expect(premiereDate(online,'Asia/Shanghai',events)).toBe('2026-10-29');
+    events[1]!.status = 'cancelled';
+    expect(premiereDate(online,'Asia/Shanghai',events)).toBe('');
+    expect(releaseAiring(item,events)).toBeUndefined();
+    expect(premiereDate(item,'Asia/Tokyo',events)).toBe('');
+    expect(buildSchedule(data,window).filter(row => row.status === 'scheduled').map(row => row.at)).toEqual(['2026-11-01T03:00:00.000Z']);
+  });
+  it('当季电影、影碟和特别篇不从发行日或来源周播周期推算，不挤占待定栏', () => {
+    const data = snapshot();
+    const series = data.items[0]!;
+    data.items = [{ ...series, type: 'movie' }, { ...series, id: 'bgm:3', type: 'ova' },
+      { ...series, id: 'bgm:4', edition: 'special' }];
+    data.activeIds = data.items.map(item => item.id);
+    expect(buildSchedule(data, window)).toEqual([]);
+    for (const item of data.items) {
+      const noRule = { ...item, rule: { ...item.rule, anchor: null } };
+      expect(isPendingSchedule(noRule, data, window.start, item.season)).toBe(false);
+      expect(premiereDate({ ...item, begin: '2026-03-31' }, 'Asia/Tokyo')).toBe('2026-03-31');
+    }
+  });
   it('整周重复格式化只按时区创建时钟，跨日仍按各自的当地时间显示', () => {
     const formatter = vi.spyOn(Intl, 'DateTimeFormat');
     try {

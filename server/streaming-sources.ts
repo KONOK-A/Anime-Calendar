@@ -130,6 +130,7 @@ export function applyStreamingSchedules(base: CatalogBase, records: StreamingSch
   const bySeason = new Map<string, typeof base.items>();
   const byId = new Map(base.items.map(anime => [anime.id, anime]));
   for (const anime of base.items) {
+    if (anime.type === 'movie' || anime.type === 'ova') continue;
     const items = bySeason.get(anime.season) ?? [];
     items.push(anime);
     bySeason.set(anime.season, items);

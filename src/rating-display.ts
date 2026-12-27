@@ -22,7 +22,7 @@ const providers = {
 } as const;
 const statuses = { ready: '', unrated: '暂无评分', unlinked: '未匹配', unavailable: '暂不可用', disabled: '未启用' };
 
-/** Distinguish a temporary single source from a settled average (including unlinked sites). */
+/** Name the only contributor even after all sites have settled. */
 export function ratingCaption(summary?: RatingSummary | CardRating | null): string {
   const provider = summary && ('refreshAt' in summary ? summary.provider : singleRatingProvider(summary));
   return provider ? `${providers[provider].name} ${providers[provider].maxScore === 10 ? '评分' : '折算分'}` : '综合评分';

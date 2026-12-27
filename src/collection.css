@@ -205,6 +205,7 @@
 }
 @container (max-width:122px) {
   .catalog-page .lightframe-poster .card-tags .card-type { padding:0; background:transparent; }
+  .catalog-page .lightframe-poster .card-tags .card-adaptation { display:none; }
 }
 @media(hover:hover) and (pointer:fine) {
   :is(.catalog-page, .today-posters) .lightframe-poster .copy-title-button { opacity:.58; }
@@ -260,7 +261,7 @@
 @media(min-width:768px) and (max-width:1099px) {
   .catalog-page .catalog-filters { flex:1; max-width:604px; }
   .catalog-page .catalog-picker { gap:8px; padding-inline:10px; }
-  .catalog-page .type-picker { min-width:102px; }
+  .catalog-page .type-picker { min-width:119px; }
   .catalog-page .sort-picker { min-width:128px; }
 }
 @media(min-width:768px) and (max-width:879px) {
@@ -270,7 +271,7 @@
   .catalog-page .season-toolbar { gap:10px; }
   .catalog-page .catalog-filters { gap:7px; }
   .catalog-page .catalog-picker { padding-inline:7px; gap:5px; }
-  .catalog-page .type-picker { min-width:91px; }
+  .catalog-page .type-picker { min-width:108px; }
   .catalog-page .search-field { gap:5px; padding-inline:8px; }
   .catalog-search-link { padding-inline:6px 3px; }
 }
@@ -317,11 +318,15 @@
 @media(pointer:coarse){
  .catalog-page :is(.quarter-picker,.type-picker,.sort-picker),.catalog-page .search-field input{font-size:16px}
  .catalog-page .type-picker,.catalog-page .sort-picker{flex-shrink:0}
+ @media(min-width:768px) and (max-width:1099px){
+  .catalog-page .type-picker{min-width:128px}
+ }
  .catalog-page .search-clear{width:40px;height:44px;margin-block:-1px}
  .catalog-search-link{min-height:44px;margin-block:-1px}
  .backup-help summary{min-height:44px;line-height:44px}
 }
 @media(pointer:coarse) and (max-width:359px){
  .catalog-page .quarter-picker{padding-inline:9px;gap:6px}
- .catalog-page .catalog-filters{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}
+ .catalog-page .catalog-filters{grid-template-columns:minmax(0,1fr) minmax(0,1.18fr)}
+ .catalog-page :is(.type-picker,.sort-picker){padding-inline:9px;gap:5px}
 }

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { formatLabel } from '../../shared/work-format';
 import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import DiscoveryFilters from '../components/DiscoveryFilters.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
 import DiscoveryOptions from '../components/DiscoveryOptions.vue';
-import { searchFilters, positions, setChoice, filterBadges, hasFilters, type SearchCriteria } from '../discovery';
+import { useFormatNotice, searchFilters, positions, setChoice, filterBadges, hasFilters, type SearchCriteria } from '../discovery';
 import { discoveryParams, MAX_CREDIT_SELECTION, staffRoles, type DiscoveryQuery, type Suggestion } from '../../shared/discovery';
 import { seasonLabel } from '../../shared/schedule';
 import CompactPagination from '../components/CompactPagination.vue';
@@ -71,8 +72,8 @@ const phoneLayout = matchMedia('(max-width:767px)');
 const filtersOpen = ref(false), mobile = ref(phoneLayout.matches);
 const placeholder = computed(() => mobile.value ? '搜番名、声优、公司…' : '搜索番名、声优、制作公司或主创…');
 const sortOptions = computed(() => [
-  { value: '', label: term.value ? '相关性' : '最近首播' },
-  ...(term.value ? [{ value: 'recent', label: '最近首播' }] : []),
+  { value: '', label: term.value ? '相关性' : '时间从新到旧' },
+  ...(term.value ? [{ value: 'recent', label: '时间从新到旧' }] : []),
   { value: 'rating', label: '评分从高到低', shortLabel: mobile.value ? '评分降序' : undefined },
 ]);
 function toggleFilters() {
@@ -83,7 +84,9 @@ function closeFilters() {
   filtersOpen.value = false;
   void nextTick(() => filterButton.value?.focus({ preventScroll: true }));
 }
+const { notice: formatNotice, update: notifyFormat } = useFormatNotice();
 function applyFilters(filters: SearchCriteria) {
+  notifyFormat(filters.type === 'movie' && !!(criteria.value.airing || criteria.value.episodes));
   search.criteria = filters;
   search.page = 1;
 }
@@ -348,7 +351,8 @@ function changePage(value: number, fromBottom = false) {
     <div ref="paging" class="catalog-search-meta" tabindex="-1">
       <div class="match-summary">
         <p role="status"><template v-if="result?.total"><span>找到 </span>{{ result.total }} 部<span>作品</span></template><template v-else-if="searching">正在搜索…</template></p>
-        <span v-if="combination && result?.total" class="match-mode">{{ combination }}</span>
+        <span v-if="formatNotice" class="match-mode" role="status">{{ formatNotice }}</span>
+        <span v-else-if="combination && result?.total" class="match-mode">{{ combination }}</span>
         <button v-if="canLookUp" type="button" class="more-names" @click="expand(1)">
           {{ noWorks ? '查看相关名称' : '更多匹配' }}<Icon name="chevron" :size="13"/>
         </button>
@@ -372,13 +376,16 @@ function changePage(value: number, fromBottom = false) {
             <small v-if="item.reason || item.originalTitle !== item.title" :class="{ 'joint-credit': item.reason && actors.length > 1 }">{{ item.reason || item.originalTitle }}</small>
           </span>
           <span class="catalog-search-context">
-            <span v-if="item.score != null" class="search-score"><Icon name="star" :size="13" />{{ item.score.toFixed(1) }}</span>
+            <span v-if="item.score != null" class="search-score" :title="item.singleSourceVotes ? item.singleSourceVotes + ' 人评分' : undefined">
+              <Icon name="star" :size="13" />{{ item.score.toFixed(1) }}
+              <small v-if="item.singleSourceVotes && item.singleSourceVotes < 10">仅 {{ item.singleSourceVotes }} 人</small>
+            </span>
             <span v-if="item.episodes" class="hit-fact">{{ item.episodes }} 集</span>
-            <span class="hit-fact">{{ seasonLabel(item.season) }}</span><span>{{ item.type.toUpperCase() }}</span>
+            <span class="hit-fact">{{ seasonLabel(item.season) }}</span><span>{{ formatLabel(item) }}</span>
           </span>
         </a>
         <button type="button" class="search-save" :aria-pressed="saved.has(item.id)" :aria-label="`${saved.has(item.id) ? '取消追番' : '追番'}${item.title}`"
-          :title="saved.has(item.id) ? '取消追番' : '加入追番'" @click="state.toggleFavorite(item.id)">
+          :title="saved.has(item.id) ? '取消追番' : '加入追番'" @click="state.toggleFavorite(item)">
           <Icon name="bookmark" :size="18" />
         </button>
       </li>
@@ -491,6 +498,7 @@ function changePage(value: number, fromBottom = false) {
 .search-order :deep(.watch-select-trigger) { border: 0; background: transparent; color: var(--muted); font-size: 13px; }
 .search-order :deep(.watch-select-trigger:hover) { color: var(--accent); }
 .search-score svg { fill: currentColor; }
+.search-score small { color: var(--muted); font-size: 11px; font-weight: 400; }
 .search-score { display: inline-flex; align-items: center; gap: 4px; font-weight: 620; color: var(--rating); }
 .catalog-search-context .hit-fact { padding: 0; background: transparent; min-width: 0; color: inherit; font-size: inherit; }
 @media (hover:hover) and (pointer:fine) {

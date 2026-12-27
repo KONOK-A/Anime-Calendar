@@ -37,7 +37,7 @@ export interface DiscoveryFilters {
   yearFrom?: number;
   yearTo?: number;
   season?: string;
-  type?: 'tv' | 'web';
+  type?: import('./work-format.js').WorkFormat;
   airing?: keyof typeof airingLabels;
   adaptation?: typeof adaptations[number];
   minScore?: number;
@@ -78,7 +78,7 @@ export interface DiscoveryResult {
   missingScore?: number;
   missingEpisodes?: number;
   ids?: string[];
-  items: (import('./catalog-search.js').CatalogSearchItem & { reason?: string; score?: number | null; episodes?: number | null })[];
+  items: (import('./catalog-search.js').CatalogSearchItem & { reason?: string; score?: number | null; singleSourceVotes?: number; episodes?: number | null })[];
   hasMore?: boolean;
   total: number;
   page: number;

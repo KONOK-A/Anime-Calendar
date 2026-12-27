@@ -35,6 +35,30 @@ describe('按需评分接口', () => {
     await service.drain();
     expect(await (await check()).json()).toMatchObject({ status: 'ready', processed: 2 });
   });
+  it('筛选结果的评分只读取本季请求项，不污染整季排名，拒绝未知或跨季条目', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'season-filtered-'));
+    const requested: string[] = [];
+    service = await AnimeService.open({ directory, fetcher: async url => {
+      if (!url.includes('/subjects/')) return Response.json(url.includes('/calendar') ? rawCalendar : rawCatalog);
+      const id = url.split('/').at(-1)!;
+      requested.push(id);
+      return Response.json({id:Number(id),name:'sample',rating:{score:7,total:123}});
+    }});
+    await service.refresh();
+    server = await listenTestServer(createServer(createApp(service, directory)));
+    const address = server.address(); if (!address || typeof address === 'string') throw Error('port');
+    const url = 'http://127.0.0.1:' + address.port + '/api/catalog/ratings?season=';
+    for (const invalid of ['2025-1&ids=bgm:1', '2026-4&ids=bgm:999', '2026-4&ids=', '2026-4&ids=x']) {
+      expect((await fetch(url+invalid)).status).toBe(400);
+    }
+    const subset = url + '2026-4&ids=bgm:2';
+    expect(await (await fetch(subset)).json()).toMatchObject({ total:1, ids:['bgm:2'] });
+    await service.drain();
+    expect(requested).toEqual(['2']);
+    expect(await (await fetch(url+'2026-4')).json()).toMatchObject({ total:2, ids:['bgm:1','bgm:2'] });
+    await service.drain();
+    expect(await (await fetch(subset)).json()).toMatchObject({ total:1, status:'ready', processed:1 });
+  });
   it('普通目录不取整季评分；新接口复用缓存且不获取图片或CV', async () => {
     directory = await mkdtemp(join(tmpdir(), 'season-score-api-')); const requests: string[] = [];
     service = await AnimeService.open({ directory, fetcher: async url => { requests.push(url); return Response.json(url.includes('/subjects/') ? { id: Number(url.split('/').at(-1)), name: 'sample', summary: 'large summary', images: {}, rating: { score: 8, total: 10, rank: 1 } } : url.includes('/calendar') ? rawCalendar : rawCatalog); } });

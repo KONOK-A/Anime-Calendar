@@ -85,7 +85,9 @@ function rememberEntry(top: number) {
   const route = hash.value;
   if (route !== location.hash || route !== '#/search' && !route.startsWith('#/anime/')) return;
   const { search, detailFrom, searchFrom } = state.browse;
+  const focused = document.activeElement;
   const entry = { route, prior, top, detailFrom, searchFrom, searchDistance, search: route === '#/search' ? search : undefined,
+    workLink: focused?.matches('a.series-item, .catalog-search-results a') ? focused.getAttribute('href') : undefined,
     castOpen: !!document.querySelector('.detail-page .more-cast[open]'),
     seriesOpen: !!document.querySelector('.detail-series [aria-expanded="true"]') };
   history.replaceState({ ...history.state, discovery: JSON.parse(JSON.stringify(entry)) }, '');
@@ -107,7 +109,7 @@ function savePendingScroll() {
   if (pendingScroll?.route === hash.value) rememberEntry(pendingScroll.top);
   pendingScroll = undefined;
 }
-async function restorePosition(focusOrigin?: Element | null) {
+async function restorePosition(focusOrigin?: Element | null, workLink?: string) {
   const target = hash.value;
   await nextTick();
   if (target !== hash.value) return;
@@ -116,7 +118,11 @@ async function restorePosition(focusOrigin?: Element | null) {
     if (target !== hash.value) return;
     const focusSearch = target === '#/search' && !state.browse.scroll[target] && matchMedia('(hover:hover) and (pointer:fine)').matches;
     // A late view response must not steal focus from the user's next interaction.
-    if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
+    const work = workLink && Array.from(document.querySelectorAll<HTMLAnchorElement>('a.series-item, .catalog-search-results a'))
+      .find(link => link.getAttribute('href') === workLink);
+    if (work && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
+      work.focus({ preventScroll: true });
+    } else if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
       document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
     }
     window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : detailScroll, behavior: 'instant' });
@@ -143,6 +149,7 @@ function changeHash() {
   const viewChanged = next.split('/')[1] !== hash.value.split('/')[1];
   if (next === '#/search' && next === hash.value) searchVisit.value++;
   const entry = history.state?.discovery;
+  const returnLink = entry?.route === next && entry.workLink === hash.value ? hash.value : undefined;
   detailScroll = 0;
   if (entry?.route === next) {
     prior = entry.prior;
@@ -174,8 +181,8 @@ function changeHash() {
     if (hash.value === next && document.activeElement === document.body)
       document.querySelector<HTMLElement>('.season-rail [aria-current="page"]')?.focus({ preventScroll: true });
   });
-  const focusOrigin = viewChanged ? document.activeElement : undefined;
-  void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(focusOrigin); });
+  const focusOrigin = viewChanged || returnLink ? document.activeElement : undefined;
+  void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(focusOrigin, returnLink); });
 }
 function hideLeavingPage(element: Element) { element.setAttribute('hidden', ''); element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true'); }
 function showEnteringPage(element: Element) { element.removeAttribute('hidden'); element.removeAttribute('inert'); element.removeAttribute('aria-hidden'); }

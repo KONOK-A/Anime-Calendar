@@ -31,6 +31,7 @@ import { expireFilmarks, summarizeRatings, type CardRating, type RatingSummary }
 import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
 import { normalizeRatingLinks, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
+import { isRelease } from '../shared/work-format.js';
 import { applyStreamingSchedules, mergeStreamingRecords, normalizeStreamingData, normalizeStreamingSchedulePage, streamingPageShrank, type StreamingScheduleRecord } from './streaming-sources.js';
 
 import { isHistorical, metadata, type Metadata } from './metadata.js';
@@ -230,7 +231,7 @@ export class AnimeService {
       const { changed } = await this.loadStreamingCaches();
       await this.loadArchive();
       const discovery = discoveryRevision(this.archive, this.published.snapshot);
-      if (changed || saved.editorialChanged || (discovery && discovery !== saved.discovery) || (this.archive.digest && this.archive.digest !== saved.archive)) {
+      if (changed || saved.editorialChanged || (discovery && discovery !== saved.discovery) || (this.archive.digest && this.archive.revision !== saved.archive)) {
         await this.loadBase();
         await this.publish();
       } else this.archive.discovery = undefined;
@@ -363,10 +364,12 @@ export class AnimeService {
     else this.issues.delete('archive');
   }
   private supplementedBase(base: CatalogBase) {
-    const other = [...this.additions, ...this.annict.additions];
-    const historical = this.archive.additions(base, other);
+    const other = [...this.additions, ...this.annict.additions.filter(item =>
+      this.archive.accepts(item, this.catalogFacts.get('bgm:' + item.bangumiId)))];
+    const matched = { ...base, items: base.items.filter(item => this.archive.accepts(item, this.catalogFacts.get(item.id))) };
+    const historical = this.archive.additions(matched, other, this.catalogFacts, this.published?.byId);
     const added = new Set(historical.map(a => a.bangumiId));
-    const result = supplementCatalog(base, [...other, ...historical], this.ratingLinks);
+    const result = supplementCatalog(matched, [...other, ...historical], this.ratingLinks, this.catalogFacts);
     if (this.archive.publishedAt) {
       result.items = result.items.map(a => this.archive.enrich(a, !!a.bangumiId && added.has(a.bangumiId)));
     }
@@ -402,6 +405,12 @@ export class AnimeService {
         existing.name === link.name && existing.regions.join() === link.regions.join()));
       if (additions?.length) anime = { ...anime, platforms: [...additions, ...anime.platforms] };
       anime = applyCatalogFact(anime, this.catalogFacts.get(anime.id));
+      if (isRelease(anime)) {
+        // A disc, film or standalone special does not inherit a regular
+        // series slot. Keep the actual URLs and apply verified events below.
+        anime = { ...anime, rule: parseRule('', '', '') };
+        delete anime.networkAiring;
+      }
       const override = rules.get(anime.id);
       if (!override || isMemberAdvance(override) || !override.broadcast && !override.dateOnly && override.kind !== 'broadcast') return anime;
       const item: Anime = { ...anime, rule: { ...anime.rule }, broadcastRule: { ...anime.broadcastRule }, scheduleNote: override.note, scheduleSource: override.sourceUrl };
@@ -462,25 +471,29 @@ export class AnimeService {
     if (!snapshot) return null;
     const now = this.now();
     return searchDiscovery(this.db, snapshot, query, now.toISOString(), (items, score) => {
-      const details = searchDetails(this.db, items.map(item => item.bangumiId).filter((id): id is number => id !== null), now.getTime());
-      const current = this.published?.archiveRevision === this.archive.digest;
-      const history = (item: Anime) => current ? this.archive.get(item) : this.history(item);
       const episodes = query.filters.episodes ? new Map<string, number | null>() : undefined;
-      const adaptations = query.filters.adaptation ? new Map<string, Anime['adaptation']>() : undefined;
+      const adaptations = query.filters.adaptation ? this.adaptations : undefined;
+      // Reuse the season filter's classifications, invalidated on publication
+      // and updated when a detail is refreshed. Only read missing facts.
+      const need = score || episodes ? items : items.filter(item => !this.adaptations.has(item.id) && item.adaptation === undefined);
+      const details = searchDetails(this.db, need.map(item => item.bangumiId).filter((id): id is number => id !== null), now.getTime());
+      const current = this.published?.archiveRevision === this.archive.revision;
+      const history = (item: Anime) => current ? this.archive.get(item) : this.history(item);
       if (episodes || adaptations) for (const item of items) {
+        if (!episodes && adaptations?.has(item.id)) continue;
         const row = history(item), detail = details.get(item.bangumiId ?? 0);
         episodes?.set(item.id, item.reviewedEpisodes !== undefined ? item.reviewedEpisodes :
-          detail?.episodes ?? (row && this.isHistorical(item, row.date, now) ? row.episodes : null));
-        adaptations?.set(item.id, item.adaptation !== undefined ? item.adaptation : this.adaptations.has(item.id)
-          ? this.adaptations.get(item.id) : localAdaptation(detail?.adaptation, !!detail?.hasTags, row?.tags));
+          detail?.episodes ?? item.releaseEpisodes ?? (row && this.isHistorical(item, row.date, now) ? row.episodes : null));
+        if (adaptations && !adaptations.has(item.id)) adaptations.set(item.id, item.adaptation !== undefined
+          ? item.adaptation : localAdaptation(detail?.adaptation, !!detail?.hasTags, row?.tags));
       }
-      const scores = score ? this.ratingSources.searchScores(items, item => {
+      const ratingFacts = score ? this.ratingSources.searchScores(items, item => {
         const known = this.knownRating(item.id);
         if (known) return ratingState(known);
         const selected = this.selectRating(item, details.get(item.bangumiId ?? 0), history(item) ?? null, now);
         return { rating: selected?.rating ?? null, fetchedAt: null };
       }) : undefined;
-      return { episodes, adaptations, scores };
+      return { episodes, adaptations, ...ratingFacts };
     });
   }
   item(id: string): Anime | undefined { return this.published?.byId.get(id); }
@@ -503,6 +516,11 @@ export class AnimeService {
     const next = normalizeCatalog(raw, this.overrides.rules, duplicates);
     // Compare the same source after filtering and deduplication, without supplements.
     const previous = this.base?.items.length ?? Number(this.db.prepare("SELECT accepted_count FROM sync_state WHERE source='catalog'").get()?.accepted_count);
+    const seriesCount = (list: Anime[]) => list.filter(a => a.type === 'tv' || a.type === 'web').length;
+    const priorSeries = this.base && seriesCount(this.base.items);
+    if (priorSeries && seriesCount(next.items) < priorSeries * 0.9) {
+      throw new Error(`基础目录的 TV / WEB 从 ${priorSeries} 部异常减少至 ${seriesCount(next.items)} 部，已保留原目录。`);
+    }
     if (previous && next.items.length < previous * 0.9) {
       throw new Error(`基础目录从 ${previous} 部异常减少至 ${next.items.length} 部，已保留原目录。`);
     }
@@ -903,6 +921,11 @@ export class AnimeService {
       detailFetchFailed: result.errorSource === 'upstream' || result.errorSource === 'persistence', ...(result.revalidating ? { revalidating: true } : {}),
     };
     const row = this.history(anime);
+    const fact = this.catalogFacts.get(id);
+    if (fact?.specials?.length) detail.specials = fact.specials;
+    if (fact?.mainlandRelease && anime.type === 'movie') detail.mainlandRelease = fact.mainlandRelease;
+    const duration = fact?.duration ?? row?.duration;
+    if (duration && anime.type === 'movie') detail.duration = duration;
     if (row) {
       if (!detail.summary.trim()) detail.summary = row.summary;
       if (!detail.tags.length) detail.tags = row.tags;
@@ -920,7 +943,9 @@ export class AnimeService {
     detail.rating = selected?.rating ? { ...selected.rating } : null;
     this.viewRatings.set(detail, { ...this.ratingObservation(selected),
       detailError: result.error, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating });
+    detail.episodes ??= anime.releaseEpisodes ?? null;
     if (anime.reviewedEpisodes !== undefined) detail.episodes = anime.reviewedEpisodes;
+    if (anime.type === 'movie') detail.episodes = null;
     if (anime.adaptation !== undefined) {
       detail.adaptation = anime.adaptation;
       detail.tags = detail.tags.filter(tag => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeCatalog, normalizeCalendar } from '../server/normalize.js';
-import { rawCatalog } from './fixtures.js';
+import { film, rawCatalog } from './fixtures.js';
 
 describe('上游目录标准化', () => {
   it('腾讯视频片单保留合法的两段路径，其他站点仍编码整个编号', () => {
@@ -36,7 +36,22 @@ describe('上游目录标准化', () => {
     expect(result.items[0].platforms).toEqual([{ name: '哔哩哔哩', url: 'https://www.bilibili.com/bangumi/play/ss10', regions: ['TW'] }]);
     expect(result.items[1].title).toBe('帰り道');
   });
-  it('过滤非日语、电影，译名变化不改变收藏ID', () => {
+  it('同名电影和电视正片独立，发行日与重复平台周期不会生成放送，保留平台链接', () => {
+    const items = normalizeCatalog({ ...rawCatalog, items: [...rawCatalog.items, film] }).items;
+    expect(items.map(i => i.id)).toEqual(['bgm:1', 'bgm:2', 'bgm:31']);
+    expect(items[2]).toMatchObject({ type: 'movie', begin: '2026-03-31', season: '2026-1',
+      broadcastRule: { anchor: null }, rule: { anchor: null }, platforms: [{ name: '哔哩哔哩' }] });
+    expect(items[2]!.networkAiring).toBeUndefined();
+  });
+  it('媒体冲突不依赖输入顺序，不合格的广告和无身份的影碟不入库', () => {
+    const rows = [{ ...rawCatalog.items[0], type: 'ova' }, { ...film, title: 'テストの旅 公式PV' },
+      { ...film, sites: [], type: 'ova' }, { ...film, lang: 'zh-Hans' }];
+    for (const items of [[...rows, ...rawCatalog.items], [...rawCatalog.items, ...rows]]) {
+      const normalized = normalizeCatalog({ ...rawCatalog, items });
+      expect(normalized.items).toEqual(normalizeCatalog(rawCatalog).items);
+    }
+  });
+  it('过滤非日语，译名变化不改变收藏ID', () => {
     const data = structuredClone(rawCatalog);
     data.items.push({ ...data.items[0], type: 'movie' }, { ...data.items[0], lang: 'zh-Hans' });
     data.items[0].titleTranslate['zh-Hans'] = ['新的译名'];

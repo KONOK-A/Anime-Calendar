@@ -13,10 +13,18 @@ function file(version: number) {
   return new File([text], 'backup.json');
 }
 
-function setup() {
+function setup(singleWork = (_id: string): boolean | undefined => false) {
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
   let snapshot = emptyWatchSnapshot();
   const database = store.createWatchStore();
+  const record = vi.spyOn(database, 'record').mockImplementation(async (id, change) => {
+    const previous = snapshot.records.find(row => row.id === id);
+    if (!change) return previous;
+    const next = change(previous);
+    snapshot.records = snapshot.records.filter(row => row.id !== id);
+    if (next) snapshot.records.push(next);
+    return next;
+  });
   vi.spyOn(database, 'subscribe').mockReturnValue(() => {});
   vi.spyOn(database, 'read').mockImplementation(async () => snapshot);
   const mutate = vi.spyOn(database, 'mutate').mockImplementation(async change => {
@@ -30,13 +38,37 @@ function setup() {
   const renderer = createRenderer({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
   let library!: ReturnType<typeof useWatchLibrary>;
   const app = renderer.createApp({ setup() {
-    library = useWatchLibrary({ favorites, storage: { getItem, setItem }, notify, lock });
+    library = useWatchLibrary({ favorites, storage: { getItem, setItem }, notify, lock, singleWork });
     return () => null;
   } });
   app.mount({});
   onTestFinished(() => { app.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-  return { library, favorites, getItem, setItem, notify, mutate, lock };
+  return { library, favorites, getItem, setItem, notify, mutate, lock, record };
 }
+
+it('仅有 ID 时不累加集数，目录确认单篇后可以正常标记看完', async () => {
+  let known = false;
+  const { library, record } = setup(() => known ? true : undefined);
+  expect(await library.incrementWatch('bgm:1')).toBe(false);
+  expect(record).not.toHaveBeenCalled();
+  known = true;
+  expect(await library.incrementWatch('bgm:1')).toBe(true);
+  expect(library.watchlist.value.records).toMatchObject([{ watched: 1, status: 'completed' }]);
+});
+
+it('从多集切到单篇时丢弃已隐藏的集数草稿，保留手动状态和已有进度', async () => {
+  let single = false;
+  const { library } = setup(() => single);
+  await library.incrementWatch('bgm:1', 12);
+  await library.incrementWatch('bgm:1', 12);
+  single = true;
+  expect(await library.saveWatchRecord('bgm:1', { watched: 0, status: 'completed' }, [], [], 1)).toBe(true);
+  expect(await library.saveWatchRecord('bgm:2', { watched: 1, note: '周末再看' }, [], [], 1)).toBe(true);
+  expect(library.watchlist.value.records).toMatchObject([
+    { watched: 2, status: 'completed' },
+    { watched: null, status: 'wanted', note: '周末再看' },
+  ]);
+});
 
 describe.each([1, 2])('导入 v%i 备份', version => {
   it.each(['', '{bad', '["bgm:1",null]'])('原收藏损坏时拒绝预览，保留原数据 (%j)', async raw => {

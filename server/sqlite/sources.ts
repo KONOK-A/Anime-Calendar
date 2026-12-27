@@ -39,7 +39,9 @@ export async function loadArchiveSource(directory: string, archive: ArchiveIndex
   const rows = db.prepare("SELECT payload_json FROM resources WHERE kind='archive' ORDER BY rowid").all()
     .map(row => JSON.parse(String(row.payload_json)));
   if (!rows.length || !rows.every(row => row.id)) return false;
-  archive.restore({ version: 1, publishedAt: String(old.accepted_at), digest: String(old.revision), rows });
+  const key = String(old.revision);
+  const version = key.startsWith('3:') ? 3 : key.startsWith('2:') ? 2 : 1;
+  archive.restore({ version, publishedAt: String(old.accepted_at), digest: key.replace(/^[23]:/, ''), rows });
   return true;
 }
 
@@ -56,7 +58,7 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
     if (old?.accepted_at && (!at || Date.parse(at) < Date.parse(String(old.accepted_at)))) {
       throw new Error(`来源 ${name} 缺失或早于数据库中的版本，已停止导入。`);
     }
-    if (old && (name === 'catalog' || name === 'archive') && count < Number(old.accepted_count) * 0.9) {
+    if (old && (name === 'catalog' || name === 'archive' || name === 'projection') && count < Number(old.accepted_count) * 0.9) {
       throw new Error('目录条目异常减少，已保留数据库原有数据。');
     }
     if (at) save.run(name, scope, at, checkedAt, digest, count, context ? JSON.stringify(context) : null);
@@ -71,7 +73,7 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
   source('catalog', snapshot.fetchedAt.catalog, local.base.items.length, base, { ...context, overrides });
   source('calendar', snapshot.fetchedAt.calendar, snapshot.activeIds.length, revision(snapshot.activeIds), local.calendar);
   // A restored subset can enrich the current catalog, never reset the full source baseline.
-  if (!local.archive.partial) source('archive', local.archive.publishedAt || null, local.archive.size, local.archive.digest);
+  if (!local.archive.partial) source('archive', local.archive.publishedAt || null, local.archive.size, local.archive.revision);
   source('annict', local.annictAt, local.annict.additions.length, revision(local.annict), local.annict);
   source('projection', checkedAt, items.length, structure, { warnings: local.catalogWarnings, rawRevision: local.rawRevision });
   for (const row of db.prepare("SELECT scope FROM sync_state WHERE source='editorial'").all()) {
@@ -94,6 +96,12 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
 
   db.exec("DELETE FROM review_issues WHERE source IN ('annict','catalog')");
   const issue = db.prepare('INSERT INTO review_issues(source,scope,source_key,reason,evidence_json) VALUES(?,?,?,?,?)');
+  if (!local.archive.partial) {
+    db.exec("DELETE FROM review_issues WHERE source='archive' AND reason='same-title'");
+    for (const id of local.archive.titleConflicts) {
+      issue.run('archive', 'all', String(id), 'same-title', JSON.stringify({ bangumiId: id }));
+    }
+  }
   for (const [id, skipped] of local.duplicates) {
     issue.run('catalog', 'all', id, 'duplicate-id', JSON.stringify({ skipped }));
   }
@@ -104,6 +112,6 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
   }
   return {
     sameCatalog: prior?.revision === structure,
-    sameArchive: archive?.revision === local.archive.digest && archive?.accepted_at === local.archive.publishedAt,
+    sameArchive: archive?.revision === local.archive.revision && archive?.accepted_at === local.archive.publishedAt,
   };
 }

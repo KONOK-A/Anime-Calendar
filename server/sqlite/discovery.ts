@@ -29,7 +29,7 @@ const tables = Object.entries(columns);
 
 export function discoveryRevision(archive: ArchiveIndex, snapshot: CatalogSnapshot) {
   if (!archive.discoveryVersion || archive.partial) return;
-  return revision(['terms', archive.digest, archive.discoveryVersion, snapshot.items.map(item => item.bangumiId).filter(Boolean).sort()]);
+  return revision(['terms', archive.revision, archive.discoveryVersion, snapshot.items.map(item => item.bangumiId).filter(Boolean).sort()]);
 }
 
 // TEMP belongs to this connection. Yield between batches without holding a

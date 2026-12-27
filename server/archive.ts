@@ -3,10 +3,12 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import type { CatalogFact } from './catalog-facts.js';
+import { isReleaseType } from './release.js';
+import { seasonFrom } from '../shared/schedule.js';
 import type { Anime, AnimeRating, CatalogBase } from '../shared/types.js';
 import { validRating } from '../shared/ratings.js';
-import { normalizeSearchTitle } from '../shared/catalog-search.js';
-import { calendarDay, positive, type Addition } from './catalog-supplement.js';
+import { calendarDay, positive, titleKey, type Addition } from './catalog-supplement.js';
 import { isRecord, parseRule } from './normalize.js';
 
 export const ARCHIVE_FILE = 'bangumi-archive.json.gz';
@@ -16,7 +18,11 @@ export interface ArchiveRow {
   name: string;
   cn: string;
   aliases: string[];
-  type: 'tv' | 'web';
+  type: Anime['type'];
+  edition?: 'oad';
+  recut?: boolean;
+  duration?: string;
+  releaseRegion?: 'JP';
   date: string;
   end: string;
   summary: string;
@@ -25,27 +31,32 @@ export interface ArchiveRow {
   tags: string[];
   include: boolean;
 }
-export interface ArchiveData { version: 1; digest: string; publishedAt: string; rows: ArchiveRow[]; discovery?: DiscoveryArchive }
+export const archiveVersion = 3;
+export interface ArchiveData { version: 1 | 2 | typeof archiveVersion; digest: string; publishedAt: string; rows: ArchiveRow[]; discovery?: DiscoveryArchive }
 
 const strings = (a: unknown) => Array.isArray(a) && a.every(s => typeof s === 'string');
 const unpack = promisify(gunzip);
 
 export function validateArchive(raw: unknown): ArchiveData {
-  if (!isRecord(raw) || raw.version !== 1 || typeof raw.digest !== 'string' || !/^[a-f0-9]{64}$/.test(raw.digest)
+  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== archiveVersion) || typeof raw.digest !== 'string' || !/^[a-f0-9]{64}$/.test(raw.digest)
     || typeof raw.publishedAt !== 'string' || !Number.isFinite(Date.parse(raw.publishedAt))
     || !Array.isArray(raw.rows) || !raw.rows.length) throw Error('快照索引格式无效');
   const seen = new Set<number>();
   for (const r of raw.rows) {
     if (!isRecord(r) || !positive(r.id) || seen.has(r.id) || typeof r.name !== 'string' || !r.name.trim()
       || typeof r.cn !== 'string' || typeof r.summary !== 'string' || !strings(r.aliases) || !strings(r.tags)
-      || (r.type !== 'tv' && r.type !== 'web') || typeof r.include !== 'boolean'
+      || (r.type !== 'tv' && r.type !== 'web' && r.type !== 'movie' && r.type !== 'ova')
+      || r.recut !== undefined && r.recut !== true
+      || r.edition !== undefined && (r.edition !== 'oad' || r.type !== 'ova')
+      || r.duration !== undefined && (typeof r.duration !== 'string' || r.type !== 'movie')
+      || typeof r.include !== 'boolean'
       || !(calendarDay(r.date) || r.date === '' && !r.include) || !(r.end === '' || calendarDay(r.end) && r.end >= r.date)
       || !(r.episodes === null || positive(r.episodes)) || !(r.rating === null || validRating(r.rating))) {
       throw Error('快照条目无效或重复');
     }
     seen.add(r.id);
   }
-  return { version: 1, digest: raw.digest, publishedAt: raw.publishedAt, rows: raw.rows,
+  return { version: raw.version, digest: raw.digest, publishedAt: raw.publishedAt, rows: raw.rows,
     ...(raw.discovery !== undefined && { discovery: validateDiscovery(raw.discovery) }) };
 }
 
@@ -65,13 +76,17 @@ export class ArchiveIndex {
   partial = false;
   publishedAt = '';
   digest = '';
+  private version: ArchiveData['version'] = 1;
+  get revision() { return this.version === 1 ? this.digest : this.version + ':' + this.digest; }
   warning = '';
+  readonly titleConflicts = new Set<number>();
 
   // A missing publisher file must not prevent unrelated sources from refreshing.
   // SQLite retains the normalized Archive rows already matched to the site.
   restore(data: ArchiveData) {
     this.rows = new Map(validateArchive(data).rows.map(row => [row.id, row]));
     this.publishedAt = data.publishedAt;
+    this.version = data.version;
     this.digest = data.digest;
     this.partial = true;
     this.discoveryPath = undefined;
@@ -106,6 +121,7 @@ export class ArchiveIndex {
     this.discovery = data.discovery;
     this.discoveryPath = data.discovery ? source : undefined;
     this.publishedAt = data.publishedAt;
+    this.version = data.version;
     this.digest = data.digest;
     this.rows = new Map(data.rows.map(r => [r.id, r]));
     return true;
@@ -118,43 +134,77 @@ export class ArchiveIndex {
   async discoveryForPublication() {
     if (this.discovery || !this.discoveryPath) return this.discovery;
     const data = await readArchive(this.discoveryPath).catch(() => undefined);
-    return data?.digest === this.digest ? data.discovery : undefined;
+    return data?.digest === this.digest && data.version === this.version ? data.discovery : undefined;
   }
 
   get(item: Anime) { return item.bangumiId ? this.rows.get(item.bangumiId) : undefined; }
   get size() { return this.rows.size; }
 
+  accepts(item: Pick<Anime, 'type' | 'bangumiId' | 'begin'>, fact?: CatalogFact) {
+    if (!isReleaseType(item.type)) return true;
+    if (fact?.onlineFilm && item.type === 'movie') return true;
+    const row = item.bangumiId ? this.rows.get(item.bangumiId) : undefined;
+    if (row) return row.type === item.type && !!(fact?.releaseDate || row.date && !row.recut);
+    // A new, date-confirmed listing may predate the weekly snapshot.
+    return !!fact?.releaseDate || calendarDay(item.begin) && (!this.rows.size || item.begin > this.publishedAt.slice(0, 10));
+  }
+
   // Index original names and aliases before proposing historical entries, including legacy bd: records.
-  additions(base: CatalogBase, other: Addition[]): Addition[] {
+  additions(base: CatalogBase, other: Addition[], facts = new Map<string, CatalogFact>(), previous?: ReadonlyMap<string, Anime>): Addition[] {
+    this.titleConflicts.clear();
     if (!this.rows.size) return [];
     const names = new Set<string>(), ids = new Set<number>();
     for (const a of base.items) {
       if (a.bangumiId) ids.add(a.bangumiId);
-      for (const name of [a.title, a.originalTitle, ...a.aliases]) names.add(normalizeSearchTitle(name));
+      for (const name of [a.title, a.originalTitle, ...a.aliases]) names.add(titleKey(name, a.type));
     }
     for (const row of other) {
       ids.add(row.bangumiId);
-      names.add(normalizeSearchTitle(row.title));
+      names.add(titleKey(row.title, row.type));
     }
-    const choices = new Map<string, Addition | null>();
+    const groups = new Map<string, ArchiveRow[]>();
     for (const r of this.rows.values()) {
-      if (!r.include || ids.has(r.id)) continue;
-      const key = normalizeSearchTitle(r.name);
-      if (!key || names.has(key) || r.cn && names.has(normalizeSearchTitle(r.cn))) continue;
-      choices.set(key, choices.has(key) ? null : {
-        bangumiId: r.id, type: r.type, title: r.name, titleCn: r.cn, begin: r.date,
+      const reviewed = isReleaseType(r.type) ? facts.get('bgm:' + r.id)?.releaseDate : undefined;
+      if ((!r.include && !reviewed) || ids.has(r.id)) continue;
+      const key = titleKey(r.name, r.type);
+      if (!key) continue;
+      const group = groups.get(key);
+      if (group) group.push(r); else groups.set(key, [r]);
+    }
+    const additions: Addition[] = [];
+    for (const [key, group] of groups) for (const r of group) {
+      const fact = isReleaseType(r.type) ? facts.get('bgm:' + r.id) : undefined;
+      // A later same-name candidate cannot evict an already published release.
+      const prior = group.length > 1 && isReleaseType(r.type) ? previous?.get('bgm:' + r.id) : undefined;
+      const retained = prior?.type === r.type && titleKey(prior.originalTitle, prior.type) === key;
+      if (!fact?.distinctRelease && (group.length > 1 && !retained || names.has(key) || r.cn && names.has(titleKey(r.cn, r.type)))) {
+        if (isReleaseType(r.type)) this.titleConflicts.add(r.id);
+        continue;
+      }
+      additions.push({
+        bangumiId: r.id, type: r.type, title: r.name, titleCn: r.cn, begin: fact?.releaseDate ?? r.date,
         officialSite: null, sourceUrl: 'https://bgm.tv/subject/' + r.id,
       });
     }
-    return [...choices.values()].filter((a): a is Addition => a !== null);
+    return additions;
   }
 
   enrich(item: Anime, added: boolean): Anime {
     const row = this.get(item);
     if (!row) return item;
-    const title = item.title === item.originalTitle && /\p{Script=Han}/u.test(row.cn) ? row.cn : item.title;
+    const title = (item.title === item.originalTitle || isReleaseType(item.type)) && /\p{Script=Han}/u.test(row.cn) ? row.cn : item.title;
     const aliases = [...new Set([...item.aliases, row.name, row.cn, ...row.aliases].filter(Boolean))];
     const result = { ...item, title, aliases };
+    if (isReleaseType(item.type) && item.type === row.type) {
+      if (row.date) {
+        result.begin = row.date;
+        result.season = seasonFrom(row.date);
+      }
+      if (row.edition) result.edition = row.edition;
+      if (row.releaseRegion) result.releaseRegion = row.releaseRegion;
+      if (row.type === 'ova' && row.episodes) result.releaseEpisodes = row.episodes;
+      return result;
+    }
     // An editorial blank may mean "late night, actual calendar date unconfirmed".
     // Archive dates are used only when constructing entirely new entries.
     if (added && row.end) result.broadcastRule = parseRule('', '', row.end);

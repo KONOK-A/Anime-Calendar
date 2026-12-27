@@ -1,9 +1,19 @@
-import type { Anime } from '../shared/types.js';
+import { calendarDay } from './release.js';
+import { seasonFrom } from '../shared/schedule.js';
+import type { Anime, SpecialEpisode } from '../shared/types.js';
 import type { Adaptation } from '../shared/adaptation.js';
 import { isRecord } from './normalize.js';
 
-interface CatalogFact {
-  adaptation: Adaptation | null;
+export interface CatalogFact {
+  adaptation?: Adaptation | null;
+  edition?: Anime['edition'];
+  releaseDate?: string;
+  distinctRelease?: true;
+  onlineFilm?: boolean;
+  releaseRegion?: 'JP';
+  mainlandRelease?: { date: string; sourceUrl: string };
+  duration?: string;
+  specials?: SpecialEpisode[];
   episodes?: number | null;
   officialSite?: string;
   platforms?: Map<string, { url: string; regions?: string[] } | null>;
@@ -22,8 +32,48 @@ export function normalizeCatalogFacts(input: unknown) {
   for (const row of input.facts) {
     if (!isRecord(row) || typeof row.animeId !== 'string' || !/^(bgm:[1-9]\d*|bd:[\w-]+)$/.test(row.animeId) || facts.has(row.animeId)) throw new Error('核对资料编号无效');
     verifiedUrl(row.sourceUrl);
-    if (row.adaptation !== null && (typeof row.adaptation !== 'string' || !['漫改', '小说改', '原创', '游戏改'].includes(row.adaptation))) throw new Error('原作类别无效');
-    const fact: CatalogFact = { adaptation: row.adaptation as Adaptation | null };
+    if (row.adaptation !== undefined && row.adaptation !== null && (typeof row.adaptation !== 'string' || !['漫改', '小说改', '原创', '游戏改'].includes(row.adaptation))) throw new Error('原作类别无效');
+    const fact: CatalogFact = {};
+    if (row.adaptation !== undefined) fact.adaptation = row.adaptation as Adaptation | null;
+    if (row.edition !== undefined) {
+      if (row.edition !== 'special' && row.edition !== 'oad') throw new Error('作品形式无效');
+      if (row.editionSource !== undefined) verifiedUrl(row.editionSource);
+      fact.edition = row.edition;
+    }
+    if (row.releaseDate !== undefined) {
+      if (!calendarDay(row.releaseDate)) throw new Error('发行日期无效');
+      fact.releaseDate = row.releaseDate;
+    }
+    if (row.distinctRelease !== undefined) {
+      if (row.distinctRelease !== true || !fact.releaseDate) throw new Error('独立版本缺少核实日期');
+      fact.distinctRelease = true;
+    }
+    if (row.onlineFilm !== undefined) {
+      if (row.onlineFilm !== true || !fact.releaseDate) throw new Error('网络电影缺少首发日期');
+      fact.onlineFilm = true;
+    }
+    if (row.releaseRegion !== undefined) {
+      if (row.releaseRegion !== 'JP' || !fact.releaseDate) throw new Error('上映地区无效');
+      fact.releaseRegion = row.releaseRegion;
+    }
+    if (row.mainlandRelease !== undefined) {
+      if (!isRecord(row.mainlandRelease) || !calendarDay(row.mainlandRelease.date)) throw new Error('内地上映日期无效');
+      fact.mainlandRelease = { date: row.mainlandRelease.date, sourceUrl: verifiedUrl(row.mainlandRelease.sourceUrl) };
+    }
+    if (row.duration !== undefined) {
+      if (typeof row.duration !== 'string' || !/^(?:约 )?[1-9]\d{0,2} 分钟$/.test(row.duration)) throw new Error('片长无效');
+      fact.duration = row.duration;
+    }
+    if (row.specials !== undefined) {
+      if (!Array.isArray(row.specials)) throw new Error('附属特别篇格式无效');
+      const seen = new Set<number>();
+      fact.specials = row.specials.map(entry => {
+        if (!isRecord(entry) || typeof entry.title !== 'string' || !entry.title.trim() || typeof entry.episodeId !== 'number'
+          || !Number.isSafeInteger(entry.episodeId) || entry.episodeId < 1 || seen.has(entry.episodeId)) throw new Error('附属特别篇无效');
+        seen.add(entry.episodeId);
+        return { title: entry.title.trim(), episodeId: entry.episodeId, sourceUrl: verifiedUrl(entry.sourceUrl) };
+      });
+    }
     if (row.episodes !== undefined) {
       verifiedUrl(row.episodesSource);
       if (row.episodes !== null && (typeof row.episodes !== 'number' || !Number.isSafeInteger(row.episodes) || row.episodes < 1 || row.episodes > 99999)) throw new Error('核对集数无效');
@@ -50,7 +100,16 @@ export function normalizeCatalogFacts(input: unknown) {
 /** Keep editorial evidence server-side, separate from broadcast rules and provider identities. */
 export function applyCatalogFact(item: Anime, fact?: CatalogFact): Anime {
   if (!fact) return item;
-  const result = { ...item, adaptation: fact.adaptation };
+  const result = { ...item };
+  if (fact.adaptation !== undefined) result.adaptation = fact.adaptation;
+  if (fact.edition === 'oad' && item.type === 'ova' ||
+      fact.edition === 'special' && (item.type === 'tv' || item.type === 'web')) result.edition = fact.edition;
+  if (fact.onlineFilm && item.type === 'movie') result.onlineFilm = true;
+  if (fact.releaseRegion && item.type === 'movie') result.releaseRegion = fact.releaseRegion;
+  if (fact.releaseDate) {
+    result.begin = fact.releaseDate;
+    result.season = seasonFrom(fact.releaseDate);
+  }
   if (fact.episodes !== undefined) result.reviewedEpisodes = fact.episodes;
   if (fact.officialSite) result.officialSite = fact.officialSite;
   if (fact.platforms) {

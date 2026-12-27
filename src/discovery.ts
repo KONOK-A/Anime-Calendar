@@ -1,3 +1,5 @@
+import { ref, onUnmounted } from 'vue';
+import { formatLabels } from '../shared/work-format';
 import { adaptations, airingLabels, episodeLabels, isDiscoveryTag, isStaffPosition, kindLabels, staffRoles, type DiscoveryFilters, type StaffPosition, type Suggestion } from '../shared/discovery';
 
 type QuickFilters = Pick<DiscoveryFilters, 'yearFrom' | 'yearTo' | 'airing' | 'type' | 'adaptation' | 'minScore' | 'episodes'>;
@@ -6,6 +8,18 @@ export interface SearchCriteria extends QuickFilters {
   sort?: 'recent' | 'rating';
   selected?: Suggestion[];
   mainOnly?: boolean;
+}
+
+export function useFormatNotice() {
+  const notice = ref('');
+  let timer: number | undefined;
+  function update(cleared: boolean) {
+    window.clearTimeout(timer);
+    notice.value = cleared ? '已移除不适用于电影的剧集条件' : '';
+    if (cleared) timer = window.setTimeout(() => { notice.value = ''; }, 3500);
+  }
+  onUnmounted(() => window.clearTimeout(timer));
+  return { notice, update };
 }
 
 export function restoreCriteria(value: SearchCriteria | undefined): SearchCriteria {
@@ -20,7 +34,8 @@ export function restoreCriteria(value: SearchCriteria | undefined): SearchCriter
   if (value?.airing && Object.hasOwn(airingLabels, value.airing)) safe.airing = value.airing;
   if (value?.episodes && Object.hasOwn(episodeLabels, value.episodes)) safe.episodes = value.episodes;
   if (value?.adaptation && adaptations.includes(value.adaptation)) safe.adaptation = value.adaptation;
-  if (value?.type === 'tv' || value?.type === 'web') safe.type = value.type;
+  if (value?.type && Object.hasOwn(formatLabels, value.type)) safe.type = value.type;
+  if (safe.type === 'movie') { delete safe.airing; delete safe.episodes; }
   if (typeof value?.minScore === 'number' && value.minScore >= 0 && value.minScore <= 10) safe.minScore = value.minScore;
   for (const key of ['yearFrom', 'yearTo'] as const) {
     const year = value?.[key];
@@ -87,7 +102,7 @@ export function filterBadges(c: SearchCriteria) {
     result.push({ label, remove: () => { delete c.yearFrom; delete c.yearTo; } });
   }
   if (c.airing) add('airing', airingLabels[c.airing]);
-  if (c.type) add('type', c.type.toUpperCase());
+  if (c.type) add('type', formatLabels[c.type]);
   if (c.adaptation) add('adaptation', c.adaptation);
   if (c.minScore !== undefined) add('minScore', c.minScore.toFixed(1) + ' 分及以上');
   if (c.episodes) add('episodes', episodeLabels[c.episodes]);

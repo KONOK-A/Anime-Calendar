@@ -41,13 +41,15 @@ export class SeasonRatingService {
   get(season: string, items: Anime[], finalOnly = false): SeasonRatings | null {
     if (this.closed) throw Object.assign(new Error('评分服务正在关闭。'), { statusCode: 503 });
     const sorted = [...items].sort((a, b) => a.id.localeCompare(b.id)), ids = sorted.map(item => item.id), signature = JSON.stringify(sorted.map(item => [item.id, item.externalIds?.mal ?? null, item.externalIds?.aniList ?? null, item.filmarksUrl ?? null]));
+    // A filtered ranking and the full season may be open in separate tabs.
+    const jobKey = season + '|' + ids.join(',');
     // Archive's hard cutoff also applies during the retry window. Drop the
     // previous summary so an unavailable source cannot resurrect its score.
     const now = this.now().getTime();
-    for (const [id, known] of this.jobs.get(season)?.details ?? []) {
+    for (const [id, known] of this.jobs.get(jobKey)?.details ?? []) {
       if (known.value.archiveUntil && known.value.archiveUntil <= now) this.invalidate(id);
     }
-    const previous = this.jobs.get(season);
+    const previous = this.jobs.get(jobKey);
     if (previous && previous.signature === signature) {
       if (finalOnly && previous.task && previous.view.status === 'loading') return null;
       const progressed = previous.view.status === 'partial' && (previous.progress !== previous.publishedProgress || this.options.revision && previous.revision !== this.options.revision());
@@ -75,12 +77,12 @@ export class SeasonRatingService {
     view.entries = sorted.flatMap(item => job.entries.has(item.id) ? [job.entries.get(item.id)!] : []);
     view.processed = job.entries.size;
     if (view.processed) view.updatedAt = this.now().toISOString();
-    this.jobs.set(season, job);
+    this.jobs.set(jobKey, job);
     if (ids.length) {
       const task = this.fill(job, sorted).finally(() => { job.task = undefined; this.pending.delete(task); });
       job.task = task; this.pending.add(task);
     }
-    while (this.jobs.size > 8) { const oldest = [...this.jobs].find(([key, value]) => key !== season && !value.task && !value.work); if (!oldest) break; this.jobs.delete(oldest[0]); }
+    while (this.jobs.size > 8) { const oldest = [...this.jobs].find(([key, value]) => key !== jobKey && !value.task && !value.work); if (!oldest) break; this.jobs.delete(oldest[0]); }
     return structuredClone(expireSeasonRatings(view, now));
   }
   private async fill(job: Job, items: Anime[]) {

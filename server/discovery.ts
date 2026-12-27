@@ -4,7 +4,8 @@ import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../s
 import { suggestions } from './discovery-suggestions.js';
 import { getAiringStatus, premiereDate } from '../shared/schedule.js';
 import { adaptations, airingLabels, discoveryTags, episodeLabels, isDiscoveryTag, isStaffPosition, kindLabels, MAX_CREDIT_SELECTION, staffRoles, studioPosition, type DiscoveryFilters, type DiscoveryQuery, type DiscoveryResult, type Suggestion } from '../shared/discovery.js';
-import { matchingTitles } from './catalog-search.js';
+import { formatLabels, supportsAiringFilter, workFormat, type WorkFormat } from '../shared/work-format.js';
+import { matchingTitles, searchItem } from './catalog-search.js';
 
 const allowed = new Set(['discover', 'q', 'page', 'studios', 'character', 'actors', 'mainOnly', 'staff', 'position', 'includeTags', 'excludeTags', 'kind', 'more',
   'yearFrom', 'yearTo', 'season', 'type', 'airing', 'adaptation', 'minScore', 'episodes', 'sort', 'timezone', 'idsOnly', 'pick']);
@@ -59,7 +60,7 @@ export function parseDiscoveryQuery(input: Record<string, unknown>): DiscoveryQu
   filters.yearTo = year('yearTo');
   if (filters.yearFrom && filters.yearTo && filters.yearFrom > filters.yearTo) invalid();
   if (input.season !== undefined) filters.season = /^[1-9]\d{3}-[1-4]$/.test(scalar('season')) ? scalar('season') : invalid();
-  filters.type = choice('type', ['tv', 'web']);
+  filters.type = choice('type', Object.keys(formatLabels) as WorkFormat[]);
   filters.airing = choice('airing', Object.keys(airingLabels) as (keyof typeof airingLabels)[]);
   filters.adaptation = choice('adaptation', adaptations);
   filters.episodes = choice('episodes', Object.keys(episodeLabels) as (keyof typeof episodeLabels)[]);
@@ -146,6 +147,7 @@ function matchingCredits(db: DatabaseSync, works: Anime[], f: DiscoveryFilters) 
 
 export interface SearchFacts {
   scores?: ReadonlyMap<string, number | null>;
+  singleSourceVotes?: ReadonlyMap<string, number>;
   episodes?: ReadonlyMap<string, number | null>;
   adaptations?: ReadonlyMap<string, DiscoveryFilters['adaptation'] | null>;
 }
@@ -155,11 +157,11 @@ export interface SearchFacts {
 const premiereDays: Record<Timezone, WeakMap<Anime, string>> = {
   'Asia/Shanghai': new WeakMap(), 'Asia/Tokyo': new WeakMap(),
 };
-function searchDay(item: Anime, zone: Timezone = 'Asia/Shanghai') {
+function searchDay(item: Anime, events: CatalogSnapshot['overrides']['events'], zone: Timezone = 'Asia/Shanghai') {
   const days = premiereDays[zone];
   let day = days.get(item);
   if (day === undefined) {
-    day = premiereDate(item, zone);
+    day = premiereDate(item, zone, events);
     days.set(item, day);
   }
   return day;
@@ -185,14 +187,15 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
     rows = credits.matched;
     reasons = credits.reasons;
   }
-  if (f.yearFrom || f.yearTo || f.season || f.type || f.airing) rows = rows.filter(item => {
+  if (f.yearFrom || f.yearTo || f.season || f.type || f.airing || f.episodes) rows = rows.filter(item => {
     const year = Number(item.season.slice(0, 4));
     return (!f.yearFrom || year >= f.yearFrom) && (!f.yearTo || year <= f.yearTo)
-      && (!f.season || item.season === f.season) && (!f.type || item.type === f.type)
-      && (!f.airing || getAiringStatus(item, snapshot, now) === f.airing);
+      && (!f.season || item.season === f.season) && (!f.type || workFormat(item) === f.type)
+      && (!f.episodes || item.type !== 'movie')
+      && (!f.airing || supportsAiringFilter(item) && getAiringStatus(item, snapshot, now) === f.airing);
   });
   const needsScore = sort === 'rating' || f.minScore !== undefined;
-  const { scores, episodes, adaptations } = needsScore || f.episodes || f.adaptation ? facts(rows, needsScore) : {} as SearchFacts;
+  const { scores, singleSourceVotes, episodes, adaptations } = needsScore || f.episodes || f.adaptation ? facts(rows, needsScore) : {} as SearchFacts;
   if (f.episodes || f.minScore !== undefined || f.adaptation) rows = rows.filter(item => {
     if (f.adaptation && adaptations?.get(item.id) !== f.adaptation) return false;
     const score = scores?.get(item.id), count = episodes?.get(item.id);
@@ -206,7 +209,7 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
     return !missingScore && !missingEpisodes;
   });
   if (sort || !q) {
-    const ranked = rows.map(item => ({ item, date: searchDay(item, query.timezone),
+    const ranked = rows.map(item => ({ item, date: searchDay(item, snapshot.overrides.events, query.timezone),
       score: sort === 'rating' ? scores?.get(item.id) ?? -1 : 0 }));
     ranked.sort((a, b) => b.score - a.score || b.date.localeCompare(a.date) || a.item.id.localeCompare(b.item.id));
     rows = ranked.map(entry => entry.item);
@@ -216,9 +219,9 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
   if (query.idsOnly) return { ...result, ids: rows.map(item => item.id) };
   const start = (result.page - 1) * SEARCH_PAGE_SIZE;
   const slice = query.pick?.length ? rows.filter(item => query.pick!.includes(item.id)) : rows.slice(start, start + SEARCH_PAGE_SIZE);
-  result.items = slice.map(({ id, title, originalTitle, season, type, bangumiId }) => ({
-    id, title, originalTitle, season, type, reason: bangumiId ? reasons?.get(bangumiId) : undefined,
-    score: scores?.get(id), episodes: episodes?.get(id),
+  result.items = slice.map(item => ({
+    ...searchItem(item), reason: item.bangumiId ? reasons?.get(item.bangumiId) : undefined,
+    score: scores?.get(item.id), singleSourceVotes: singleSourceVotes?.get(item.id), episodes: episodes?.get(item.id),
   }));
   return result;
 }
