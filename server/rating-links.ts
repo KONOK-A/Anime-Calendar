@@ -1,5 +1,6 @@
 import type { Anime } from '../shared/types.js';
-import { filmarksUrl, parseFilmarksUrl, type FilmarksLink } from '../shared/filmarks.js';
+import type { CatalogFact } from './catalog-facts.js';
+import { acceptsFilmarksPage, filmarksUrl, parseFilmarksUrl, type FilmarksLink } from '../shared/filmarks.js';
 import { isRecord } from './normalize.js';
 
 interface ExternalLink { id: number; sourceUrl: string }
@@ -61,7 +62,8 @@ export function reviewedRatingLink(item: Pick<Anime, 'id' | 'externalIds'> & { t
   return link;
 }
 
-export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, RatingLink>, warnings: string[]): Anime[] {
+export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, RatingLink>, warnings: string[],
+  facts?: ReadonlyMap<string, CatalogFact>): Anime[] {
   return items.map(item => {
     const review = links.get(item.id);
     if (!review) return item;
@@ -76,7 +78,8 @@ export function applyRatingLinks(items: Anime[], links: ReadonlyMap<string, Rati
     if (Object.keys(externalIds).length) result.externalIds = externalIds;
     else delete result.externalIds;
     if (link?.filmarks) {
-      if (('movieId' in link.filmarks) === (item.type === 'movie')) result.filmarksUrl = filmarksUrl(link.filmarks);
+      const edition = facts?.get(item.id)?.edition ?? item.edition;
+      if (acceptsFilmarksPage('movieId' in link.filmarks, item.type, edition)) result.filmarksUrl = filmarksUrl(link.filmarks);
       else warnings.push(`评分关联冲突：${item.title} 的 Filmarks 类型不符，已跳过该来源。`);
     }
     return result;

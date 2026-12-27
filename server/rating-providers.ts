@@ -78,19 +78,24 @@ export function parseMalPageRating(html: string, id: number): ParsedRating {
   if (value === undefined || value === null && count > 0) throw new Error('MAL 评分数值无效');
   return { score: count === 0 ? null : value, votes: count };
 }
-export function parseFilmarksRating(html: string, link: FilmarksLink): ParsedRating {
-  const expected = filmarksUrl(link);
-  if (html.length > 2 * 1024 * 1024) throw new Error('Filmarks 页面过大');
-  const canonicals = [...html.matchAll(/<link\b[^>]*>/gi)].map(match => attributes(match[0])).filter(attrs => attrs.get('rel')?.toLowerCase() === 'canonical');
-  if (canonicals.length !== 1 || canonicals[0].get('href') !== expected) throw new Error('Filmarks 作品身份不匹配');
+export function filmarksStructuredData(html: string) {
   const nodes: unknown[] = [];
   for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) if (attributes(match[1]).get('type')?.toLowerCase() === 'application/ld+json') {
     let json: unknown; try { json = JSON.parse(match[2]); } catch { continue; }
     const entries = Array.isArray(json) ? json : [json];
     for (const entry of entries) { nodes.push(entry); if (isRecord(entry) && Array.isArray(entry['@graph'])) nodes.push(...entry['@graph']); }
   }
+  return nodes.filter(isRecord);
+}
+
+export function parseFilmarksRating(html: string, link: FilmarksLink): ParsedRating {
+  const expected = filmarksUrl(link);
+  if (html.length > 2 * 1024 * 1024) throw new Error('Filmarks 页面过大');
+  const canonicals = [...html.matchAll(/<link\b[^>]*>/gi)].map(match => attributes(match[0])).filter(attrs => attrs.get('rel')?.toLowerCase() === 'canonical');
+  if (canonicals.length !== 1 || canonicals[0].get('href') !== expected) throw new Error('Filmarks 作品身份不匹配');
+  const nodes = filmarksStructuredData(html);
   const types = 'movieId' in link ? ['Movie'] : ['TVSeason', 'TVSeries'];
-  const candidates = nodes.filter(isRecord).filter(node => types.includes(String(node['@type'])));
+  const candidates = nodes.filter(node => types.includes(String(node['@type'])));
   for (const node of candidates) {
     if (node.url !== undefined && node.url !== expected || node['@id'] !== undefined && node['@id'] !== expected) throw new Error('Filmarks 作品身份不匹配');
     if (!isRecord(node.aggregateRating)) continue;
@@ -99,7 +104,7 @@ export function parseFilmarksRating(html: string, link: FilmarksLink): ParsedRat
     if (numeric(rating.bestRating) !== 5) throw new Error('Filmarks 满分格式无效');
     return { score: score(numeric(rating.ratingValue), 5), votes: votes(numeric(rating.reviewCount)) };
   }
-  const matchingBreadcrumb = nodes.filter(isRecord).some(node => node['@type'] === 'BreadcrumbList' && Array.isArray(node.itemListElement) && node.itemListElement.some(entry => isRecord(entry) && isRecord(entry.item) && entry.item['@id'] === expected));
+  const matchingBreadcrumb = nodes.some(node => node['@type'] === 'BreadcrumbList' && Array.isArray(node.itemListElement) && node.itemListElement.some(entry => isRecord(entry) && isRecord(entry.item) && entry.item['@id'] === expected));
   if (candidates.length || matchingBreadcrumb) return { score: null, votes: null };
   throw new Error('Filmarks 缺少作品结构化评分');
 }

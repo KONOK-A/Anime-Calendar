@@ -121,11 +121,11 @@ function isolateRatings(items: Anime[], links: ReadonlyMap<string, RatingLink>) 
 export function supplementCatalog(base: CatalogBase, additions: Addition[], links: ReadonlyMap<string, RatingLink> = new Map(),
   facts?: ReadonlyMap<string, CatalogFact>): CatalogBase {
   const warnings = [...base.warnings];
-  const items = applyRatingLinks(base.items, links, warnings);
+  const items = applyRatingLinks(base.items, links, warnings, facts);
   const ids = new Map(items.map((a, i) => [a.id, i]));
   const titles = new Set(items.map(a => titleKey(a.originalTitle, a.type)));
   const mal = new Set(items.map(a => a.externalIds?.mal).filter(positive));
-  for (const entry of applyRatingLinks(additions.map(asAnime), links, warnings)) {
+  for (const entry of applyRatingLinks(additions.map(asAnime), links, warnings, facts)) {
     const key = titleKey(entry.originalTitle, entry.type);
     const at = ids.get(entry.id), malId = entry.externalIds?.mal;
     if (at !== undefined) {

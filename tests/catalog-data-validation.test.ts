@@ -18,6 +18,11 @@ describe('持久页面缓存格式', () => {
     const current = view(), item = current.catalog.items[0]!;
     item.filmarksUrl = 'https://filmarks.com/movies/100617';
     expect(isCatalogView(current)).toBe(false);
+    item.edition = 'special';
+    expect(isCatalogView(current)).toBe(true);
+    delete item.edition;
+    item.type = 'ova';
+    expect(isCatalogView(current)).toBe(true);
     item.type = 'movie';
     expect(isCatalogView(current)).toBe(true);
     item.filmarksUrl += '?other=1';

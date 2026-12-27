@@ -1,5 +1,13 @@
 export type FilmarksLink = { seriesId: number; seasonId: number } | { movieId: number };
 
+// Filmarks sometimes lists a stand-alone disc or special as a movie.
+// The catalog keeps its own format; only reviewed links may bridge the two.
+export function acceptsFilmarksPage(movie: boolean, type: unknown, edition: unknown) {
+  if (type === 'movie') return movie;
+  if (type === 'ova') return true;
+  return (type === 'tv' || type === 'web') && (!movie || edition === 'special');
+}
+
 export function filmarksUrl(link: FilmarksLink) {
   return filmarksUrlFromKey(filmarksKey(link));
 }

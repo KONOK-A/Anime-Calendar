@@ -54,6 +54,78 @@ it('只计划到期作品，旧电影每五天、在播新番每天更新，重�
   expect(planFilmarks(db, now + 5 * day)).toEqual(expect.arrayContaining([movie, tv]));
 });
 
+function addBacklog() {
+  // A cold catalog with more unscored TV series and films than one Windows run can fetch.
+  db.exec(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<2400)
+    INSERT INTO anime(id,title,original_title,type,season,begin_raw,source_url,sort_order,listed,active,aliases_json,platforms_json,reviewed,extra_json)
+    SELECT 10000+n,'历史'||n,'历史'||n,CASE WHEN n<=2000 THEN 'tv' ELSE 'movie' END,
+      '2019-1','2019-01-01','https://bgm.tv/subject/'||(10000+n),10000+n,1,0,'[]','[]',0,'{}' FROM numbers;
+    INSERT INTO public_ids SELECT 'bgm:'||id,id,1 FROM anime WHERE id>10000;
+    INSERT INTO external_links SELECT id,'bangumi',CAST(id AS TEXT),'archive' FROM anime WHERE id>10000;
+    INSERT INTO external_links SELECT id,'filmarks',CASE type WHEN 'movie' THEN 'movies/' ELSE '4/' END||id,
+      'editorial' FROM anime WHERE id>10000;`);
+}
+
+it('海量冷启动条目不能挤掉到期的在播作品，电影和历史番均可获得名额', () => {
+  addBacklog();
+  importFilmarks(db, [{ ...observation, ...tv }, observation], now);
+  const plan = planFilmarks(db, now + day);
+  const first = plan.slice(0, 120);
+  expect(plan).toHaveLength(2401);
+  expect(first[0]).toEqual(tv);
+  expect(first.some(entry => entry.key.startsWith('movies/'))).toBe(true);
+  expect(first.some(entry => entry.key.startsWith('4/'))).toBe(true);
+  expect(plan).not.toContainEqual(movie);
+});
+
+it('优先处理近期有详情缓存的历史作品，导入的归档数据不能冒充访问记录', () => {
+  addBacklog();
+  db.exec(`INSERT INTO resources(kind,source_key,fetched_at,payload_json)
+    SELECT 'archive',external_key,'2026-10-30T06:00:00.000Z','{}' FROM external_links
+      WHERE provider='bangumi' AND anime_id>10000;
+    INSERT INTO resources VALUES
+      ('detail','11999','2026-10-01T00:00:00.000Z','{}'),
+      ('detail','12000','2026-10-29T00:00:00.000Z','{}');`);
+  const plan = planFilmarks(db, now);
+  expect(plan[0]).toEqual(tv);
+  expect(plan[1].id).toBe('bgm:12000');
+  expect(plan.slice(0, 120)).not.toContainEqual({ id: 'bgm:11999', key: '4/11999' });
+});
+
+it('首轮补齐时优先保留不同类型的名额，余量按最久未更新分配', () => {
+  addBacklog();
+  const films = planFilmarks(db, now).filter(target => target.key.startsWith('movies/'));
+  const old = new Date(now - 5 * day).toISOString();
+  importFilmarks(db, films.map(row => ({ ...row, score: 4, votes: 5, fetchedAt: old })), now);
+  const first = planFilmarks(db, now).slice(0, 120);
+  // Hundreds of films became due together. Don't keep allocating half of
+  // every window to recently seen movies while older TV series wait.
+  expect(first.filter(row => row.key.startsWith('movies/'))).toHaveLength(1);
+  expect(first.some(row => row.key.startsWith('4/'))).toBe(true);
+});
+
+it('持续按四小时间隔轮换，详情积压时仍补电影和旧番，所有作品均可进入窗口', () => {
+  addBacklog();
+  db.exec(`INSERT INTO resources(kind,source_key,fetched_at,payload_json)
+    SELECT 'detail',external_key,'2026-10-30T05:00:00.000Z','{}' FROM external_links
+      WHERE provider='bangumi' AND anime_id BETWEEN 10001 AND 11500;`);
+  const visited = new Set<string>();
+  for (let round = 0; round < 30; round++) {
+    const time = now + round * 4 * 3_600_000;
+    const batch = planFilmarks(db, time).slice(0, 120);
+    if (!round) {
+      expect(batch).toContainEqual(movie);
+      expect(batch.some(i => i.key.startsWith('4/') && Number(i.id.slice(4)) > 11500)).toBe(true);
+    }
+    if (round % 6 === 0) expect(batch[0]).toEqual(tv);
+    else expect(batch).not.toContainEqual(tv);
+    const rows = batch.map(target => ({ ...target, score: 4, votes: 200, fetchedAt: new Date(time).toISOString() }));
+    expect(importFilmarks(db, rows, time).updated).toBe(rows.length);
+    for (const value of batch) visited.add(value.id);
+  }
+  expect(visited.size).toBe(2402);
+});
+
 it('导入前整批校验，身份变更、过期数据和旧时间戳都不能覆盖新评分或清除 403 冷却', async () => {
   const saved = new ProviderRatings(db);
   saved.saveFilmarksCooldown(now, now + day);
@@ -249,4 +321,15 @@ it('电脑离线超过七天后，已同步的旧分和人数退出综合分', a
     expect(result.sources).toContainEqual(expect.objectContaining({ provider: 'filmarks', score: null, votes: null, expired: true }));
     expect(offline).not.toHaveBeenCalled();
   } finally { scores.close(); upstream.close(); }
+});
+
+it('同步计划保留独立 OVA 和特别篇的电影页编号，仍拒绝 TV 串用', () => {
+  db.exec("UPDATE external_links SET external_key='movies/77' WHERE provider='filmarks' AND external_key='4360/7276'");
+  expect(planFilmarks(db, now)).toEqual([movie]);
+  db.exec("UPDATE anime SET extra_json=json_set(extra_json,'$.edition','special') WHERE type='tv'");
+  const special = { id: tv.id, key: 'movies/77' };
+  expect(planFilmarks(db, now)).toContainEqual(special);
+  db.exec("UPDATE anime SET type='ova' WHERE type='movie'");
+  expect(planFilmarks(db, now)).toContainEqual(movie);
+  expect(importFilmarks(db, [observation, { ...observation, ...special }], now).updated).toBe(2);
 });

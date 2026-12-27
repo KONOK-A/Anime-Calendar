@@ -1,5 +1,5 @@
 import { isMedia } from '../shared/work-format';
-import { parseFilmarksUrl } from '../shared/filmarks';
+import { acceptsFilmarksPage, parseFilmarksUrl } from '../shared/filmarks';
 import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView } from '../shared/types';
 import { STREAMING_ACCESS_POLICY } from '../shared/airing-policy';
 import { ratingProviders, type CardRating, type RatingProvider } from '../shared/scores';
@@ -22,7 +22,7 @@ function anime(value: unknown): value is Anime {
   if (record(value) && value.reviewedEpisodes != null && (!Number.isSafeInteger(value.reviewedEpisodes) || Number(value.reviewedEpisodes) < 1)) return false;
   if (record(value) && value.filmarksUrl !== undefined) {
     const link = parseFilmarksUrl(value.filmarksUrl);
-    if (!link || ('movieId' in link) !== (value.type === 'movie')) return false;
+    if (!link || !acceptsFilmarksPage('movieId' in link, value.type, value.edition)) return false;
   }
   if (record(value) && value.adaptation != null && !['漫改', '小说改', '原创', '游戏改'].includes(String(value.adaptation))) return false;
   if (record(value) && record(value.networkAiring) && value.networkAiring.rules !== undefined && (!Array.isArray(value.networkAiring.rules) || !value.networkAiring.rules.every(rule))) return false;
