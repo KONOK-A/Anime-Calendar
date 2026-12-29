@@ -48,10 +48,17 @@ export class CatalogRatings {
   private readonly ratingDetails = new Map<string, RatingDetail>();
   private readonly viewRatings = new WeakMap<AnimeDetail, RatingDetail>();
   private readonly ratingMetadataPending = new Map<string, Promise<void>>();
-  private detailRatingVersion = 0;
+  private readonly seasonVersions = new Map<string, number>();
+  private readonly linkedTitles;
 
   constructor(private readonly db: DatabaseSync, private readonly ratingSources: MultiRatingService,
     private readonly now: () => Date, private readonly catalog: CatalogAccess) {
+    // A provider ID can be shared across seasons. Resolve current links at completion,
+    // including when the catalog changed while the request was in flight.
+    this.linkedTitles = db.prepare(`SELECT a.season,p.public_id FROM external_links l
+      JOIN anime a ON a.id=l.anime_id AND a.listed=1
+      JOIN public_ids p ON p.anime_id=a.id AND p.main=1
+      WHERE l.provider=? AND l.external_key=?`);
     this.seasonRatings = new SeasonRatingService(async id => this.localRating(id) ?? this.fetchRating(id, true), this.now, {
       initial: items => this.cachedSeasonRatings(items),
       summary: async (id, detail) => {
@@ -64,9 +71,24 @@ export class CatalogRatings {
 
   private item(id: string) { return this.catalog.published()?.byId.get(id); }
 
-  get cardRatingVersion() { return this.detailRatingVersion + this.ratingSources.observationRevision; }
+  cardRatingVersion(season: string) {
+    return (this.seasonVersions.get(season) ?? 0) + this.ratingSources.globalObservationRevision;
+  }
+
+  private touchSeason(season: string) {
+    this.seasonVersions.set(season, (this.seasonVersions.get(season) ?? 0) + 1);
+  }
+
+  externalObservation(provider: string, externalKey: string, maintenance: boolean) {
+    for (const row of this.linkedTitles.iterate(provider, externalKey)) {
+      this.touchSeason(String(row.season));
+      // Interactive ranking jobs already track their own provider requests.
+      if (maintenance) this.seasonRatings.invalidate(String(row.public_id));
+    }
+  }
 
   invalidateCatalog() {
+    this.seasonVersions.clear();
     this.ratingDetails.clear();
     this.seasonRatings.invalidate();
   }
@@ -99,7 +121,7 @@ export class CatalogRatings {
     this.viewRatings.set(detail, observation);
     const previous = this.knownRating(requestId);
     if (previous?.detailFetchedAt !== observation.detailFetchedAt || previous?.rating?.score !== observation.rating?.score ||
-        previous?.detailError !== observation.detailError) this.detailRatingVersion++;
+        previous?.detailError !== observation.detailError) this.touchSeason(anime.season);
     this.rememberRatingDetail(requestId, observation);
     if (result.data && !result.revalidating && !failedDetail(observation)) this.seasonRatings.invalidate(requestId, observation);
   }

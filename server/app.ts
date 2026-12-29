@@ -129,7 +129,8 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     res.vary('Prefer');
     const key = `${scope.key}:${scope.type === 'season' ? service.adaptationVersion(scope.season) : ''}:${warnings}`;
     let cached = responses.get(key);
-    if (cached?.scores && !service.currentCardRatings(cached.scores.version, cached.scores.until)) cached = undefined;
+    if (scope.type === 'season' && cached?.scores &&
+        !service.currentCardRatings(scope.season, cached.scores.version, cached.scores.until)) cached = undefined;
     res.setHeader('X-Cache', cached ? 'hit' : 'miss');
     if (!cached) {
       const view = projectCatalog(snapshot, service.status(warnings === 'full' ? snapshot : null), scope, now);
@@ -139,7 +140,7 @@ export function createApp(service: AnimeService, staticDirectory: string, option
         view.catalog.items = service.withAdaptations(view.catalog.items);
         const { ratings, until } = service.catalogRatings(view.catalog.items);
         if (Object.keys(ratings).length) view.cardRatings = ratings;
-        scores = { version: service.cardRatingVersion, until };
+        scores = { version: service.cardRatingVersion(scope.season), until };
       }
       const body = JSON.stringify(view);
       cached = { body, etag: `W/"${createHash('sha256').update(body).digest('hex')}"`, scores };

@@ -334,3 +334,53 @@ it('拒绝未知数据库，不能退回文件模式偷偷启动', async () => {
   await expect(open()).rejects.toThrow();
   expect(await readFile(path, 'utf8')).toBe('not a database');
 });
+
+it('后台补分只让共享同站 ID 的季度失效，其他季度和同号异站继续命中', async () => {
+  const store = await seed(), catalog = structuredClone(rawCatalog);
+  catalog.items[0].sites.push({ site: 'mal', id: '77' });
+  const second = catalog.items[1];
+  second.begin = '2024-05-10T10:00:00Z';
+  second.broadcast = 'R/' + second.begin + '/P7D';
+  second.sites.push({ site: 'mal', id: '77' });
+  catalog.items.push({ ...second, title: '独立作品', begin: '2022-01-12T08:00:00Z',
+    broadcast: 'R/2022-01-12T08:00:00Z/P7D', sites: [{ site: 'bangumi', id: '3' }, { site: 'anilist', id: '77' }] });
+  await store.write('catalog', catalog, original);
+  const upstream = vi.fn(async (url: string) => url.includes('anilist')
+    ? Response.json({ data: { Media: { id: 77, type: 'ANIME', averageScore: 75 } } })
+    : new Response(`<link rel="canonical" href="https://myanimelist.net/anime/77">
+      <div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating">
+      <span itemprop="ratingValue">8</span><span itemprop="ratingCount">123</span></div>`));
+  const app = await open(upstream);
+  const server = await listenTestServer(createServer(createApp(app, directory)));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('no port');
+    const read = async (season: string, etag?: string) => {
+      const res = await fetch('http://127.0.0.1:' + address.port + '/api/catalog/season?season=' + season,
+        { headers: etag ? { 'if-none-match': etag } : {} });
+      const body = res.status === 304 ? undefined : await res.json();
+      return { status: res.status, cache: res.headers.get('x-cache'), etag: res.headers.get('etag')!, body };
+    };
+    const a = await read('2026-4'), b = await read('2024-2'), c = await read('2022-1');
+    expect(c.body.catalog.items[0].externalIds).toEqual({ aniList: 77 });
+    expect((await read('2022-1', c.etag)).cache).toBe('hit');
+    expect(upstream).not.toHaveBeenCalled();
+    const rebuild = vi.spyOn(app, 'catalogRatings');
+    await app.maintainRatings();
+    expect(await read('2022-1', c.etag)).toMatchObject({ status: 304, cache: 'hit', etag: c.etag });
+    expect(rebuild).not.toHaveBeenCalled();
+    const changed = await read('2026-4', a.etag);
+    expect(changed).toMatchObject({ status: 200, cache: 'miss', body: { cardRatings: { 'bgm:1': { score: 8 } } } });
+    const shared = await read('2024-2', b.etag);
+    expect(shared).toMatchObject({ status: 200, cache: 'miss', body: { cardRatings: { 'bgm:2': { score: 8 } } } });
+    await app.maintainRatings();
+    expect(await read('2026-4', changed.etag)).toMatchObject({ status: 304, cache: 'hit' });
+    expect(await read('2024-2', shared.etag)).toMatchObject({ status: 304, cache: 'hit' });
+    expect(await read('2022-1', c.etag)).toMatchObject({ status: 200, cache: 'miss', body: { cardRatings: { 'bgm:3': { score: 7.5 } } } });
+    expect(rebuild).toHaveBeenCalledTimes(3);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

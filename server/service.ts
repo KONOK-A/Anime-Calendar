@@ -129,6 +129,7 @@ export class AnimeService {
     this.ratingSources = new MultiRatingService({
       db, upstream: this.upstream, now: this.now, ...options.ratings,
       isActive: id => this.published?.active.has(id) ?? false,
+      onObservation: (provider, key, maintenance) => this.scores.externalObservation(provider, key, maintenance),
     });
     this.scores = new CatalogRatings(db, this.ratingSources, this.now, {
       published: () => this.published,
@@ -547,9 +548,9 @@ export class AnimeService {
   checkRatingImports() {
     if (this.ratingSources.checkImports()) this.seasonRatings.invalidate();
   }
-  get cardRatingVersion() { return this.scores.cardRatingVersion; }
-  currentCardRatings(version: number, until: number) {
-    return version === this.cardRatingVersion && this.now().getTime() < until;
+  cardRatingVersion(season: string) { return this.scores.cardRatingVersion(season); }
+  currentCardRatings(season: string, version: number, until: number) {
+    return version === this.cardRatingVersion(season) && this.now().getTime() < until;
   }
 
   catalogRatings(items: Anime[]) { return this.scores.catalogRatings(items); }
@@ -688,10 +689,9 @@ export class AnimeService {
     const results = await Promise.all(visible.map(character => this.resources.get(`character-name-${character.id}`, `https://api.bgm.tv/v0/characters/${character.id}`, raw => normalizeCharacterName(raw, character.id), wait)));
     return { names: results.map((result, index) => result.data ?? { id: visible[index].id, name: visible[index].name, originalName: visible[index].name }), error: cast.source.error || (results.some(result => result.error) ? '部分中文角色名未能获取，已保留缓存或原名，可重试。' : null), ...(cast.source.revalidating || results.some(result => result.revalidating) ? { revalidating: true } : {}) };
   }
-  async maintainRatings() {
-    const id = await this.ratingSources.maintain(() =>
+  maintainRatings() {
+    return this.ratingSources.maintain(() =>
       this.refreshPromise || this.supplementTask ? undefined : this.published?.snapshot.items);
-    if (id) this.seasonRatings.invalidate(id);
   }
 
   private maintenanceAt = 0;

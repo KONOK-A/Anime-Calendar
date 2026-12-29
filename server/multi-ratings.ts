@@ -11,6 +11,7 @@ export type RatingItem = Pick<Anime, 'id' | 'bangumiId' | 'externalIds' | 'filma
   Partial<Pick<Anime, 'begin' | 'type' | 'rule' | 'broadcastRule'>>;
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
+  onObservation?: (provider: ExternalRatingKey['provider'], externalKey: string, maintenance: boolean) => void;
   db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean; isActive?: (id: string) => boolean;
 }
 interface Spec extends ExternalRatingKey { item: RatingItem; url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
@@ -38,13 +39,13 @@ export class MultiRatingService {
   private readonly providerFailures = new Map<Spec['provider'], number>();
   private readonly strikes = new Map<Spec['provider'], { since: number; keys: Set<string>; denied: boolean }>();
   private plan?: Awaited<ReturnType<typeof planRatingUpdates>>;
-  private maintenance?: Promise<string | undefined>;
+  private maintenance?: Promise<void>;
   private nextProvider: ManagedProvider = 'mal';
   private filmarksBlockedUntil = 0;
   private readonly active = new Set<Spec['provider']>();
   private closed = false;
   private version = 0;
-  private observations = 0;
+  private globalRevision = 0;
   private wake?: ReturnType<typeof setTimeout>;
   private readonly sqlite: ProviderRatings;
   private readonly dataVersion;
@@ -93,7 +94,7 @@ export class MultiRatingService {
       this.nextProvider = provider === 'mal' ? 'anilist' : 'mal';
       const source = await this.enqueue(key, spec, cached, 'maintenance');
       if (source.error && this.cooling(provider)) this.plan[provider].unshift(item);
-      return source.error ? undefined : item.id;
+      return;
     }
   }
 
@@ -105,7 +106,7 @@ export class MultiRatingService {
     for (const cache of [this.states, this.missing]) {
       for (const key of cache.keys()) if (key.startsWith('filmarks:')) cache.delete(key);
     }
-    this.observations++;
+    this.globalRevision++;
     this.version++;
     return true;
   }
@@ -172,8 +173,8 @@ export class MultiRatingService {
   }
 
   get revision(): number { return this.version; }
-  // Queue changes and eviction matter to a sorting job, but not to HTTP validators.
-  get observationRevision(): number { return this.observations; }
+  // Imports and provider-wide cooldowns can change badges in any season.
+  get globalObservationRevision(): number { return this.globalRevision; }
 
   cardRating(item: RatingItem, summary: RatingSummary): CardRating | undefined {
     let refreshAt = Infinity, expiresAt = Infinity;
@@ -334,6 +335,7 @@ export class MultiRatingService {
     }
     this.strikes.delete(provider);
     this.providerFailures.set(provider, now + retryMs);
+    this.globalRevision++;
     // Release waiters immediately, even when another provider is next in line.
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const entry = this.queue[i];
@@ -443,7 +445,12 @@ export class MultiRatingService {
       this.active.add(provider);
       this.starts.delete(provider);
       void this.load(entry).then(entry.resolve, entry.reject).finally(() => {
-        this.active.delete(provider); this.version++; this.observations++; this.pump();
+        this.active.delete(provider); this.version++;
+        if (!this.closed) {
+          try { this.options.onObservation?.(provider, entry.spec.externalKey, entry.mode === 'maintenance'); }
+          catch { this.globalRevision++; } // Fall back to revalidation if the link lookup failed.
+        }
+        this.pump();
       });
     }
     if (Number.isFinite(next)) this.wake = setTimeout(() => this.pump(), Math.max(1, next - Date.now()));
