@@ -431,3 +431,133 @@ describe('跨站评分缓存服务', () => {
     expect((await service.get({ ...item, externalIds: { mal: 124 } }, bgm, true)).sources.find(source => source.provider === 'mal')).toMatchObject({ score: 8, status: 'ready' }); expect(ids).toEqual([123, 124]);
   });
 });
+
+describe('服务器空闲评分补齐', () => {
+  const old = { ...item, begin: '2001-01-01' };
+  const other = { id: 'bgm:2', bangumiId: 2, externalIds: { mal: 124, aniList: 201 }, begin: '2002-01-01', filmarksUrl };
+  const aniList = (id: number, averageScore: number | null) => Response.json({ data: { Media: {
+    type: 'ANIME', id, averageScore, stats: { scoreDistribution: [{ score: 80, amount: averageScore ? 151 : 0 }] },
+  } } });
+  it('先补有两个评分的作品，每次一个来源，重启后跳过已存的评分和已核实的暂无评分', async () => {
+    const requests: string[] = [];
+    const fetcher = async (url: string) => {
+      requests.push(url);
+      return url.includes('anilist') ? aniList(201, null) : malPage(124, 8, 350);
+    };
+    const { service, db, reopen } = await setup(fetcher, { aniListEnabled: true });
+    const add = db.prepare("INSERT INTO ratings VALUES(?,?,7,1,'ready',?,'detail')");
+    add.run('bangumi', '2', bgm.fetchedAt);
+    db.prepare("INSERT INTO ratings VALUES('filmarks','4998/6805',4,21,'ready',?,'filmarks-sync')").run(bgm.fetchedAt);
+    const items = [old, other];
+    const catalog = () => items;
+    await service.maintain(catalog);
+    expect(requests).toEqual(['https://myanimelist.net/anime/124']);
+    expect((await service.peek(other, bgm)).sources[1]).toMatchObject({ score: 8, votes: 350 });
+    await service.maintain(catalog);
+    expect(requests.length).toBe(2);
+    expect((await service.peek(other, bgm)).sources[3]).toMatchObject({ status: 'unrated', votes: 0 });
+    service.close();
+    const next = new MultiRatingService({ db: reopen(), upstream: new UpstreamClient(fetcher), now: () => new Date(bgm.fetchedAt) });
+    services.push(next);
+    const updated = [other, { ...old, begin: '2030-01-01' }];
+    await next.maintain(() => updated);
+    expect(requests.length).toBe(2);
+  });
+  it('忙时不入队，前台复用已发请求，按需写入后跳过计划中的同一资源', async () => {
+    vi.useFakeTimers();
+    const occupied = Promise.withResolvers<Response>(), pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.includes('example.com')) return occupied.promise;
+      if (url.includes('anilist')) return aniList(200, 81);
+      started.resolve();
+      return pending.promise;
+    });
+    const { service, upstream } = await setup(fetcher, { aniListEnabled: true });
+    const items = [old];
+    const first = upstream.request('https://example.com/other');
+    await service.maintain(() => items);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    occupied.resolve(new Response('ok'));
+    await first; await upstream.idle();
+    const background = service.maintain(() => items);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(5000);
+    await service.maintain(() => items);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const visible = service.get(old, bgm, true);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    pending.resolve(malPage(123, 8, 12));
+    await background;
+    const result = await visible;
+    expect(result.sources[1]).toMatchObject({ score: 8, votes: 12 });
+    expect(result.sources[3]).toMatchObject({ score: 81, votes: 151 });
+    await vi.advanceTimersByTimeAsync(5000);
+    await service.maintain(() => items);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it('后台超时不重试，不连带拒绝等待同站其他作品的访客', async () => {
+    vi.useFakeTimers();
+    const started = Promise.withResolvers<void>();
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.endsWith('124')) return malPage(124, 7, 59);
+      started.resolve();
+      return new Promise<Response>(() => {});
+    });
+    const { service } = await setup(fetcher, { now: () => new Date() });
+    const items = [old];
+    const background = service.maintain(() => items);
+    await started.promise;
+    const visible = service.get({ ...old, externalIds: { mal: 124 } }, bgm, true);
+    await vi.advanceTimersByTimeAsync(6001);
+    await background;
+    expect((await visible).sources[1]).toMatchObject({ score: 7, votes: 59 });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('发布替换时放弃旧扫描，跳过未定档、已禁用来源和无关联作品', async () => {
+    const fetcher = vi.fn(async () => malPage(123, 8, 12));
+    const { service } = await setup(fetcher);
+    let items: Parameters<typeof service.get>[0][] = Array(260).fill(old);
+    const scanning = service.maintain(() => items);
+    items = [{ ...old, begin: '' }, { ...old, externalIds: { aniList: 200 } }, { ...old, externalIds: undefined }];
+    await scanning;
+    await service.maintain(() => items);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('历史作品按期重查，已查无分不重复请求，前台也遵守相同缓存周期', async () => {
+    vi.useFakeTimers();
+    const day = 86_400_000, fetcher = vi.fn(async () => malPage(123, 8, 51));
+    const { service, db } = await setup(fetcher, { now: () => new Date() });
+    const at = Date.now() - 59 * day;
+    db.prepare("INSERT INTO ratings VALUES('mal','123',NULL,0,'unrated',?,'mal-page')").run(new Date(at).toISOString());
+    // Isolate the MAL deadline. A linked Bangumi title without metadata is due immediately.
+    const malOnly = { ...old, bangumiId: null, externalIds: { mal: 123 } }, items = [malOnly];
+    await service.maintain(() => items);
+    const empty = await service.get(malOnly, { rating: null, fetchedAt: null }, true);
+    expect(service.cardRating(malOnly, empty)?.refreshAt).toBe(at + 60 * day);
+    expect(fetcher).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(day);
+    await service.maintain(() => items);
+    expect((await service.get(malOnly, { rating: null, fetchedAt: null }, true)).sources[1]).toMatchObject({ score: 8, votes: 51 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('限流不重试也不阻塞另一站，重启仍遵守 Retry-After，旧分保留', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async (url: string) => url.includes('anilist') ? aniList(200, 80)
+      : new Response(null, { status: 429, headers: { 'retry-after': '3600' } }));
+    const { service, db, reopen } = await setup(fetcher, { aniListEnabled: true, now: () => new Date() });
+    db.prepare("INSERT INTO ratings VALUES('mal','123',7,22,'ready',?,'mal-page')").run('2001-01-02T00:00:00.000Z');
+    const items = [old];
+    await service.maintain(() => items);
+    expect((await service.peek(old, bgm)).sources[1]).toMatchObject({ score: 7, votes: 22 });
+    service.close();
+    const next = new MultiRatingService({ db: reopen(), upstream: new UpstreamClient(fetcher), now: () => new Date() });
+    services.push(next);
+    await next.maintain(() => items);
+    await next.maintain(() => items);
+    expect(fetcher.mock.calls.map(call => new URL(call[0]).hostname)).toEqual(['myanimelist.net', 'graphql.anilist.co']);
+    await vi.advanceTimersByTimeAsync(3600_000);
+    await next.maintain(() => items);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+});

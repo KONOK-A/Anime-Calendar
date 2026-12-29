@@ -190,7 +190,7 @@ it('持续按四小时间隔轮换，详情积压时仍补电影和旧番，所�
 
 it('导入前整批校验，身份变更、过期数据和旧时间戳都不能覆盖新评分或清除 403 冷却', async () => {
   const saved = new ProviderRatings(db);
-  saved.saveFilmarksCooldown(now, now + day);
+  saved.saveCooldown('filmarks', now, now + day, 403);
   for (const invalid of [{ score: 6 }, { score: 0 }, { votes: null }, { votes: -1 }, { key: 'movies/100617?other' },
     { fetchedAt: '2026-10-30' }, { fetchedAt: new Date(now + day).toISOString() }]) {
     expect(() => importFilmarks(db, [observation, { ...observation, ...tv, ...invalid }], now)).toThrow();
@@ -202,7 +202,7 @@ it('导入前整批校验，身份变更、过期数据和旧时间戳都不能�
   expect(importFilmarks(db, [{ ...observation, score: 3.2, fetchedAt: new Date(at - 5000).toISOString() }], now).updated).toBe(0);
   expect(saved.read({ provider: 'filmarks', externalKey: movie.key, link: 'https://filmarks.com/movies/100617', maxScore: 5 })?.source)
     .toMatchObject({ score: 4, votes: 5875 });
-  expect(saved.filmarksCooldown()).toBe(now + day);
+  expect(saved.cooldown('filmarks')).toBe(now + day);
 });
 
 it('外部事务提交后，运行中的季度、详情和评分排序立即读取同步分，同步分在有效期内不重新请求电影页', async () => {

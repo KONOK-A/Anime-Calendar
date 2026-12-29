@@ -1,4 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import { filmarksKey, parseFilmarksUrl } from '../../shared/filmarks.js';
+import type { Anime } from '../../shared/types.js';
 import { validProviderRating, type ProviderRating, type RatingProvider } from '../../shared/scores.js';
 
 // Import and online refresh use the same ordering. Timestamps are canonical UTC strings.
@@ -19,9 +21,22 @@ export interface ExternalRatingKey {
   maxScore: ProviderRating['maxScore'];
 }
 
+type LinkedItem = Pick<Anime, 'bangumiId' | 'externalIds' | 'filmarksUrl'>;
+export interface RatingRow { idx: number; external_key: string; score: number | null; votes: number | null; fetched_at: string }
+
+function externalKey(item: LinkedItem, provider: RatingProvider) {
+  if (provider === 'bangumi') return item.bangumiId?.toString();
+  if (provider === 'filmarks') {
+    const link = parseFilmarksUrl(item.filmarksUrl);
+    return link && filmarksKey(link);
+  }
+  return item.externalIds?.[provider === 'mal' ? 'mal' : 'aniList']?.toString();
+}
+
 export class ProviderRatings {
   private readonly lookup;
   private readonly batch;
+  private readonly scores;
   private readonly save;
 
   constructor(private readonly db: DatabaseSync) {
@@ -30,26 +45,34 @@ export class ProviderRatings {
     this.batch = db.prepare(`SELECT k.key AS idx,r.score,r.votes,r.status,r.fetched_at,r.feed
       FROM json_each(?) k CROSS JOIN ratings r
       WHERE r.provider=json_extract(k.value,'$[0]') AND r.external_key=json_extract(k.value,'$[1]')`);
+    this.scores = db.prepare(`SELECT k.key AS idx,r.external_key,r.score,r.votes,r.fetched_at FROM json_each(?) k
+      CROSS JOIN ratings r WHERE r.provider=? AND r.external_key=k.value`);
     this.save = ratingWriter(db);
   }
 
-  filmarksCooldown() {
-    const row = this.db.prepare("SELECT context_json FROM sync_state WHERE source='filmarks' AND scope='cooldown'").get();
+  cooldown(provider: ExternalRatingKey['provider']) {
+    const row = this.db.prepare("SELECT context_json FROM sync_state WHERE source=? AND scope='cooldown'").get(provider);
     const until = Number(row?.context_json);
     return Number.isSafeInteger(until) && until > 0 ? until : 0;
   }
 
-  saveFilmarksCooldown(now: number, until: number) {
+  saveCooldown(provider: ExternalRatingKey['provider'], now: number, until: number, status: number) {
     if (!until) {
-      this.db.prepare("DELETE FROM sync_state WHERE source='filmarks' AND scope='cooldown'").run();
+      this.db.prepare("DELETE FROM sync_state WHERE source=? AND scope='cooldown'").run(provider);
       return;
     }
     this.db.prepare(`INSERT OR REPLACE INTO sync_state(source,scope,checked_at,accepted_count,last_error,context_json)
-      VALUES('filmarks','cooldown',?,0,'HTTP 403',?)`).run(new Date(now).toISOString(), String(until));
+      VALUES(?,'cooldown',?,0,?,?)`).run(provider, new Date(now).toISOString(), 'HTTP ' + status, String(until));
   }
 
   read(key: ExternalRatingKey) {
     return this.decode(key, this.lookup.get(key.provider, key.externalKey));
+  }
+
+  // Published item keys drive indexed reads. NULL scores represent verified unrated works.
+  observations(provider: RatingProvider, items: readonly LinkedItem[]) {
+    const keys = items.map(item => externalKey(item, provider));
+    return this.scores.iterate(JSON.stringify(keys), provider) as Iterable<RatingRow>;
   }
 
   readMany(keys: ExternalRatingKey[]) {

@@ -127,3 +127,38 @@ it('日历撤下作品后完整重导不再沿用旧预览分，改用现有详�
     expect(db.prepare("SELECT score,votes,fetched_at AS fetchedAt FROM ratings WHERE provider='bangumi' AND external_key='1'").get()).toMatchObject({ score: 6, votes: 37, fetchedAt: earlier });
   } finally { db.close(); }
 });
+
+it('服务器空闲补分后，缓存的季度卡片、搜索与详情使用同一笔新评分', async () => {
+  await run();
+  const db = openDatabase(path);
+  try { db.exec("UPDATE ratings SET fetched_at='2026-10-01T00:00:00.000Z' WHERE provider='mal' AND external_key='77'"); }
+  finally { db.close(); }
+  const upstream = vi.fn(async () => new Response(`<link rel="canonical" href="https://myanimelist.net/anime/77">
+    <div itemprop="aggregateRating" itemscope itemtype="http://schema.org/AggregateRating">
+    <span itemprop="ratingValue">9</span><span itemprop="ratingCount">503</span></div>`));
+  const service = await AnimeService.open({ directory, now: () => now, fetcher: upstream, overridesPath });
+  const server = await listenTestServer(createServer(createApp(service, join(directory, 'client'))));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('no server');
+    const get = async (url: string) => {
+      const res = await fetch('http://127.0.0.1:' + address.port + '/api/' + url);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const season = 'catalog/season?season=2026-4';
+    expect((await get(season)).cardRatings['bgm:1'].score).toBe(7.5);
+    expect(upstream).not.toHaveBeenCalled();
+    await service.maintainRatings();
+    expect((await get(season)).cardRatings['bgm:1'].score).toBe(8.5);
+    expect(await get('catalog/search?discover=1&q=星旅&minScore=8')).toMatchObject({ items: [{ id: 'bgm:1', score: 8.5 }] });
+    const detail = await get('anime/bgm:1/ratings?wait=1');
+    expect(detail.score).toBe(8.5);
+    expect(detail.sources[1]).toMatchObject({ provider: 'mal', score: 9, votes: 503 });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await service.drain();
+    service.close();
+  }
+});

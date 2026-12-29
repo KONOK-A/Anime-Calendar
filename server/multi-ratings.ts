@@ -2,20 +2,22 @@ import type { DatabaseSync } from 'node:sqlite';
 import { filmarksKey, filmarksRefreshDays, filmarksUrl, filmarksValidDays, parseFilmarksUrl } from '../shared/filmarks.js';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { Anime, AnimeRating } from '../shared/types.js';
-import { meanRating, expireRatings, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { archiveExpired, meanRating, scoreOutOfTen, expireRatings, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { planRatingUpdates, ratingRefreshAt, type ManagedProvider } from './rating-maintenance.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
 export type RatingItem = Pick<Anime, 'id' | 'bangumiId' | 'externalIds' | 'filmarksUrl'> &
-  Partial<Pick<Anime, 'begin' | 'rule' | 'broadcastRule'>>;
+  Partial<Pick<Anime, 'begin' | 'type' | 'rule' | 'broadcastRule'>>;
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
   db: DatabaseSync; upstream: UpstreamClient; now: () => Date; malClientId?: string; aniListEnabled?: boolean; isActive?: (id: string) => boolean;
 }
-interface Spec extends ExternalRatingKey { film?: RatingItem; url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
+interface Spec extends ExternalRatingKey { item: RatingItem; url: string; headers?: Record<string, string>; method?: 'POST'; body?: string; parse: (raw: string) => ParsedRating }
 interface State { source: ProviderRating; retryUntil: number; needsRefresh?: boolean; synced?: boolean }
 type RatingRequest = 'visible' | 'season' | 'cache';
-interface Queued { spec: Spec; key: string; cached: ProviderRating | null; background: boolean; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
+type QueueMode = 'visible' | 'season' | 'maintenance';
+interface Queued { spec: Spec; key: string; cached: ProviderRating | null; mode: QueueMode; resolve: (value: ProviderRating) => void; reject: (error: Error) => void }
 interface SourceResult { source: ProviderRating; revalidating: boolean; retryAfterMs?: number }
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const validId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
@@ -35,6 +37,9 @@ export class MultiRatingService {
   private readonly starts = new Map<Spec['provider'], number>();
   private readonly providerFailures = new Map<Spec['provider'], number>();
   private readonly strikes = new Map<Spec['provider'], { since: number; keys: Set<string>; denied: boolean }>();
+  private plan?: Awaited<ReturnType<typeof planRatingUpdates>>;
+  private maintenance?: Promise<string | undefined>;
+  private nextProvider: ManagedProvider = 'mal';
   private filmarksBlockedUntil = 0;
   private readonly active = new Set<Spec['provider']>();
   private closed = false;
@@ -48,9 +53,48 @@ export class MultiRatingService {
     this.sqlite = new ProviderRatings(options.db);
     this.dataVersion = options.db.prepare('PRAGMA data_version');
     this.externalVersion = this.dataVersion.get()!.data_version;
-    try { this.filmarksBlockedUntil = this.sqlite.filmarksCooldown(); }
-    catch { console.warn('Filmarks 冷却记录读取失败。'); }
-    if (this.filmarksBlockedUntil) this.providerFailures.set('filmarks', this.filmarksBlockedUntil);
+    for (const provider of providers) {
+      try {
+        const until = this.sqlite.cooldown(provider);
+        if (provider === 'filmarks') this.filmarksBlockedUntil = until;
+        if (until) this.providerFailures.set(provider, until);
+      } catch { console.warn('评分冷却记录读取失败。'); }
+    }
+  }
+
+  async maintain(catalog: () => readonly RatingItem[] | undefined) {
+    if (this.maintenance || this.closed) return;
+    this.maintenance = this.refreshOne(catalog).finally(() => { this.maintenance = undefined; });
+    return this.maintenance;
+  }
+
+  private async refreshOne(catalog: () => readonly RatingItem[] | undefined) {
+    const items = catalog();
+    const busy = () => {
+      const { active, queued } = this.options.upstream.stats();
+      return this.pending.size || active || queued;
+    };
+    if (!items?.length || busy()) return;
+    const now = this.options.now().getTime();
+    if (this.plan?.items !== items || this.plan.until <= now) {
+      this.plan = await planRatingUpdates(this.sqlite, items, now, this.options.isActive ?? (() => false),
+        this.options.aniListEnabled !== false, () => this.closed || catalog() !== items);
+      if (!this.plan || this.closed || catalog() !== items || busy()) return;
+    }
+    for (const provider of [this.nextProvider, this.nextProvider === 'mal' ? 'anilist' : 'mal'] as const) {
+      if (this.cooling(provider) || (this.starts.get(provider) ?? 0) + intervals[provider] > Date.now()) continue;
+      const item = this.plan[provider].pop();
+      if (!item) continue;
+      const spec = this.describe(item, provider);
+      if (!('parse' in spec)) continue;
+      // A visitor may have filled this key since the scan.
+      const key = keyFor(spec), cached = this.cached(key, spec);
+      if (this.isFresh(key, spec, cached) || (this.states.get(key)?.retryUntil ?? 0) > now) continue;
+      this.nextProvider = provider === 'mal' ? 'anilist' : 'mal';
+      const source = await this.enqueue(key, spec, cached, 'maintenance');
+      if (source.error && this.cooling(provider)) this.plan[provider].unshift(item);
+      return source.error ? undefined : item.id;
+    }
   }
 
   // SQLite changes data_version only for commits from another connection.
@@ -70,35 +114,35 @@ export class MultiRatingService {
   searchScores(items: Anime[], bangumi: (item: Anime) => BangumiRatingState) {
     const scores = new Map<string, number | null>();
     const singleSourceVotes = new Map<string, number>();
-    const byId = new Map(items.map(item => [item.id, item]));
-    const remote = new Map<string, SourceResult[]>();
     const now = this.options.now().getTime();
-    for (const row of this.options.db.prepare(`SELECT p.public_id,r.provider,r.score,r.votes,r.fetched_at,r.status
-      FROM ratings r JOIN external_links l ON l.provider=r.provider AND l.external_key=r.external_key
-      JOIN public_ids p ON p.anime_id=l.anime_id AND p.main=1
-      WHERE r.provider IN ('anilist','mal','filmarks') AND r.status='ready'`).iterate()) {
-      const item = byId.get(String(row.public_id));
-      if (!item) continue;
-      const spec = this.describe(item, row.provider as Spec['provider']);
-      if (!('parse' in spec)) continue;
-      const source = this.states.get(keyFor(spec))?.source ?? { provider: spec.provider, maxScore: spec.maxScore,
-        url: spec.link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
-      if (!validProviderRating(source)) continue;
-      const list = remote.get(item.id) ?? [];
-      list.push({ source, revalidating: false });
-      remote.set(item.id, list);
+    const rows = items.map(item => {
+      const { rating } = bangumi(item);
+      return rating && !archiveExpired(rating, now)
+        ? { values: [scoreOutOfTen('bangumi', rating.score)], votes: rating.total }
+        : { values: [] as number[], votes: null };
+    });
+    // Match the card order even on rounding boundaries. Use published keys directly:
+    // searching a handful of titles must not scan every rating or construct HTTP requests.
+    for (const provider of providers) {
+      if (provider === 'anilist' && this.options.aniListEnabled === false) continue;
+      for (const row of this.sqlite.observations(provider, items)) {
+        if (row.score === null) continue;
+        const index = row.idx, item = items[index];
+        const known = this.states.get(provider + ':' + row.external_key)?.source;
+        if (known && known.status !== 'ready') continue;
+        const at = known?.fetchedAt ?? row.fetched_at;
+        if (!Number.isFinite(Date.parse(at))) continue;
+        if (provider === 'filmarks' && now - Date.parse(at) >= filmarksMaxAge({ validDays: this.filmDays(item, at) })) continue;
+        const entry = rows[index];
+        entry.values.push(scoreOutOfTen(provider, known?.score ?? row.score));
+        entry.votes = known ? known.votes : row.votes;
+      }
     }
-    for (const item of items) {
-      const sources = remote.get(item.id);
-      // Match the card provider order even at a decimal rounding boundary.
-      sources?.sort((a, b) => providers.indexOf(a.source.provider as Spec['provider']) - providers.indexOf(b.source.provider as Spec['provider']));
-      const bgm = bangumi(item);
-      const summary = sources ? expireRatings(this.combine(item, bgm, sources), now) : undefined;
-      scores.set(item.id, summary ? summary.score : bgm.rating ? meanRating([bgm.rating.score]) : null);
-      // People can vote on multiple sites. Only a single source has an unambiguous count.
-      const votes = summary ? summary.count === 1 && summary.sources.find(row => row.status === 'ready')?.votes : bgm.rating?.total;
-      if (votes) singleSourceVotes.set(item.id, votes);
-    }
+    rows.forEach(({ values, votes }, index) => {
+      const id = items[index].id;
+      scores.set(id, meanRating(values));
+      if (values.length === 1 && votes) singleSourceVotes.set(id, votes);
+    });
     return { scores, singleSourceVotes };
   }
 
@@ -143,6 +187,7 @@ export class MultiRatingService {
           expiresAt = Math.min(expiresAt, due);
         }
       } else {
+        if (source.provider !== 'filmarks' && at && !source.error) due = this.refreshAt(item, at);
         if (source.provider === 'filmarks' && at && source.status === 'ready') {
           expiresAt = Math.min(expiresAt, at + filmarksMaxAge(source));
           if (!source.error) due = at + filmarksRefreshDays[source.validDays ?? 7] * DAY;
@@ -220,6 +265,9 @@ export class MultiRatingService {
     const retries = sources.flatMap(value => value.retryAfterMs === undefined ? [] : [value.retryAfterMs]);
     return retries.length ? { ...summary, retryAfterMs: Math.min(...retries) } : summary;
   }
+  private refreshAt(item: RatingItem, at: number) {
+    return ratingRefreshAt(item, !!this.options.isActive?.(item.id), at);
+  }
   private filmDays(item: RatingItem, fetchedAt: string) {
     return filmarksValidDays(Date.parse(fetchedAt), !!this.options.isActive?.(item.id), item.begin, item.rule?.end, item.broadcastRule?.end);
   }
@@ -229,18 +277,18 @@ export class MultiRatingService {
       const id = item.externalIds?.mal;
       if (!validId(id)) return empty('unlinked', 10);
       const official = !!this.options.malClientId?.trim();
-      return { provider, externalKey: String(id), maxScore: 10, url: official ? malApiUrl(id) : `https://myanimelist.net/anime/${id}`, link: `https://myanimelist.net/anime/${id}`, headers: official ? { 'X-MAL-CLIENT-ID': this.options.malClientId!.trim() } : { accept: 'text/html' }, parse: text => official ? parseMalRating(JSON.parse(text), id, 'official') : parseMalPageRating(text, id) };
+      return { provider, item, externalKey: String(id), maxScore: 10, url: official ? malApiUrl(id) : `https://myanimelist.net/anime/${id}`, link: `https://myanimelist.net/anime/${id}`, headers: official ? { 'X-MAL-CLIENT-ID': this.options.malClientId!.trim() } : { accept: 'text/html' }, parse: text => official ? parseMalRating(JSON.parse(text), id, 'official') : parseMalPageRating(text, id) };
     }
     if (provider === 'anilist') {
       const id = item.externalIds?.aniList;
       if (this.options.aniListEnabled === false) return { ...empty('disabled', 100, 'AniList 评分来源已在当前配置中关闭。'), url: validId(id) ? `https://anilist.co/anime/${id}` : null };
       if (!validId(id)) return empty('unlinked', 100);
-      return { provider, externalKey: String(id), maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: aniListBody(id), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
+      return { provider, item, externalKey: String(id), maxScore: 100, url: 'https://graphql.anilist.co/', method: 'POST', body: aniListBody(id), headers: { 'content-type': 'application/json' }, link: `https://anilist.co/anime/${id}`, parse: text => parseAniListRating(JSON.parse(text), id) };
     }
     const link = parseFilmarksUrl(item.filmarksUrl);
     if (!link) return empty('unlinked', 5);
     const externalKey = filmarksKey(link), url = filmarksUrl(link);
-    return { provider, film: item, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
+    return { provider, item, externalKey, maxScore: 5, url, link: url, headers: { accept: 'text/html' }, parse: text => parseFilmarksRating(text, link) };
   }
   private remember(key: string, state: State) {
     const previous = this.states.get(key);
@@ -252,10 +300,13 @@ export class MultiRatingService {
   private cooling(provider: Spec['provider']): boolean { return (this.providerFailures.get(provider) ?? 0) > this.options.now().getTime(); }
   private setFilmarksCooldown(until: number) {
     this.filmarksBlockedUntil = until;
-    try { this.sqlite.saveFilmarksCooldown(this.options.now().getTime(), until); }
-    catch { console.warn('Filmarks 冷却记录未保存，当前进程仍使用内存中的状态。'); }
+    this.persistCooldown('filmarks', until, 403);
   }
-  private recordFailure(spec: Spec, key: string, error: unknown, received: boolean, retryMs: number) {
+  private persistCooldown(provider: Spec['provider'], until: number, status: number) {
+    try { this.sqlite.saveCooldown(provider, this.options.now().getTime(), until, status); }
+    catch { console.warn('评分冷却记录未保存，当前进程仍使用内存中的状态。'); }
+  }
+  private recordFailure(spec: Spec, key: string, error: unknown, received: boolean, retryMs: number, maintenance: boolean) {
     const { provider } = spec, now = this.options.now().getTime();
     const failure = received ? 'parse' : error instanceof UpstreamError ? error.failure : 'network';
     if (failure === 'queue' || failure === 'closed' || failure === 404 || failure === 410) return;
@@ -266,7 +317,8 @@ export class MultiRatingService {
     if (denied && this.filmarksBlockedUntil) {
       // The first normal request after a block was rejected again. Release the rest of the queue.
       retryMs = Math.max(retryMs, DAY);
-    } else if (failure === 'parse' || failure === 'oversize' || typeof failure === 'number' && failure < 500 && failure !== 429) {
+    } else if (failure === 'parse' || failure === 'oversize' || typeof failure === 'number' && failure < 500 && failure !== 429
+      || maintenance && (failure === 'timeout' || failure === 'network')) {
       let streak = this.strikes.get(provider);
       if (!streak || streak.denied !== denied || now - streak.since >= 60_000) {
         streak = { since: now, keys: new Set(), denied };
@@ -277,6 +329,9 @@ export class MultiRatingService {
       if (denied) retryMs = Math.max(retryMs, 6 * HOUR);
     }
     if (denied) this.setFilmarksCooldown(now + retryMs);
+    if (provider !== 'filmarks' && (failure === 429 || failure === 403 || failure === 503)) {
+      this.persistCooldown(provider, now + retryMs, failure);
+    }
     this.strikes.delete(provider);
     this.providerFailures.set(provider, now + retryMs);
     // Release waiters immediately, even when another provider is next in line.
@@ -317,9 +372,10 @@ export class MultiRatingService {
   private isFresh(key: string, spec: Spec, source: ProviderRating | null) {
     const state = this.states.get(key);
     if (state?.needsRefresh || !source?.fetchedAt) return false;
+    if (spec.provider !== 'filmarks') return this.options.now().getTime() < this.refreshAt(spec.item, Date.parse(source.fetchedAt));
     let ttl = DAY;
-    if (spec.film && source.status === 'ready') {
-      const days = this.filmDays(spec.film, source.fetchedAt);
+    if (source.status === 'ready') {
+      const days = this.filmDays(spec.item, source.fetchedAt);
       // Windows refreshes imported scores. Avoid racing it with direct page requests.
       ttl = (state?.synced ? days : filmarksRefreshDays[days]) * DAY;
     }
@@ -334,10 +390,10 @@ export class MultiRatingService {
     let task = this.pending.get(key);
     if (task && mode === 'visible') {
       // A visible card can take over a season job. Keep FIFO within each priority.
-      const index = this.queue.findIndex(entry => entry.key === key && entry.background);
+      const index = this.queue.findIndex(entry => entry.key === key && entry.mode !== 'visible');
       if (index >= 0) {
         const [entry] = this.queue.splice(index, 1);
-        entry.background = false;
+        entry.mode = 'visible';
         this.schedule(entry);
       }
     }
@@ -346,10 +402,7 @@ export class MultiRatingService {
     if (!task && !this.closed && mode !== 'cache' && !fresh && (this.states.get(key)?.retryUntil ?? 0) <= this.options.now().getTime()) {
       const limit = mode === 'season' ? SEASON_PENDING : MAX_PENDING;
       if (this.pending.size >= limit) return { source: { ...fallback, error: '评分更新任务较多，请稍后重试。' }, revalidating: false, retryAfterMs: 1000 };
-      task = new Promise<ProviderRating>((resolve, reject) => {
-        this.schedule({ key, spec, cached, background: mode === 'season', resolve, reject });
-      }).catch(() => ({ ...fallback, error: '评分服务正在关闭。' })).finally(() => { this.pending.delete(key); this.version++; });
-      this.pending.set(key, task); this.version++;
+      task = this.enqueue(key, spec, cached, mode);
     }
     if (task && wait) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -361,8 +414,16 @@ export class MultiRatingService {
     }
     return { source: fallback, revalidating: !!task, retryAfterMs: this.retryAfter(key, spec, fallback, !!task) };
   }
+  private enqueue(key: string, spec: Spec, cached: ProviderRating | null, mode: QueueMode) {
+    const task = new Promise<ProviderRating>((resolve, reject) => {
+      this.schedule({ key, spec, cached, mode, resolve, reject });
+    }).catch(() => ({ ...this.unavailable(spec, cached), error: '评分服务正在关闭。' }))
+      .finally(() => { this.pending.delete(key); this.version++; });
+    this.pending.set(key, task); this.version++;
+    return task;
+  }
   private schedule(entry: Queued) {
-    const firstBackground = entry.background ? -1 : this.queue.findIndex(task => task.background);
+    const firstBackground = entry.mode === 'visible' ? this.queue.findIndex(task => task.mode !== 'visible') : -1;
     if (firstBackground < 0) this.queue.push(entry);
     else this.queue.splice(firstBackground, 0, entry);
     this.pump();
@@ -390,16 +451,16 @@ export class MultiRatingService {
   // An import can commit while a request is queued or awaiting the response,
   // even when no further HTTP request has checked the SQLite data version.
   private syncedRating(key: string, spec: Spec) {
-    if (!spec.film || this.closed) return;
+    if (spec.provider !== 'filmarks' || this.closed) return;
     let row;
     try { row = this.sqlite.read(spec); } catch { return; }
     if (!row?.synced || !row.source.fetchedAt) return;
     const age = this.options.now().getTime() - Date.parse(row.source.fetchedAt);
-    if (age >= this.filmDays(spec.film, row.source.fetchedAt) * DAY) return;
+    if (age >= this.filmDays(spec.item, row.source.fetchedAt) * DAY) return;
     this.remember(key, { ...row, retryUntil: 0 });
     return row.source;
   }
-  private async load({ key, spec, cached }: Queued): Promise<ProviderRating> {
+  private async load({ key, spec, cached, mode }: Queued): Promise<ProviderRating> {
     const queued = this.syncedRating(key, spec);
     if (queued) return queued;
     const needsRefresh = this.states.get(key)?.needsRefresh;
@@ -407,6 +468,7 @@ export class MultiRatingService {
     try {
       const response = await this.options.upstream.request(spec.url, {
         background: true, maxBytes: 2 * 1024 * 1024,
+        ...(mode === 'maintenance' && { retry: false, timeoutMs: 6000 }),
         rating: { intervalMs: intervals[spec.provider], onStart: at => this.starts.set(spec.provider, at) },
         ...(spec.headers ? { headers: spec.headers } : {}),
         ...(spec.method ? { method: spec.method, body: spec.body } : {}),
@@ -425,9 +487,9 @@ export class MultiRatingService {
     } catch (error) {
       // Never surface upstream HTML/JSON (or credentials) in error messages.
       const source = this.unavailable(spec, cached);
-      const floor = spec.provider === 'filmarks' && error instanceof UpstreamError && error.failure === 403 ? HOUR : 60_000;
+      const floor = error instanceof UpstreamError && error.failure === 403 ? HOUR : 60_000;
       const retry = error instanceof UpstreamError && error.retryAt ? Math.max(floor, error.retryAt - Date.now()) : floor;
-      this.recordFailure(spec, key, error, received, retry);
+      this.recordFailure(spec, key, error, received, retry, mode === 'maintenance');
       const recent = this.syncedRating(key, spec);
       if (recent) return recent;
       this.remember(key, { source, retryUntil: this.options.now().getTime() + retry, needsRefresh }); return source;
@@ -435,6 +497,7 @@ export class MultiRatingService {
   }
   close() { this.closed = true; clearTimeout(this.wake); for (const entry of this.queue.splice(0)) entry.reject(new Error('评分服务正在关闭。')); }
   async drain() {
+    if (this.maintenance) await Promise.allSettled([this.maintenance]);
     while (this.pending.size) await Promise.allSettled([...this.pending.values()]);
   }
 }
