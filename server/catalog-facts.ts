@@ -9,6 +9,7 @@ export interface CatalogFact {
   adaptation?: Adaptation | null;
   edition?: Anime['edition'];
   releaseDate?: string;
+  singleBatch?: true;
   season?: string;
   distinctRelease?: true;
   onlineFilm?: boolean;
@@ -50,6 +51,10 @@ export function normalizeCatalogFacts(input: unknown) {
     if (row.releaseDate !== undefined) {
       if (!calendarDay(row.releaseDate)) throw new Error('发行日期无效');
       fact.releaseDate = row.releaseDate;
+    }
+    if (row.singleBatch !== undefined) {
+      if (row.singleBatch !== true || !fact.releaseDate) throw new Error('整批上线缺少核实日期');
+      fact.singleBatch = true;
     }
     if (row.distinctRelease !== undefined) {
       if (row.distinctRelease !== true || !fact.releaseDate) throw new Error('独立版本缺少核实日期');
@@ -133,11 +138,24 @@ export function applyCatalogFact(item: Anime, fact?: CatalogFact): Anime {
   if (fact.releaseDate) {
     result.begin = fact.releaseDate;
     result.season = seasonFrom(fact.releaseDate);
-    // A corrected calendar day gives no evidence for the old time of day.
-    if (!isRelease(result) && item.broadcastRule.anchor && dateKey(item.broadcastRule.anchor, 'Asia/Shanghai') !== fact.releaseDate) {
+    if (fact.singleBatch && item.type === 'web' && !isRelease(result)) {
+      // A verified batch ends on its release day. No clock time was announced,
+      // and a shared platform page may carry another cour's weekly slot.
+      result.rule = { ...parseRule('', '', fact.releaseDate), frequency: 'once' };
+      result.broadcastRule = { ...result.rule };
+      delete result.networkAiring;
+      delete result.scheduleNote;
+      delete result.scheduleSource;
+    } else if (!isRelease(result) && item.broadcastRule.anchor && dateKey(item.broadcastRule.anchor, 'Asia/Shanghai') !== fact.releaseDate) {
+      // A corrected calendar day gives no evidence for the old time of day.
       const end = item.broadcastRule.end;
       result.broadcastRule = parseRule('', '', end && dateKey(end, 'Asia/Shanghai') >= fact.releaseDate ? end : '');
-      if (item.networkAiring?.rule.anchor === item.broadcastRule.anchor && item.rule.frequency === 'once') {
+      const network = item.networkAiring;
+      // A Web title can use its own broadcast as a fallback. A platform's
+      // independent cadence may share that anchor and should survive.
+      const inherited = item.type === 'web' && network?.sourceUrl === (item.officialSite ?? item.sourceUrl)
+        && !network.note && !item.scheduleSource;
+      if (network?.rule.anchor === item.broadcastRule.anchor && (item.rule.frequency === 'once' || inherited)) {
         result.rule = parseRule('', '', '');
         delete result.networkAiring;
       }

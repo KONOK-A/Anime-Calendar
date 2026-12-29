@@ -1,7 +1,7 @@
 import { computed, inject, onUnmounted, reactive, ref, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
 import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, Timezone } from '../shared/types';
 import type { CatalogSearchItem } from '../shared/catalog-search';
-import { createCatalogClient, type SearchPage } from './catalog-client';
+import { catalogViewHeaders, createCatalogClient, mergeCatalogWarnings, type SearchPage } from './catalog-client';
 import { createCredits } from './credits';
 import { json, RequestScope } from './requests';
 import { isRelease, watchMode } from '../shared/work-format';
@@ -143,7 +143,7 @@ export function createAppState() {
       if (data.catalog) {
         if (known && known.revision === data.revision && !data.catalog.warnings.length) {
           data.catalog.warnings = known.warnings;
-          data.status.warnings = [...new Set([...data.status.warnings, ...known.warnings])];
+          mergeCatalogWarnings(data);
         } else watchWarnings = { revision: data.revision, warnings: data.catalog.warnings };
       }
       return data;
@@ -374,7 +374,7 @@ export function createAppState() {
   async function retryView() { await loadPage(currentRoute, true); }
   async function loadSearchYears(signal: AbortSignal) {
     if (seasons.value.length) return;
-    const data = await json<CatalogView>('/api/catalog/items?ids=', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    const data = await json<CatalogView>('/api/catalog/items?ids=', { headers: catalogViewHeaders, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
     if (!signal.aborted && !seasons.value.length) seasons.value = data.seasons;
   }
   watch([timezone, currentSeason, () => catalogRequests('#/weekly', now.value, timezone.value, [])[0]!.scope.key], (next, previous) => {

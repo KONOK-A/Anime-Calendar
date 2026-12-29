@@ -8,6 +8,14 @@ import { json, type RequestScope } from './requests';
 
 export type SearchPage = DiscoveryResult & { hiddenSaved?: number };
 
+export const catalogViewHeaders = { Prefer: 'warnings=separate' };
+
+// Restore the full status before persistence, including on older servers that return both lists.
+export function mergeCatalogWarnings(view: CatalogView) {
+  const warnings = view.catalog?.warnings;
+  if (warnings?.length) view.status.warnings = [...new Set([...view.status.warnings, ...warnings])];
+}
+
 type ViewResponse = { data: CatalogView; etag: string | null };
 
 export function createCatalogClient(requestScope: RequestScope, favorites: () => readonly string[]) {
@@ -34,11 +42,12 @@ export function createCatalogClient(requestScope: RequestScope, favorites: () =>
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
       let response: Response;
-      try { response = await fetch(request.url, { headers: !force && previous?.etag ? { 'if-none-match': previous.etag } : {}, signal: requestSignal }); }
+      const headers = !force && previous?.etag ? { ...catalogViewHeaders, 'if-none-match': previous.etag } : catalogViewHeaders;
+      try { response = await fetch(request.url, { headers, signal: requestSignal }); }
       catch { throw new Error(controller.signal.aborted ? '加载超时，请稍后再试' : '连不上服务器，请稍后再试'); }
       if (response.status === 304) {
         if (previous?.data.catalog) return { data: previous.data, etag: previous.etag };
-        response = await fetch(request.url, { cache: 'reload', signal: requestSignal });
+        response = await fetch(request.url, { headers: catalogViewHeaders, cache: 'reload', signal: requestSignal });
       }
       const value: unknown = await response.json();
       if (!response.ok) {
@@ -49,6 +58,7 @@ export function createCatalogClient(requestScope: RequestScope, favorites: () =>
       if (!isCurrentCatalogView(value)) throw new Error('数据异常，请刷新重试');
       const scope = value.scope, wanted = request.scope;
       if (scope.type !== wanted.type || scope.key !== wanted.key) throw new Error('数据异常，请刷新重试');
+      mergeCatalogWarnings(value);
       return { data: value, etag: response.headers.get('etag') };
     } finally { clearTimeout(timeout); requestScope.release(controller); }
   }

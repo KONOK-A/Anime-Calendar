@@ -303,7 +303,7 @@ export class AnimeService {
   }
   private async loadBase() {
     const duplicates: DuplicateEntries = new Map();
-    const catalog = await this.store.read('catalog', raw => normalizeCatalog(raw, this.overrides.rules, duplicates));
+    const catalog = await this.store.read('catalog', raw => normalizeCatalog(raw, this.overrides.rules, duplicates, this.catalogFacts));
     if (!catalog || this.rawRevision && this.published && catalog.fetchedAt !== this.published.snapshot.fetchedAt.catalog) return;
     const digest = revision(catalog.raw);
     if (this.rawRevision && digest !== this.rawRevision) return;
@@ -420,7 +420,7 @@ export class AnimeService {
   }
   private normalizeCatalogUpdate(raw: unknown): CatalogBase {
     const duplicates: DuplicateEntries = new Map();
-    const next = normalizeCatalog(raw, this.overrides.rules, duplicates);
+    const next = normalizeCatalog(raw, this.overrides.rules, duplicates, this.catalogFacts);
     checkCatalogSize(this.db, next, this.base);
     this.duplicates = duplicates;
     return next;

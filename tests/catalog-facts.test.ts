@@ -3,6 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyCatalogFact, catalogSeason, normalizeCatalogFacts } from '../server/catalog-facts.js';
+import { applyCatalogOverrides } from '../server/catalog-overrides.js';
+import { buildSchedule, getAiringStatus, premiereDate } from '../shared/schedule.js';
+import type { CatalogSnapshot } from '../shared/types.js';
 import { normalizeCatalog, parseRule } from '../server/normalize.js';
 import { AnimeService } from '../server/service.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
@@ -79,11 +82,89 @@ describe('按作品核对的原作、集数与播放入口', () => {
     const corrected = applyCatalogFact(item, { releaseDate: '2027-01-07' });
     expect(corrected).toMatchObject({ begin: '2027-01-07', season: '2027-1', rule: { anchor: null }, broadcastRule: { anchor: null, end: null } });
     expect(corrected.networkAiring).toBeUndefined();
+    expect(corrected.rule.end).toBeNull();
     expect(applyCatalogFact(original, { releaseDate: '2026-10-18' }).networkAiring).toEqual(original.networkAiring);
   });
 
+  it('仅核实首发日时不继承 Web 自身旧周期，也不推断整批完结', () => {
+    const item = { ...rawCatalog.items[0]!, type: 'web' };
+    const [derived] = normalizeCatalog({ ...rawCatalog, items: [{ ...item, sites: item.sites.slice(0, 1) }] }).items;
+    const [independent] = normalizeCatalog({ ...rawCatalog, items: [item] }).items;
+    const correction = { releaseDate: '2027-01-07' };
+    const corrected = applyCatalogFact(derived!, correction);
+    expect(premiereDate(corrected, 'Asia/Shanghai')).toBe(correction.releaseDate);
+    expect(corrected.networkAiring).toBeUndefined();
+    expect(corrected.rule).toMatchObject({ anchor: null, frequency: 'unknown', end: null });
+    expect(applyCatalogFact(independent!, correction).networkAiring).toEqual(independent!.networkAiring);
+  });
+
+  it('核实整批上线后按首发日结束，不沿用错误年份或共用播放页的周播档', async () => {
+    const facts = normalizeCatalogFacts(JSON.parse(await readFile(new URL('../data/catalog-facts.json', import.meta.url), 'utf8')));
+    const netflix = { site: 'netflix', id: '81281582', begin: '2022-06-29T16:00:00.000Z', broadcast: 'R/2022-06-29T16:00:00.000Z/P7D' };
+    const cour = (id: string, begin: string) => ({ type: 'web', lang: 'ja', title: 'BASTARD!!', begin, end: begin,
+      sites: [{ site: 'bangumi', id }, netflix] });
+    const first = cour('367726', '2021-06-29T16:00:00.000Z'), second = cour('390312', '2022-09-15T16:00:00.000Z');
+    const siteMeta = { netflix: { title: 'Netflix', type: 'onair', urlTemplate: 'https://www.netflix.com/title/{{id}}' } };
+    const overrides = { version: 1 as const, active: [], events: [] };
+    // The mistaken weekly slot is selected only when the second cour is absent.
+    for (const rows of [[first, second], [first]]) {
+      const base = normalizeCatalog({ siteMeta, items: rows });
+      const items = applyCatalogOverrides(base.items, overrides, facts);
+      const item = items[0]!;
+      const snapshot: CatalogSnapshot = { ...base, items, schemaVersion: 1, overrides, activeIds: [], fetchedAt: { calendar: null, catalog: null } };
+      expect(getAiringStatus(item, snapshot, '2022-06-30T16:00:00Z')).toBe('ended');
+      expect(getAiringStatus(item, snapshot, '2022-06-29T15:59:59Z')).toBe('upcoming');
+      expect(getAiringStatus(item, snapshot, '2022-06-30T12:00:00Z')).toBe('unknown');
+      expect(item).toMatchObject({ begin: '2022-06-30', season: '2022-2', rule: { frequency: 'once', anchor: null }, broadcastRule: { anchor: null } });
+      expect(premiereDate(item, 'Asia/Tokyo')).toBe('2022-06-30');
+      expect(item.networkAiring).toBeUndefined();
+      expect(item.platforms[0]?.name).toBe('Netflix');
+      expect(buildSchedule({ ...snapshot, activeIds: [item.id] }, { start: '2022-06-29T00:00:00Z', end: '2022-07-10T00:00:00Z' })).toEqual([]);
+    }
+  });
+
+  it('核实的首播日参与共用平台的旧季判断，不给其他季度套用错误的首发周期', () => {
+    const begin = '2022-06-29T16:00:00Z';
+    const platform = { site: 'stream', id: 'shared', begin, broadcast: 'R/' + begin + '/P7D' };
+    const row = (id: string, start: string) => ({
+      title: 'Season ' + id, lang: 'ja', type: 'tv', begin: start, end: start, broadcast: 'R/' + start + '/P7D',
+      sites: [{ site: 'bangumi', id }, platform],
+    });
+    const feed = {
+      siteMeta: { stream: { title: '平台', type: 'onair', urlTemplate: 'https://example.org/{{id}}' } },
+      items: [row('1', '2021-06-29T16:00:00Z'), row('2', '2022-09-15T16:00:00Z')],
+    };
+    const facts = normalizeCatalogFacts({ version: 1, facts: [{ animeId: 'bgm:1', releaseDate: '2022-06-30', sourceUrl: 'https://example.org/a' }] });
+    const base = normalizeCatalog(feed, [], undefined, facts);
+    expect(base.items[0].networkAiring?.rule.anchor).toBe('2022-06-29T16:00:00.000Z');
+    expect(base.items[0].networkAiring?.rule.end).toBeNull();
+    expect(base.items[1].networkAiring).toBeUndefined();
+    expect(base.items[1].platforms).toHaveLength(1);
+  });
+
+  it('首发日改为较早的网络档时仍沿用同一轮完整放送的截止依据', () => {
+    const start = '2025-12-09T13:55:00Z';
+    const feed = { ...rawCatalog, items: [{
+      ...rawCatalog.items[0], begin: start, broadcast: 'R/' + start + '/P7D', end: '2026-03-17T14:00:00Z',
+      sites: [{ site: 'bangumi', id: '1' }, { site: 'bilibili', id: '10', begin: '2025-12-04T03:30:00Z',
+        broadcast: 'R/2025-12-04T03:30:00Z/P7D' }],
+    }] };
+    const facts = new Map([['bgm:1', { releaseDate: '2025-12-04' }]]);
+    const result = normalizeCatalog(feed, [], undefined, facts);
+    expect(result.items[0].rule.end).toBe('2026-03-12T03:30:00.000Z');
+  });
+
+  it('同一 Netflix 页面两批正片各取独立核实日期，后一批不会沿用前一批的 6 月周播', async () => {
+    const facts = normalizeCatalogFacts(JSON.parse(await readFile(new URL('../data/catalog-facts.json', import.meta.url), 'utf8')));
+    expect(facts.get('bgm:390312')).toMatchObject({ releaseDate: '2022-09-15', singleBatch: true });
+  });
+
   it('核对资料必须包含有效的发行事实', () => {
-    for (const invalid of [{ season: '2027-5' }, { season: '2027-1', seasonSource: 'bad' }, { releaseDate: '2026-02-29' }, { distinctRelease: true }, { edition: 'demo' }, { specials: [{ episodeId: 0, title: 'SP' }] }]) {
+    for (const invalid of [
+      { season: '2027-5' }, { season: '2027-1', seasonSource: 'bad' }, { releaseDate: '2026-02-29' },
+      { singleBatch: true }, { singleBatch: 'yes', releaseDate: '2026-10-22' }, { distinctRelease: true },
+      { edition: 'demo' }, { specials: [{ episodeId: 0, title: 'SP' }] },
+    ]) {
       expect(() => normalizeCatalogFacts({ version: 1, facts: [{ ...fact, ...invalid }] })).toThrow();
     }
   });

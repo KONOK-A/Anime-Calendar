@@ -67,15 +67,35 @@ export function writePublication(db: DatabaseSync, local: LocalCatalog, at: Date
 }
 
 export function timedCatalog(snapshot: CatalogSnapshot, baseWarnings: string[], at: number) {
-  const warnings = [...baseWarnings], active = new Set(snapshot.activeIds);
+  const active = effectiveActiveIds(snapshot);
+  const reviews = new Map(snapshot.overrides.rules?.map(row => [row.animeId, row]));
+  const reviewed = new Set<string>();
+  const missing = new Set<string>();
+  const conflicts: string[] = [];
   let boundary = Infinity;
   for (const item of snapshot.items) {
+    const review = reviews.get(item.id);
+    const applied = review && item.scheduleSource === review.sourceUrl;
+    if (applied) reviewed.add(item.id);
+    if (active.has(item.id) && !item.networkAiring && !applied) missing.add(item.id);
     if (!item.rule.end) continue;
     const end = Date.parse(item.rule.end);
     if (end >= at) boundary = Math.min(boundary, end + 1);
-    if (active.has(item.id) && end < at && !item.resumeDate) {
-      warnings.push(`来源冲突：${item.title}（${item.id}）仍在放送名单中，但已有结束日期；不继续展开周期。`);
+    const verifiedEnd = applied && Date.parse(review.end ?? '') === end;
+    if (active.has(item.id) && end < at && !verifiedEnd && item.resumeDate === undefined) {
+      conflicts.push(`来源冲突：${item.title}（${item.id}）仍在放送名单中，但已有结束日期；不继续展开周期。`);
     }
   }
+  // The projection checkpoint retains the raw diagnostics, including those
+  // from older databases. A rejected candidate is not a failed data source.
+  const warnings = baseWarnings.filter(message => {
+    if (message.endsWith(' 的周期疑似来自共用播放页的旧季，未采用。')) {
+      const id = message.split(' ', 1)[0];
+      return missing.has(id);
+    }
+    const match = /^来源冲突：.*（(bgm:\d+|bd:[\w-]+)）采用官方网络排期；原平台 /.exec(message);
+    return !match || !reviewed.has(match[1]);
+  });
+  warnings.push(...conflicts);
   return { snapshot: { ...snapshot, warnings }, at, boundary };
 }

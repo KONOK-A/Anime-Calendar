@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { appKey, createAppState } from './state';
 import SiteHeader from './components/SiteHeader.vue';
+import CompactPagination from './components/CompactPagination.vue';
 import AmbientBackdrop from './components/AmbientBackdrop.vue';
 import Icon from './components/Icon.vue';
 import WeeklyView from './views/WeeklyView.vue';
@@ -242,6 +243,11 @@ provideCoverRenderer(page);
 const animeId = computed(() => { try { return decodeURIComponent(route.value.slice('/anime/'.length)); } catch { return ''; } });
 const selectedSeason = computed(() => { const match = route.value.match(/^\/season\/(\d{4})\/([1-4])$/); return match ? `${match[1]}-${match[2]}` : undefined; });
 const sourceErrors = computed(() => state.status.value ? Object.entries(state.status.value.sources).filter(([, source]) => source.error).map(([name, source]) => `${name === 'catalog' ? '番剧目录' : '放送列表'}：${source.error}`) : []);
+const warnings = computed(() => state.status.value?.warnings ?? []);
+const warningPage = ref(1), warningPageSize = 10;
+const warningPages = computed(() => Math.ceil(warnings.value.length / warningPageSize));
+watch(warningPages, pages => { if (warningPage.value > pages) warningPage.value = Math.max(1, pages); });
+const visibleWarnings = computed(() => warnings.value.slice((warningPage.value - 1) * warningPageSize, warningPage.value * warningPageSize));
 const expired = computed(() => state.status.value ? Object.values(state.status.value.sources).some(source => source.fetchedAt && Date.parse(state.now.value) - Date.parse(source.fetchedAt) > 24 * 3_600_000) : false);
 function fetchedLabel(value: string | null | undefined) { return value ? new Intl.DateTimeFormat('zh-CN', { timeZone: state.timezone.value, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value)) : '未更新'; }
 </script>
@@ -273,7 +279,17 @@ function fetchedLabel(value: string | null | undefined) { return value ? new Int
         <div v-else-if="page === 'not-found'" class="empty-state"><h1>页面不存在</h1><a class="button" href="#/weekly">返回本周番表</a></div>
         <div v-else class="empty-state initial-state"><Icon :name="state.status.value?.refreshing || state.loading.value ? 'refresh' : 'calendar'" :size="42" :class="{ spinning: state.status.value?.refreshing }" /><h1>{{ state.status.value?.refreshing || state.loading.value ? '正在准备番表' : '暂时没有数据' }}</h1><p>{{ state.status.value?.refreshing ? '第一次打开需要联网加载番剧数据，完成后会自动显示。之后再打开会优先使用本地缓存。' : '请检查网络连接后重试。' }}</p><button class="button primary" :disabled="state.status.value?.refreshing" @click="state.status.value ? state.refresh() : state.initialize()">{{ state.status.value?.refreshing ? '加载中…' : '重试' }}</button></div>
         </div></Transition>
-        <footer class="app-footer"><div class="footer-overview"><div class="footer-brand"><Icon name="calendar" :size="18" /><span>番时记</span></div><div class="footer-attribution">数据：<a href="https://bgm.tv" target="_blank" rel="noopener noreferrer">Bangumi</a><span> / </span><a href="https://github.com/bangumi-data/bangumi-data" target="_blank" rel="noopener noreferrer">bangumi-data</a><span> · </span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><span>（有修改）</span></div><details class="data-source"><summary>数据与来源</summary><div class="data-source-body"><dl><div><dt>番剧目录</dt><dd>{{ fetchedLabel(state.status.value?.sources.catalog.fetchedAt) }}</dd></div><div><dt>放送列表</dt><dd>{{ fetchedLabel(state.status.value?.sources.calendar.fetchedAt) }}</dd></div></dl><p>时间按网络配信整理并按周推算，仅供参考，到点不一定已上线。能否观看与地区限制以各平台为准。</p><p>目录经过筛选和人工校对，较早的作品可能收录不全。</p><p>评分关联参考 <a href="https://github.com/Rhilip/BangumiExtLinker" target="_blank" rel="noopener noreferrer">Rhilip / BangumiExtLinker</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>，经校对）及 <a href="https://github.com/anime-and-manga/lists" target="_blank" rel="noopener noreferrer">anime-and-manga / lists</a>。</p><ul v-if="state.status.value?.warnings.length"><li v-for="warning in state.status.value.warnings" :key="warning">{{ warning }}</li></ul></div></details></div></footer>
+        <footer class="app-footer"><div class="footer-overview"><div class="footer-brand"><Icon name="calendar" :size="18" /><span>番时记</span></div><div class="footer-attribution">数据：<a href="https://bgm.tv" target="_blank" rel="noopener noreferrer">Bangumi</a><span> / </span><a href="https://github.com/bangumi-data/bangumi-data" target="_blank" rel="noopener noreferrer">bangumi-data</a><span> · </span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><span>（有修改）</span></div>
+          <details class="data-source" @toggle="warningPage = 1"><summary>数据与来源</summary>
+            <div class="data-source-body"><dl><div><dt>番剧目录</dt><dd>{{ fetchedLabel(state.status.value?.sources.catalog.fetchedAt) }}</dd></div><div><dt>放送列表</dt><dd>{{ fetchedLabel(state.status.value?.sources.calendar.fetchedAt) }}</dd></div></dl><p>时间按网络配信整理并按周推算，仅供参考，到点不一定已上线。能否观看与地区限制以各平台为准。</p><p>目录经过筛选和人工校对，较早的作品可能收录不全。</p><p>评分关联参考 <a href="https://github.com/Rhilip/BangumiExtLinker" target="_blank" rel="noopener noreferrer">Rhilip / BangumiExtLinker</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>，经校对）及 <a href="https://github.com/anime-and-manga/lists" target="_blank" rel="noopener noreferrer">anime-and-manga / lists</a>。</p>
+              <div v-if="warningPages > 1" class="source-warnings">
+                <span>数据提示（{{ warnings.length }} 条）</span>
+                <CompactPagination label="数据提示分页" :page="warningPage" :pages="warningPages" @change="warningPage = $event" />
+              </div>
+              <ul v-if="warnings.length"><li v-for="warning in visibleWarnings" :key="warning">{{ warning }}</li></ul>
+            </div>
+          </details>
+        </div></footer>
       </main>
     </div>
   </div>

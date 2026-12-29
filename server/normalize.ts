@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { distinguishSeasons, fallbackId, mergePreview, type SeasonRow } from './catalog-identity.js';
 import type { AiringRule, Anime, CatalogBase, NetworkAiring, RuleOverride } from '../shared/types.js';
 import { calendarDay, isReleaseType, releaseTitle } from './release.js';
-import { seasonFrom } from '../shared/schedule.js';
+import { dateKey, seasonFrom } from '../shared/schedule.js';
 import { isEligibleNetwork } from '../shared/airing-policy.js';
 
 export function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
@@ -41,24 +41,15 @@ export function parseNetworkRule(broadcast: string, begin: string, end: string, 
 }
 
 export type DuplicateEntries = Map<string, { title: string; begin: string }[]>;
-export function normalizeCatalog(input: unknown, overrides: readonly RuleOverride[] = [], duplicates?: DuplicateEntries): CatalogBase {
-  if (!isRecord(input) || !isRecord(input.siteMeta) || !Array.isArray(input.items) || !input.items.length) throw new Error('目录响应结构无效，旧数据已保留');
-  const meta = input.siteMeta;
-  const items: Anime[] = [], warnings: string[] = [], ids = new Set<string>();
-  const sharedAnchors = new Map<string, number[]>();
-  for (const raw of input.items) {
-    if (!isRecord(raw) || !Array.isArray(raw.sites)) continue;
-    const premiere = instant(raw.begin); if (!premiere) continue;
-    for (const site of raw.sites.filter(isRecord)) {
-      const entry = meta[String(site.site)], anchor = instant(text(site.broadcast).split('/')[1]);
-      if (!isRecord(entry) || entry.type !== 'onair' || !anchor) continue;
-      const key = airingKey(site, anchor), premieres = sharedAnchors.get(key) ?? [];
-      premieres.push(Date.parse(premiere)); sharedAnchors.set(key, premieres);
-    }
-  }
+type CatalogRow = SeasonRow & {
+  raw: Record<string, unknown>; type: Anime['type']; originalTitle: string; bangumiId: number | null;
+};
+
+function catalogRows(input: unknown[], warnings: string[]) {
+  const rows: CatalogRow[] = [], fallback = new Map<string, CatalogRow[]>();
   // Process series first so that an alternate disc listing cannot take over a TV ID.
   const releases = (raw: unknown) => isRecord(raw) && isReleaseType(raw.type);
-  for (const raw of [...input.items.filter(row => !releases(row)), ...input.items.filter(releases)]) {
+  for (const raw of [...input.filter(row => !releases(row)), ...input.filter(releases)]) {
     if (!isRecord(raw)) { warnings.push('目录含无效条目'); continue; }
     if (raw.lang !== 'ja' || (raw.type !== 'tv' && raw.type !== 'web' && !isReleaseType(raw.type))) continue;
     const originalTitle = text(raw.title);
@@ -66,8 +57,58 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
     const sites = raw.sites.filter(isRecord);
     const bgm = sites.find(x => x.site === 'bangumi');
     const bangumiId = bgm && /^\d+$/.test(String(bgm.id)) && Number(bgm.id) > 0 ? Number(bgm.id) : null;
-    const release = isReleaseType(raw.type);
-    if (release && (!bangumiId || !releaseTitle(originalTitle))) continue;
+    if (isReleaseType(raw.type) && (!bangumiId || !releaseTitle(originalTitle))) continue;
+    const id = bangumiId ? `bgm:${bangumiId}` : fallbackId([raw.type, originalTitle, text(raw.officialSite)]);
+    const row: CatalogRow = { raw, type: raw.type, originalTitle, sites, id, bangumiId };
+    rows.push(row);
+    if (!bangumiId) {
+      const group = fallback.get(id) ?? [];
+      group.push(row);
+      fallback.set(id, group);
+    }
+  }
+  for (const group of fallback.values()) distinguishSeasons(group);
+  return rows;
+}
+
+export function normalizeCatalog(input: unknown, overrides: readonly RuleOverride[] = [], duplicates?: DuplicateEntries,
+    facts?: ReadonlyMap<string, { releaseDate?: string }>): CatalogBase {
+  if (!isRecord(input) || !isRecord(input.siteMeta) || !Array.isArray(input.items) || !input.items.length) throw new Error('目录响应结构无效，旧数据已保留');
+  const meta = input.siteMeta;
+  const items: Anime[] = [], warnings: string[] = [], ids = new Map<string, number>();
+  const rows = catalogRows(input.items, warnings);
+  // Both passes must rank a shared platform slot against the same premiere.
+  // A reviewed calendar day provides a comparison date, never a release clock.
+  const corrected = new Map<unknown, string>();
+  if (facts?.size) for (const { id, raw, type } of rows) {
+    const date = facts.get(id)?.releaseDate;
+    if (!date || isReleaseType(type)) continue;
+    const original = instant(raw.begin);
+    if (!original || dateKey(original, 'Asia/Shanghai') !== date) corrected.set(raw, date + 'T00:00:00+08:00');
+  }
+  const sharedAnchors = new Map<string, number[]>();
+  for (const raw of input.items) {
+    if (!isRecord(raw) || !Array.isArray(raw.sites)) continue;
+    const premiere = corrected.get(raw) ?? instant(raw.begin); if (!premiere) continue;
+    for (const site of raw.sites.filter(isRecord)) {
+      const entry = meta[String(site.site)], anchor = instant(text(site.broadcast).split('/')[1]);
+      if (!isRecord(entry) || entry.type !== 'onair' || !anchor) continue;
+      const key = airingKey(site, anchor), premieres = sharedAnchors.get(key) ?? [];
+      premieres.push(Date.parse(premiere)); sharedAnchors.set(key, premieres);
+    }
+  }
+  function conflict(row: CatalogRow) {
+    if (duplicates) {
+      const skipped = duplicates.get(row.id) ?? [];
+      skipped.push({ title: row.originalTitle, begin: text(row.raw.begin) });
+      duplicates.set(row.id, skipped);
+    }
+    warnings.push(`重复或冲突ID：${row.id}，${row.seasonConflict ? '分季信息不符，未采用' : '保留首条'}`);
+  }
+  for (const row of rows) {
+    if (row.seasonConflict) { conflict(row); continue; }
+    const { raw, type, originalTitle, sites, id, bangumiId, seasonNumber } = row;
+    const release = isReleaseType(type);
     const externalIds: NonNullable<Anime['externalIds']> = {};
     for (const site of sites) {
       const externalId = Number(site.id);
@@ -76,25 +117,19 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       if (site.site === 'anilist' || site.site === 'aniList') externalIds.aniList ??= externalId;
     }
     const officialSite = safeUrl(raw.officialSite);
-    const id = bangumiId ? `bgm:${bangumiId}` : `bd:${createHash('sha256').update(JSON.stringify([raw.type, originalTitle, text(raw.officialSite)])).digest('hex').slice(0, 24)}`;
-    if (ids.has(id)) {
-      if (duplicates) {
-        const skipped = duplicates.get(id) ?? [];
-        skipped.push({ title: originalTitle, begin: text(raw.begin) });
-        duplicates.set(id, skipped);
-      }
-      warnings.push(`重复或冲突ID：${id}，保留首条`);
-      continue;
-    }
-    ids.add(id);
     const translate = isRecord(raw.titleTranslate) ? raw.titleTranslate : {};
     const translations = Object.values(translate).flatMap(value => Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())) : []);
-    const chinese = Array.isArray(translate['zh-Hans']) ? translate['zh-Hans'].find(x => typeof x === 'string' && x.trim()) : null;
+    const translated = (lang: string) => Array.isArray(translate[lang]) ? translate[lang].find(x => typeof x === 'string' && x.trim()) : undefined;
+    const title = translated('zh-Hans') ?? (seasonNumber ? translated('zh-Hant') ?? `${originalTitle} 第${seasonNumber}季` : originalTitle);
     // Movie/OVA timestamps frequently encode an imprecise day. The matching
     // Archive row supplies the actual release date before publication.
     const begin = !release || calendarDay(raw.begin) ? text(raw.begin) : '';
-    const premiere = instant(begin);
+    const premiere = corrected.get(raw) ?? instant(begin);
     const broadcastRule = release ? parseRule('', '', '') : parseRule(text(raw.broadcast), begin, text(raw.end));
+    // A corrected premiere can be the earlier network slot of the same
+    // broadcast run. Only an overlapping run can still supply its duration.
+    const referenceBegin = corrected.has(raw) && broadcastRule.end &&
+      Date.parse(broadcastRule.end) <= Math.max(Date.parse(begin), Date.parse(premiere!)) ? '' : begin;
     const candidates: NetworkAiring[] = [];
     let excludedNetwork = false;
     const platforms = sites.flatMap(site => {
@@ -113,7 +148,7 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       if (release) return [platform];
       const releaseKind = site.releaseKind === 'regular' || site.releaseKind === 'member-advance' ? site.releaseKind : undefined;
       const rawPeriod = text(site.broadcast);
-      const rule = parseNetworkRule(rawPeriod, text(site.begin), text(site.end), begin, broadcastRule);
+      const rule = parseNetworkRule(rawPeriod, text(site.begin), text(site.end), referenceBegin, broadcastRule);
       const networkBegin = instant(site.begin) ?? rule.anchor;
       const eligible = isEligibleNetwork(id, { sourceUrl: url, rule, releaseKind }, overrides);
       if (!eligible) excludedNetwork = true;
@@ -143,7 +178,23 @@ export function normalizeCatalog(input: unknown, overrides: readonly RuleOverrid
       return frequency === 'once' && (broadcastRule.frequency === 'weekly' || broadcastRule.frequency === 'daily') ? 1 : 0;
     };
     const networkAiring = candidates.sort((a, b) => priority(a) - priority(b) || Date.parse(a.begin) - Date.parse(b.begin))[0];
-    items.push({ id, bangumiId, title: typeof chinese === 'string' ? chinese : originalTitle, originalTitle, aliases: [...new Set([originalTitle, ...translations])], type: raw.type, begin, season: seasonFrom(begin), officialSite, platforms, rule: networkAiring?.rule ?? { anchor: null, frequency: 'unknown', raw: '', end: null }, broadcastRule: { ...broadcastRule }, ...(networkAiring ? { networkAiring } : {}), ...(Object.keys(externalIds).length ? { externalIds } : {}), sourceUrl: bangumiId ? `https://bgm.tv/subject/${bangumiId}` : 'https://github.com/bangumi-data/bangumi-data' });
+    const item: Anime = { id, bangumiId, title, originalTitle, aliases: [...new Set([originalTitle, ...translations])],
+      type, begin, season: seasonFrom(begin), officialSite, platforms,
+      rule: networkAiring?.rule ?? { anchor: null, frequency: 'unknown', raw: '', end: null }, broadcastRule: { ...broadcastRule },
+      ...(networkAiring ? { networkAiring } : {}), ...(Object.keys(externalIds).length ? { externalIds } : {}),
+      sourceUrl: bangumiId ? `https://bgm.tv/subject/${bangumiId}` : 'https://github.com/bangumi-data/bangumi-data' };
+    const previous = ids.get(id);
+    if (previous === undefined) {
+      ids.set(id, items.length);
+      items.push(item);
+      continue;
+    }
+    const merged = mergePreview(items[previous], item);
+    if (merged) {
+      items[previous] = merged;
+      continue;
+    }
+    conflict(row);
   }
   if (!items.length) throw new Error('目录中没有有效的日语TV/Web条目，旧数据已保留');
   return { items, warnings };

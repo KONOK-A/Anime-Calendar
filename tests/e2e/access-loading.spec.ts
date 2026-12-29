@@ -2,6 +2,28 @@ import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => { await page.clock.install({ time: new Date('2026-10-29T04:00:00Z') }); });
 
+test('数据来源按页展示全部提示，运行异常优先且一次不挂载整个列表', async ({ page }) => {
+  const warnings = ['实时缓存异常', ...Array.from({ length: 20 }, (_, i) => `排期提示 ${i + 1}`)];
+  await page.route('**/api/catalog/weekly?*', async route => {
+    const data = await (await route.fetch()).json();
+    data.status.warnings = warnings.slice(0, 1);
+    data.catalog.warnings = warnings.slice(1);
+    await route.fulfill({ json: data });
+  });
+  await page.goto('/#/weekly');
+  const sources = page.locator('.data-source');
+  const rows = sources.locator('li');
+  await expect(rows).toHaveCount(10);
+  await sources.getByText('数据与来源', { exact: true }).click();
+  const next = sources.getByRole('navigation', { name: '数据提示分页' }).getByRole('button', { name: '下一页' });
+  await expect(rows).toHaveText(warnings.slice(0, 10));
+  await next.click();
+  await expect(rows).toHaveText(warnings.slice(10, 20));
+  await next.click();
+  await expect(rows).toHaveText(warnings.slice(20));
+  await expect(next).toBeDisabled();
+});
+
 test('访问优化：正常首页不读取全量目录，基础番表先于慢详情显示', async ({ page }) => {
   const full: string[] = [];
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/catalog') full.push(request.url()); });

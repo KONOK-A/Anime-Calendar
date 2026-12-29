@@ -42,6 +42,39 @@ async function boot(available = true, overrides?: Overrides) {
 }
 
 describe('按页面读取目录', () => {
+  it('页面可请求分开传输目录和运行警告，旧客户端与状态接口仍获得完整提示', async () => {
+    const { service, url } = await boot();
+    const snapshot = service.catalog()!;
+    const message = '排期冲突，保留原放送参考';
+    snapshot.warnings.push(message);
+    const status = service.status.bind(service);
+    service.status = (catalog = snapshot) => {
+      const value = status(catalog);
+      value.warnings.push('缓存读取异常');
+      return value;
+    };
+    for (const suffix of ['weekly?week=2026-10-26', 'season?season=2026-4', 'items?ids=bgm:1']) {
+      const path = url + '/api/catalog/' + suffix;
+      const normal = await fetch(path);
+      const full = await normal.json();
+      expect(full.status.warnings).toContain(message);
+      const headers = { Prefer: 'warnings=separate', 'if-none-match': normal.headers.get('etag')! };
+      const separate = await fetch(path, { headers });
+      expect(separate.status).toBe(200);
+      expect(separate.headers.get('vary')).toContain('Prefer');
+      const view = await separate.json();
+      expect(view.catalog.warnings).toEqual(full.catalog.warnings);
+      expect(view.status.warnings).toEqual(['缓存读取异常']);
+      expect(normal.headers.get('vary')).toContain('Prefer');
+      expect(view.revision).toBe(full.revision);
+      const etag = separate.headers.get('etag')!;
+      expect((await fetch(path, { headers: { ...headers, 'if-none-match': etag } })).status).toBe(304);
+      expect(await (await fetch(path, { headers: { 'if-none-match': etag } })).json()).toEqual(full);
+    }
+    const current = await (await fetch(url + '/api/status')).json();
+    expect(current.warnings).toEqual(expect.arrayContaining([message, '缓存读取异常']));
+  });
+
   it('仅同版追番批次省略目录警告，保留运行警告且不混用完整响应缓存', async () => {
     const { service, url } = await boot();
     const path = url + '/api/catalog/items?ids=bgm:1';
@@ -59,6 +92,11 @@ describe('按页面读取目录', () => {
     const compact = await fetch(path + '&warningsRevision=' + full.revision, { headers: { 'if-none-match': first.headers.get('etag')! } });
     expect(compact.status).toBe(200);
     expect(await compact.json()).toMatchObject({ catalog: { warnings: [], items: full.catalog.items }, status: { warnings: ['实时提示'] } });
+    const headers = { Prefer: 'warnings=separate' };
+    const sameRevision = await fetch(path + '&warningsRevision=' + full.revision, { headers });
+    expect(await sameRevision.json()).toMatchObject({ catalog: { warnings: [] }, status: { warnings: ['实时提示'] } });
+    const changedRevision = await fetch(path + '&warningsRevision=old', { headers });
+    expect(await changedRevision.json()).toMatchObject({ catalog: { warnings: full.catalog.warnings }, status: { warnings: ['实时提示'] } });
     for (const suffix of ['', '&warningsRevision=old']) {
       const view = await (await fetch(path + suffix)).json();
       expect(view.catalog.warnings).toEqual(full.catalog.warnings);

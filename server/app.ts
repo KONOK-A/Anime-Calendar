@@ -124,12 +124,15 @@ export function createApp(service: AnimeService, staticDirectory: string, option
     if (epoch !== previousEpoch) { responses.clear(); previousEpoch = epoch; }
     // The watchlist already has this snapshot's diagnostics. Runtime warnings can change independently.
     const knownWarnings = scope.type === 'items' && req.query.warningsRevision === catalogRevision(snapshot);
-    const key = scope.type === 'season' ? `${scope.key}:${service.adaptationVersion(scope.season)}` : knownWarnings ? `${scope.key}:compact` : scope.key;
+    // Older clients expect the full list in status as well as the catalog.
+    const warnings = knownWarnings ? 'compact' : req.get('Prefer') === 'warnings=separate' ? 'separate' : 'full';
+    res.vary('Prefer');
+    const key = `${scope.key}:${scope.type === 'season' ? service.adaptationVersion(scope.season) : ''}:${warnings}`;
     let cached = responses.get(key);
     if (cached?.scores && !service.currentCardRatings(cached.scores.version, cached.scores.until)) cached = undefined;
     res.setHeader('X-Cache', cached ? 'hit' : 'miss');
     if (!cached) {
-      const view = projectCatalog(snapshot, service.status(knownWarnings ? null : snapshot), scope, now);
+      const view = projectCatalog(snapshot, service.status(warnings === 'full' ? snapshot : null), scope, now);
       if (knownWarnings && view.catalog) view.catalog.warnings = [];
       let scores;
       if (scope.type === 'season' && view.catalog) {

@@ -175,9 +175,19 @@ export function applyStreamingSchedules(base: CatalogBase, records: StreamingSch
     const interval = rule.frequency === 'weekly' ? 7 * DAY : rule.frequency === 'daily' ? DAY : 0;
     const difference = Date.parse(previous?.rule.anchor ?? '') - Date.parse(rule.anchor!);
     const conflict = previous && (previous.rule.frequency !== rule.frequency || (interval ? difference % interval !== 0 : difference !== 0));
+    // A weekly page can omit a cutoff already supplied by that very platform.
+    // Only reuse it for the same premiere and slot, never across runs or regions.
+    if (!conflict && interval && !record.rule.end && previous?.rule.end &&
+        previous.platform === record.platform && previous.regions.length === record.regions.length &&
+        record.regions.every(region => previous.regions.includes(region)) &&
+        Date.parse(previous.rule.end) >= Date.parse(rule.anchor!) &&
+        (instant(record.begin) ? instant(previous.begin) === instant(record.begin) :
+          !!record.premiereDate && !!instant(previous.begin) && dateKey(previous.begin, 'Asia/Tokyo') === record.premiereDate)) {
+      rule.end = previous.rule.end;
+    }
     const note = conflict ? `${record.note}；来源冲突：采用官方网络排期，聚合规则 ${previous.rule.raw}（${previous.sourceUrl}）供核对。` : record.note;
     if (conflict) warnings.push(`来源冲突：${anime.title}（${anime.id}）采用官方网络排期；原平台 ${previous.sourceUrl}。`);
-    return { ...anime, rule, networkAiring: { platform: record.platform, regions: record.regions, begin: record.begin, rule, ...(record.rules ? { rules: record.rules.map(entry => ({ ...entry, end: entry.end ?? (entry.frequency === 'weekly' ? rule.end : null) })) } : {}), sourceUrl: record.sourceUrl, note, ...(record.releaseKind ? { releaseKind: record.releaseKind } : {}) }, scheduleNote: note };
+    return { ...anime, rule, networkAiring: { platform: record.platform, regions: record.regions, begin: record.begin, rule, ...(record.rules ? { rules: record.rules.map(entry => ({ ...entry, end: entry.end ?? (entry.frequency === rule.frequency && interval ? rule.end : null) })) } : {}), sourceUrl: record.sourceUrl, note, ...(record.releaseKind ? { releaseKind: record.releaseKind } : {}) }, scheduleNote: note };
   });
   return { items, warnings: [...new Set(warnings)] };
 }

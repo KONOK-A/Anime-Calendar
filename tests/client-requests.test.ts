@@ -16,6 +16,21 @@ const view = catalogViewFixture('http://localhost' + url, {
 const request = { url, scope: view.scope };
 const previous = { schemaVersion: 1 as const, savedAt: Date.now(), etag: '"first"', data: view };
 
+it('分开传输和旧服务器的完整警告都能还原为同一份状态，304 沿用已有缓存', async () => {
+  const { fetchView } = createCatalogClient(new RequestScope(), () => []);
+  const catalog = { ...view.catalog!, warnings: ['目录提示'] };
+  for (const warnings of [['实时异常'], ['实时异常', '目录提示']]) {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...view, catalog, status: { ...view.status, warnings } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetch);
+    const { data } = await fetchView(request, undefined, false);
+    expect(data.status.warnings).toEqual(['实时异常', '目录提示']);
+    expect(data.catalog?.warnings).toEqual(['目录提示']);
+    expect((await fetchView(request, { ...previous, data }, false)).data).toBe(data);
+  }
+});
+
 it('相同读取复用校验，强制刷新接管后旧请求收尾不会清掉新请求', async () => {
   const old = Promise.withResolvers<Response>(), fresh = Promise.withResolvers<Response>();
   const fetch = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
@@ -23,9 +38,9 @@ it('相同读取复用校验，强制刷新接管后旧请求收尾不会清掉�
   const { fetchView } = createCatalogClient(new RequestScope(), () => []);
   const first = fetchView(request, previous, false);
   expect(fetchView(request, previous, false)).toBe(first);
-  expect(fetch.mock.calls[0]![1].headers).toEqual({ 'if-none-match': previous.etag });
+  expect(fetch.mock.calls[0]![1].headers).toEqual({ Prefer: 'warnings=separate', 'if-none-match': previous.etag });
   const next = fetchView(request, previous, true);
-  expect(fetch.mock.calls[1]![1].headers).toEqual({});
+  expect(fetch.mock.calls[1]![1].headers).toEqual({ Prefer: 'warnings=separate' });
   old.resolve(new Response(null, { status: 304 }));
   expect((await first).data).toBe(view);
   expect(fetchView(request, previous, false)).toBe(next);
