@@ -198,6 +198,34 @@ it('条目暂时撤回时保留身份，再次收录不分配新编号', async (
   expect(key()).toBe(id);
 });
 
+it.each(['新版库', '旧版库'])('%s离线重导只比较基础目录的 TV 和 WEB，电影增加也不能掩盖超过一成的缩水', async version => {
+  const series = Array.from({ length: 100 }, (_, i) => ({
+    ...rawCatalog.items[i % 2], sites: i ? [{ site: 'bangumi', id: String(i + 1) }] : [],
+  }));
+  const films = Array.from({ length: 40 }, (_, i) => ({
+    ...film, sites: [{ site: 'bangumi', id: String(900 + i) }],
+  }));
+  await writeFile(join(dir, 'catalog-additions.json'), JSON.stringify([
+    { bangumiId: 1001, title: '人工追加', titleCn: '', begin: '', season: '2027-1', type: 'tv', officialSite: null, sourceUrl },
+  ]));
+  await cache('catalog', { ...rawCatalog, items: series });
+  await run();
+  const savedCount = () => inspect(db => db.prepare("SELECT json_extract(context_json, '$.baseSeriesCount') n FROM sync_state WHERE source='projection'").get()?.n);
+  expect(savedCount()).toBe(100);
+  if (version === '旧版库') {
+    const db = new DatabaseSync(path);
+    try { db.exec("UPDATE sync_state SET context_json=json_remove(context_json, '$.baseSeriesCount') WHERE source='projection'"); }
+    finally { db.close(); }
+  }
+  const before = inspect(readCatalog);
+  await cache('catalog', { ...rawCatalog, items: [...series.slice(0, 70), ...films] });
+  await expect(run()).rejects.toThrow(/TV \/ WEB.*100.*异常减少.*70/);
+  expect(inspect(readCatalog)).toEqual(before);
+  await cache('catalog', { ...rawCatalog, items: [...series.slice(0, 90), ...films] });
+  expect((await run()).listed).toBe(131);
+  expect(savedCount()).toBe(90);
+});
+
 it('拒绝严重缩水、过旧或损坏的来源，保留上次成功的数据', async () => {
   await run();
   const before = inspect(readCatalog);

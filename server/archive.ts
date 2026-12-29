@@ -13,6 +13,7 @@ import { isRecord, parseRule } from './normalize.js';
 
 export const ARCHIVE_FILE = 'bangumi-archive.json.gz';
 export const ARCHIVE_RATING_AGE = 14 * 86_400_000;
+export type ListedReleases = ReadonlyMap<string, Pick<Anime, 'type' | 'originalTitle'>>;
 export interface ArchiveRow {
   id: number;
   name: string;
@@ -150,7 +151,7 @@ export class ArchiveIndex {
   }
 
   // Index original names and aliases before proposing historical entries, including legacy bd: records.
-  additions(base: CatalogBase, other: Addition[], facts = new Map<string, CatalogFact>(), previous?: ReadonlyMap<string, Anime>): Addition[] {
+  additions(base: CatalogBase, other: Addition[], facts = new Map<string, CatalogFact>(), previous?: ListedReleases): Addition[] {
     this.titleConflicts.clear();
     if (!this.rows.size) return [];
     const names = new Set<string>(), ids = new Set<number>();

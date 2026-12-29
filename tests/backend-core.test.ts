@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeTestServices, openTestService } from './support/test-service.js';
@@ -68,17 +68,26 @@ describe('服务端快照与来源更新', () => {
     expect(service.catalog()?.items).toHaveLength(90);
     expect(service.status().sources.catalog.error).toBeNull();
   });
-  it('新增电影不能掩盖旧电视和网络动画目录异常缩水', async () => {
+  it.each(['正常刷新', '丢失原始缓存后重启'])('%s时新增电影不能掩盖旧电视和网络动画目录异常缩水', async mode => {
     const source = catalog(100);
-    const { service } = await setup(async url => Response.json(url.includes('/calendar') ? rawCalendar : source));
-    await service.refresh();
+    const fetcher = async (url: string) => Response.json(url.includes('/calendar') ? rawCalendar : source);
+    const { service: initial, directory } = await setup(fetcher);
+    await initial.refresh();
+    const path = join(directory, 'catalog.json');
+    let service = initial;
+    if (mode === '丢失原始缓存后重启') {
+      await closeTestServices();
+      await unlink(path);
+      service = await openTestService({ directory, now: () => new Date('2026-10-30T01:00:00Z'), fetcher });
+    }
     source.items.splice(70);
     for (let i = 0; i < 40; i++) source.items.push({ ...source.items[0]!, type: 'movie', begin: '2026-03-31',
       sites: [{ site: 'bangumi', id: String(900 + i) }] });
     await service.refresh();
-    expect(service.status().sources.catalog.error).toContain('异常减少');
+    expect(service.status().sources.catalog.error).toMatch(/TV \/ WEB.*100.*异常减少.*70/);
     expect(service.item('bgm:100')).toBeDefined();
     expect(service.item('bgm:900')).toBeUndefined();
+    if (service !== initial) await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
   });
   it('credits和角色名跨入口复用同一角色列表，过期详情返回旧值供后台更新', async () => {
     let calls = 0, release!: () => void, delayed = false;
@@ -95,6 +104,31 @@ describe('服务端快照与来源更新', () => {
     const old = await service.detail('bgm:1'); expect(old).toMatchObject({ summary: 'old', revalidating: true });
     const fresh = service.detail('bgm:1', true); release(); expect(await fresh).toMatchObject({ summary: 'new' }); await service.drain();
   });
+  it('并发请求按等待方式和角色分页独立合并，底层仍只读一次详情与角色列表', async () => {
+    const reads: string[] = [];
+    const { service } = await setup(async url => {
+      if (!url.includes('/subjects/')) return Response.json(url.includes('/calendar') ? rawCalendar : rawCatalog);
+      const path = new URL(url).pathname;
+      reads.push(path);
+      return Response.json(path.endsWith('/subjects/1') ? { id: 1, name: '星旅' } : []);
+    });
+    await service.refresh();
+    const id = 'bgm:1';
+    const detail = service.detail(id), credits = service.credits(id), names = service.characterNames(id);
+    const confirmed = service.detail(id, true), later = service.characterNames(id, 8);
+    expect(service.detail(id)).toBe(detail);
+    expect(service.credits(id)).toBe(credits);
+    expect(service.characterNames(id)).toBe(names);
+    expect(confirmed).not.toBe(detail);
+    expect(later).not.toBe(names);
+    await Promise.all([detail, confirmed, credits, names, later]);
+    expect(reads.sort()).toEqual(['/v0/subjects/1', '/v0/subjects/1/characters', '/v0/subjects/1/persons']);
+    const reread = service.detail(id);
+    expect(reread).not.toBe(detail);
+    expect(await reread).toMatchObject({ id });
+    expect(reads).toHaveLength(3);
+  });
+
   it('同一有效目录复用快照，详情和状态不重复生成所有作品', async () => {
     const { service } = await setup(); await service.refresh();
     const first = service.catalog(); expect(service.catalog()).toBe(first);

@@ -18,7 +18,7 @@ const props = defineProps<{ events: AiringEvent[] }>();
 const state = useAppState(), selected = ref(''), element = ref<HTMLElement>(), saveButton = ref<HTMLElement>();
 const inView = ref(false);
 const active = useMotionScope(element, { inView });
-const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } = useCoverLight(element, selected, active);
+const { enabled, lit, running, onImageEvent } = useCoverLight(element, selected, active);
 const direction = ref(1);
 const todayKey = computed(() => `${state.timezone.value}:${dateKey(state.now.value, state.timezone.value)}`);
 const candidates = computed(() => featuredEvents(props.events, state.favorites.value, state.now.value, state.timezone.value));

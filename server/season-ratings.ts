@@ -1,20 +1,20 @@
-import type { Anime, AnimeDetail, SeasonRatingEntry, SeasonRatings } from '../shared/types.js';
+import type { Anime, SeasonRatingEntry, SeasonRatings } from '../shared/types.js';
 import { expireSeasonRatings, validRating } from '../shared/ratings.js';
-import { retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
-type DetailState = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'> & { archiveUntil?: number };
+import { archiveExpired, retainUnavailableRatings, validRatingSummary, type RatingSummary } from '../shared/scores.js';
+import { failedDetail, type RatingDetail } from './rating-policy.js';
+
 export interface SeasonRatingOptions {
   budgetMs?: number;
-  initial?: (items: Anime[]) => { id: string; detail?: DetailState; summary: RatingSummary }[];
-  summary?: (id: string, detail?: DetailState) => Promise<RatingSummary | null>;
+  initial?: (items: Anime[]) => { id: string; detail?: RatingDetail; summary: RatingSummary }[];
+  summary?: (id: string, detail?: RatingDetail) => Promise<RatingSummary | null>;
   revision?: () => number;
 }
 interface Job {
   signature: string; view: SeasonRatings; until: number; task?: Promise<void>; work?: Promise<void>;
   progress: number; publishedProgress: number; revision?: number;
-  entries: Map<string, SeasonRatingEntry>; details: Map<string, { value: DetailState; until: number; changed: boolean }>;
+  entries: Map<string, SeasonRatingEntry>; details: Map<string, { value: RatingDetail; until: number; changed: boolean }>;
 }
 const DAY = 24 * 3_600_000;
-const failedDetail = (state: DetailState) => state.detailFetchFailed ?? !!state.detailError;
 const refreshing = (entry: SeasonRatingEntry) => !!entry.summary?.revalidating || !!entry.summary?.sources.some(source => /任务较多|队列|排队/.test(source.error ?? ''));
 export class SeasonRatingService {
   private readonly jobs = new Map<string, Job>();
@@ -22,15 +22,15 @@ export class SeasonRatingService {
   private readonly pending = new Set<Promise<void>>();
   private readonly wakes = new Set<() => void>();
   private closed = false;
-  constructor(private readonly detail: (id: string) => Promise<DetailState | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
-  invalidate(id?: string, next?: DetailState) {
+  constructor(private readonly detail: (id: string) => Promise<RatingDetail | null>, private readonly now: () => Date, private readonly options: SeasonRatingOptions = {}) {}
+  invalidate(id?: string, next?: RatingDetail) {
     if (!id) { this.jobs.clear(); return; }
     for (const [season, job] of this.jobs) {
       const known = job.details.get(id);
       if (!known) continue;
       const old = known.value;
       if (next && old.detailFetchedAt === next.detailFetchedAt && old.rating?.score === next.rating?.score
-          && old.rating?.total === next.rating?.total && old.rating?.rank === next.rating?.rank && old.archiveUntil === next.archiveUntil) continue;
+          && old.rating?.total === next.rating?.total && old.rating?.rank === next.rating?.rank && old.rating?.archiveUntil === next.rating?.archiveUntil) continue;
       // An active job may still publish a summary for the old observation.
       if (job.task || job.work) this.jobs.delete(season);
       else { job.details.delete(id); job.entries.delete(id); job.until = 0; }
@@ -47,7 +47,7 @@ export class SeasonRatingService {
     // previous summary so an unavailable source cannot resurrect its score.
     const now = this.now().getTime();
     for (const [id, known] of this.jobs.get(jobKey)?.details ?? []) {
-      if (known.value.archiveUntil && known.value.archiveUntil <= now) this.invalidate(id);
+      if (archiveExpired(known.value.rating, now)) this.invalidate(id);
     }
     const previous = this.jobs.get(jobKey);
     if (previous && previous.signature === signature) {
@@ -68,7 +68,7 @@ export class SeasonRatingService {
       for (const { id, detail, summary } of this.options.initial(sorted)) {
         if (!detail?.detailFetchedAt && !summary.fetchedAt) continue;
         if (detail?.detailFetchedAt) {
-          const until = detail.archiveUntil ?? Date.parse(detail.detailFetchedAt) + DAY;
+          const until = detail.rating?.archiveUntil ?? Date.parse(detail.detailFetchedAt) + DAY;
           job.details.set(id, { value: detail, until, changed: true });
         }
         job.entries.set(id, { id, rating: detail?.rating ?? null, fetchedAt: summary.fetchedAt, error: null, summary });
@@ -119,16 +119,16 @@ export class SeasonRatingService {
           if (metadataExpired) {
             // This job already owns the refresh. Its result must not invalidate itself.
             job.details.delete(item.id);
-            let state: DetailState | undefined;
+            let state: RatingDetail | undefined;
             if (item.bangumiId) try {
               const detail = await this.detail(item.id);
-              if (detail) state = { rating: detail.rating, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating, archiveUntil: detail.archiveUntil };
+              if (detail) state = { rating: detail.rating, detailFetchedAt: detail.detailFetchedAt, detailError: detail.detailError, detailFetchFailed: detail.detailFetchFailed, revalidating: detail.revalidating };
               if (state && failedDetail(state) && !validRating(state.rating) && validRating(value.rating)) state = { ...state, rating: value.rating, detailFetchedAt: known?.value.detailFetchedAt ?? value.fetchedAt };
               value = { ...value, rating: validRating(state?.rating) ? state.rating : state && !failedDetail(state) ? null : value.rating, fetchedAt: state?.detailFetchedAt ?? value.fetchedAt, error: state ? state.detailError : '作品资料暂不可用。' };
             } catch { value = { ...value, error: '评分暂不可用。' }; }
             const fetched = state?.detailFetchedAt ? Date.parse(state.detailFetchedAt) : NaN;
             known = { value: state ?? { rating: value.rating, detailFetchedAt: value.fetchedAt, detailError: value.error, detailFetchFailed: !!value.error, revalidating: false }, until: !item.bangumiId ? Infinity : Number.isFinite(fetched) ? fetched + DAY : this.now().getTime() + 60_000, changed: true };
-            if (state?.archiveUntil) known.until = Math.min(state.archiveUntil, this.now().getTime() + DAY);
+            if (state?.rating?.archiveUntil) known.until = Math.min(state.rating.archiveUntil, this.now().getTime() + DAY);
             // Metadata survives its snapshot window without publishing an entry
             // whose first summary is still pending.
             job.details.set(item.id, known); job.progress++;
@@ -175,7 +175,7 @@ export class SeasonRatingService {
       view.status = view.entries.some(item => item.error) ? 'partial' : 'ready'; view.updatedAt = this.now().toISOString();
       const dates = view.entries.flatMap(item => {
         const known = job.details.get(item.id);
-        if (!known?.value.archiveUntil) return item.fetchedAt ? [Date.parse(item.fetchedAt) + DAY] : [];
+        if (!known?.value.rating?.archiveUntil) return item.fetchedAt ? [Date.parse(item.fetchedAt) + DAY] : [];
         const other = item.summary?.sources.flatMap(s => s.provider !== 'bangumi' && s.fetchedAt ? [Date.parse(s.fetchedAt) + DAY] : []) ?? [];
         return [known.until, ...other];
       });

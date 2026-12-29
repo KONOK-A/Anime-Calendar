@@ -21,7 +21,7 @@ import CastList from '../components/CastList.vue';
 import { discoveryTag, type Suggestion } from '../../shared/discovery';
 const props = defineProps<{ id: string }>(), state = useAppState();
 const hero = ref<HTMLElement>();
-const { enabled, layer, shade, sun, coating, lit, running, onImageEvent } =
+const { enabled, lit, running, onImageEvent } =
   useCoverLight(hero, toRef(props, 'id'), useMotionScope(hero), 'detail');
 const anime = computed(() => state.catalog.value?.items.find(x => x.id === props.id));
 const detail = computed(() => state.details.get(props.id));

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { filmarksKey, filmarksRefreshDays, filmarksUrl, filmarksValidDays, parseFilmarksUrl } from '../shared/filmarks.js';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { Anime, AnimeRating } from '../shared/types.js';
-import { meanRating, expireFilmarks, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { meanRating, expireRatings, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
@@ -93,7 +93,7 @@ export class MultiRatingService {
       // Match the card provider order even at a decimal rounding boundary.
       sources?.sort((a, b) => providers.indexOf(a.source.provider as Spec['provider']) - providers.indexOf(b.source.provider as Spec['provider']));
       const bgm = bangumi(item);
-      const summary = sources ? expireFilmarks(this.combine(item, bgm, sources), now) : undefined;
+      const summary = sources ? expireRatings(this.combine(item, bgm, sources), now) : undefined;
       scores.set(item.id, summary ? summary.score : bgm.rating ? meanRating([bgm.rating.score]) : null);
       // People can vote on multiple sites. Only a single source has an unambiguous count.
       const votes = summary ? summary.count === 1 && summary.sources.find(row => row.status === 'ready')?.votes : bgm.rating?.total;
@@ -131,14 +131,17 @@ export class MultiRatingService {
   // Queue changes and eviction matter to a sorting job, but not to HTTP validators.
   get observationRevision(): number { return this.observations; }
 
-  cardRating(item: RatingItem, summary: RatingSummary, archiveUntil?: number): CardRating | undefined {
-    let refreshAt = Infinity, expiresAt = archiveUntil ?? Infinity;
+  cardRating(item: RatingItem, summary: RatingSummary): CardRating | undefined {
+    let refreshAt = Infinity, expiresAt = Infinity;
     for (const source of summary.sources) {
       if (source.status === 'unlinked' || source.status === 'disabled') continue;
       const at = source.fetchedAt ? Date.parse(source.fetchedAt) : 0;
       let due = at && !source.error ? at + DAY : 0;
       if (source.provider === 'bangumi') {
-        if (archiveUntil) due = archiveUntil;
+        if (source.archiveUntil && source.status === 'ready') {
+          due = source.archiveUntil;
+          expiresAt = Math.min(expiresAt, due);
+        }
       } else {
         if (source.provider === 'filmarks' && at && source.status === 'ready') {
           expiresAt = Math.min(expiresAt, at + filmarksMaxAge(source));
@@ -179,10 +182,10 @@ export class MultiRatingService {
   async get(item: RatingItem, bangumi: BangumiRatingState, wait = false, budgetMs = 15_000, background = false): Promise<RatingSummary> {
     const deadline = Date.now() + (Number.isFinite(budgetMs) ? Math.max(0, Math.min(15_000, budgetMs)) : 15_000);
     const summary = await this.summary(item, bangumi, wait, background ? 'season' : 'visible', deadline);
-    return expireFilmarks(summary, this.options.now().getTime());
+    return expireRatings(summary, this.options.now().getTime());
   }
   async peek(item: RatingItem, bangumi: BangumiRatingState) {
-    return expireFilmarks(await this.summary(item, bangumi, false, 'cache', 0), this.options.now().getTime());
+    return expireRatings(await this.summary(item, bangumi, false, 'cache', 0), this.options.now().getTime());
   }
   peekKnown(item: RatingItem, bangumi: BangumiRatingState): RatingSummary {
     const sources = providers.map(provider => {
@@ -193,14 +196,20 @@ export class MultiRatingService {
       const revalidating = this.pending.has(key);
       return { source, revalidating, retryAfterMs: this.retryAfter(key, spec, source, revalidating) };
     });
-    return expireFilmarks(this.combine(item, bangumi, sources), this.options.now().getTime());
+    return expireRatings(this.combine(item, bangumi, sources), this.options.now().getTime());
   }
   private async summary(item: RatingItem, bangumi: BangumiRatingState, wait: boolean, mode: RatingRequest, deadline: number): Promise<RatingSummary> {
     const sources = await Promise.all(providers.map(provider => this.source(item, provider, wait, mode, deadline)));
     return this.combine(item, bangumi, sources);
   }
   private combine(item: RatingItem, bangumi: BangumiRatingState, sources: SourceResult[]): RatingSummary {
-    const original: ProviderRating = { provider: 'bangumi', score: bangumi.rating?.score ?? null, maxScore: 10, votes: bangumi.rating?.total ?? null, url: validId(item.bangumiId) ? `https://bgm.tv/subject/${item.bangumiId}` : null, fetchedAt: bangumi.fetchedAt, status: bangumi.rating ? 'ready' : !validId(item.bangumiId) ? 'unlinked' : (bangumi.fetchFailed ?? !!bangumi.error) ? 'unavailable' : 'unrated', ...(bangumi.error ? { error: bangumi.error } : {}) };
+    const { rating, fetchedAt, error } = bangumi;
+    const url = validId(item.bangumiId) ? `https://bgm.tv/subject/${item.bangumiId}` : null;
+    const original: ProviderRating = {
+      provider: 'bangumi', score: rating?.score ?? null, maxScore: 10, votes: rating?.total ?? null, url, fetchedAt,
+      status: rating ? 'ready' : !url ? 'unlinked' : (bangumi.fetchFailed ?? !!error) ? 'unavailable' : 'unrated',
+      ...(rating?.archiveUntil && { archiveUntil: rating.archiveUntil }), ...(error && { error }),
+    };
     const checked: ProviderRating = validProviderRating(original) ? original : { provider: 'bangumi', score: null, maxScore: 10, votes: null, url: null, fetchedAt: null, status: 'unavailable', error: 'Bangumi 评分数据无效。' };
     const ratings = sources.map(({ source }) => {
       if (source.provider !== 'filmarks' || !source.fetchedAt) return source;

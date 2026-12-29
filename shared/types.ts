@@ -27,7 +27,7 @@ export interface CatalogSnapshot extends CatalogBase {
   schemaVersion: 1; schedulePolicy?: 'streaming'; streamingAccessPolicy?: 'exclude-member-advance-v1'; activeIds: string[]; fetchedAt: { catalog: string | null; calendar: string | null }; overrides: Overrides;
 }
 export interface AiringEvent { animeId: string; at: string; basis: 'estimated' | 'source' | 'official'; status: 'scheduled' | 'cancelled'; sourceUrl: string; note?: string }
-export interface AnimeRating { score: number; total: number; rank: number | null }
+export interface AnimeRating { score: number; total: number; rank: number | null; archiveUntil?: number }
 export interface SeasonRatingEntry { id: string; rating: AnimeRating | null; summary?: import('./scores.js').RatingSummary; fetchedAt: string | null; error: string | null }
 export interface SeasonRatings {
   schemaVersion: 1; scope: { type: 'ratings'; key: string; season: string }; ids: string[];

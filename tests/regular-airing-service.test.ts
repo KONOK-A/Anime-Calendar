@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnimeService } from '../server/service.js';
+import { readOverrides } from '../server/catalog-overrides.js';
 import { CacheStore } from '../server/cache.js';
 import { rawCatalog } from './fixtures.js';
 import { buildSchedule, getAiringStatus } from '../shared/schedule.js';
@@ -111,5 +112,27 @@ describe('普通网络配信政策贯穿服务', () => {
     const { service } = await setup([{ ...exclusion, kind: 'network', platform: '正常配信', releaseKind: 'regular', broadcast: normalPeriod, broadcasts: [first], begin, candidateExclusions: [{ sourceUrl, broadcast: first }] }]);
     expect(service.item('bgm:1')?.rule.anchor).toBe('2026-10-20T10:00:00.000Z');
     expect(service.item('bgm:1')?.networkAiring?.begin).toBe('');
+  });
+});
+
+describe('人工排期边界', () => {
+  const base = { version: 1, active: [], events: [] };
+  const rule = { animeId: 'bgm:1', note: '常规配信', sourceUrl: normal, kind: 'network', platform: '平台', broadcast: normalPeriod };
+  it.each([
+    { kind: ['network'] },
+    { dateOnly: 'false' },
+    { begin: '2026-02-29' },
+  ])('不把错误字段解释成另一种规则 %j', fields => {
+    expect(() => readOverrides({ ...base, rules: [{ ...rule, ...fields }] })).toThrow();
+  });
+
+  it('拒绝会被字符串转换掩盖的放送状态', () => {
+    const event = { animeId: 'bgm:1', sourceUrl: normal, at: '2026-10-20T10:00:00Z', status: ['scheduled'] };
+    expect(() => readOverrides({ ...base, events: [event] })).toThrow('单次排期');
+  });
+
+  it('允许有效的闰日、仅排除候选和未知复播日', () => {
+    const overrides = { ...base, rules: [exclusion, { ...rule, begin: '2028-02-29', end: '2028-03-01T10:00:00Z', resumeDate: null }] };
+    expect(readOverrides(overrides)).toEqual(overrides);
   });
 });

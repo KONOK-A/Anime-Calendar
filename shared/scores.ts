@@ -12,6 +12,8 @@ export interface ProviderRating {
   provider: RatingProvider; score: number | null; maxScore: 5 | 10 | 100; votes: number | null;
   url: string | null; fetchedAt: string | null; status: 'ready' | 'unrated' | 'unlinked' | 'unavailable' | 'disabled'; error?: string | null;
   expired?: true;
+  /** Absolute Unix milliseconds for a historical Bangumi observation. Online scores have no hard cutoff. */
+  archiveUntil?: number;
   validDays?: FilmarksDays;
 }
 export interface RatingSummary {
@@ -36,6 +38,9 @@ function providerUrl(provider: RatingProvider, value: unknown) {
   const patterns = { bangumi: /^https:\/\/bgm\.tv\/subject\/[1-9]\d*$/, mal: /^https:\/\/myanimelist\.net\/anime\/[1-9]\d*$/, anilist: /^https:\/\/anilist\.co\/anime\/[1-9]\d*$/ };
   return patterns[provider].test(value);
 }
+export const validArchiveUntil = (value: unknown) => value === undefined || Number.isSafeInteger(value) && Number(value) > 0;
+export const archiveExpired = (rating: { archiveUntil?: number } | null | undefined, now: number) =>
+  rating?.archiveUntil !== undefined && now >= rating.archiveUntil;
 export function validProviderRating(value: unknown): value is ProviderRating {
   if (!record(value) || !ratingProviders.includes(value.provider as RatingProvider)) return false;
   const provider = value.provider as RatingProvider;
@@ -43,6 +48,7 @@ export function validProviderRating(value: unknown): value is ProviderRating {
     (value.votes === null || Number.isSafeInteger(value.votes) && Number(value.votes) >= 0) && providerUrl(provider, value.url) && instant(value.fetchedAt) &&
     ['ready', 'unrated', 'unlinked', 'unavailable', 'disabled'].includes(String(value.status)) && (value.status === 'ready' ? value.score !== null : value.score === null) &&
     (value.validDays === undefined || provider === 'filmarks' && typeof value.validDays === 'number' && Object.hasOwn(filmarksRefreshDays, value.validDays)) &&
+    (value.archiveUntil === undefined || provider === 'bangumi' && validArchiveUntil(value.archiveUntil)) &&
     (value.expired === undefined || value.expired === true && provider === 'filmarks' && value.status === 'unavailable' && value.votes === null && value.fetchedAt === null) &&
     (value.error === undefined || value.error === null || typeof value.error === 'string');
 }
@@ -56,15 +62,19 @@ export function summarizeRatings(sources: ProviderRating[], fetchedAt?: string |
   return { score: meanRating(scores), count: scores.length, sources, fetchedAt: fetchedAt === undefined ? dates[0] ?? null : fetchedAt, ...(revalidating ? { revalidating: true } : {}) };
 }
 // Recompute at read time. A failed refresh or a fresh score from another site
-// must never extend the lifetime of a Filmarks observation.
+// must never extend the lifetime of a Filmarks or archived Bangumi observation.
 // Responses cached before tiered refresh used seven days.
 export const filmarksMaxAge = (source: ProviderRating) => (source.validDays ?? 7) * 86_400_000;
-export function expireFilmarks<T extends RatingSummary>(summary: T, now: number): T {
-  const film = summary.sources.find(row => row.provider === 'filmarks');
-  if (!film || film.status !== 'ready' && film.status !== 'unrated') return summary;
-  if (film.fetchedAt && now - Date.parse(film.fetchedAt) < filmarksMaxAge(film)) return summary;
-  const sources = summary.sources.map((row): ProviderRating => row !== film ? row : {
-    ...row, score: null, votes: null, fetchedAt: null, status: 'unavailable', expired: true,
+export function expireRatings<T extends RatingSummary>(summary: T, now: number): T {
+  const expired = (row: ProviderRating) => {
+    if (row.status !== 'ready' && row.status !== 'unrated') return false;
+    if (row.provider !== 'filmarks') return archiveExpired(row, now);
+    return !row.fetchedAt || !(now - Date.parse(row.fetchedAt) < filmarksMaxAge(row));
+  };
+  if (!summary.sources.some(expired)) return summary;
+  const sources = summary.sources.map((row): ProviderRating => !expired(row) ? row : {
+    ...row, score: null, votes: null, fetchedAt: null, status: 'unavailable',
+    ...(row.provider === 'filmarks' && { expired: true }),
     error: '评分已过期，暂不计入综合分。',
   });
   return { ...summary, ...summarizeRatings(sources) };
@@ -72,17 +82,17 @@ export function expireFilmarks<T extends RatingSummary>(summary: T, now: number)
 
 /** Only a transient failure of the same provider entry can reuse its prior score. */
 export function retainUnavailableRatings<T extends RatingSummary>(value: T, previous?: RatingSummary, now = Date.now()): T {
-  const next = expireFilmarks(value, now);
+  const next = expireRatings(value, now);
   if (!previous?.count || !next.sources.some(source => source.status === 'unavailable')) return next;
   let retained = false;
   const sources = next.sources.map(source => {
-    if (source.status !== 'unavailable' || source.expired || !source.url) return source;
+    if (source.status !== 'unavailable' || source.expired || archiveExpired(source, now) || !source.url) return source;
     const old = previous.sources.find(row => row.provider === source.provider && row.url === source.url);
-    if (old?.status !== 'ready' || old.score === null) return source;
+    if (old?.status !== 'ready' || old.score === null || archiveExpired(old, now)) return source;
     retained = true;
     return { ...old, error: source.error || '暂时保留上一次的评分。' };
   });
-  return retained ? expireFilmarks({ ...next, ...summarizeRatings(sources) }, now) : next;
+  return retained ? expireRatings({ ...next, ...summarizeRatings(sources) }, now) : next;
 }
 export function validRatingSummary(value: unknown): value is RatingSummary {
   if (!record(value) || !Array.isArray(value.sources) || !value.sources.every(validProviderRating) || new Set(value.sources.map(source => source.provider)).size !== value.sources.length || !instant(value.fetchedAt) || value.revalidating !== undefined && typeof value.revalidating !== 'boolean' || value.retryAfterMs !== undefined && (typeof value.retryAfterMs !== 'number' || !Number.isSafeInteger(value.retryAfterMs) || value.retryAfterMs <= 0)) return false;

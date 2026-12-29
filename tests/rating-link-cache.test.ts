@@ -40,6 +40,27 @@ function setup() {
 }
 
 describe('常规网络排期的页面缓存隔离', () => {
+  it('强制刷新完成后，较早的同时间戳响应不能覆盖离线目录', async () => {
+    const { state } = setup();
+    const old = view(false), latest = view(true);
+    latest.status = old.status;
+    const slow = Promise.withResolvers<Response>();
+    const fetch = vi.fn()
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(Response.json(latest))
+      .mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetch);
+    const initial = state.loadPage('#/season/2026/4');
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await state.retryView();
+    expect(state.catalog.value?.items[0]?.externalIds).toEqual(links);
+    slow.resolve(Response.json(old));
+    await initial;
+    await state.loadPage('#/season/2026/4');
+    await vi.waitFor(() => expect(state.viewError.value).toContain('连不上服务器'));
+    expect(state.catalog.value?.items[0]?.externalIds).toEqual(links);
+  });
+
   it('已标记常规排期的持久缓存，在断网时仍能恢复', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     const { state, io } = setup(), current = view(false);
@@ -73,6 +94,29 @@ describe('常规网络排期的页面缓存隔离', () => {
 });
 
 describe('评分关联变化后的页面缓存', () => {
+  it('归档到期时同时清除详情和单项评分，离线重读缓存也不会复活', async () => {
+    vi.useFakeTimers();
+    const { state } = setup(), id = 'bgm:1', archiveUntil = Date.now() + 60_000;
+    const data = summary(false);
+    data.sources[0]!.archiveUntil = archiveUntil;
+    const detail = { ...view(false).catalog!.items[0]!, summary: '历史简介', image: null, episodes: null, tags: [], staff: [],
+      rating: { score: 7.3, total: 635, rank: null, archiveUntil }, detailFetchedAt: new Date().toISOString(), detailError: null };
+    vi.stubGlobal('fetch', async (input: string) => Response.json(input.endsWith('/ratings') ? data : detail));
+    await state.loadDetail(id, false, false);
+    await state.loadRatings(id);
+    expect(state.details.get(id)?.rating?.score).toBe(7.3);
+    expect(state.ratingSummaries.get(id)?.score).toBe(7.3);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.details.get(id)).toMatchObject({ rating: null, summary: '历史简介' });
+    expect(state.ratingSummaries.get(id)?.score).toBeNull();
+    state.details.clear();
+    state.ratingSummaries.clear();
+    vi.stubGlobal('fetch', async () => { throw new Error('offline'); });
+    await state.loadDetail(id, false, false);
+    await state.loadRatings(id);
+    expect(state.details.get(id)).toMatchObject({ rating: null, summary: '历史简介' });
+    expect(state.ratingSummaries.get(id)?.score).toBeNull();
+  });
   it('季度精简分不进入详情缓存，截止后只为可见卡片取新分', async () => {
     vi.useFakeTimers();
     const { state } = setup(), expiresAt = Date.now() + 60_000;

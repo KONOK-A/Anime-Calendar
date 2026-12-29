@@ -4,15 +4,14 @@ import CompactPagination from '../components/CompactPagination.vue';
 import Icon from '../components/Icon.vue';
 import Poster from '../components/Poster.vue';
 import { useAppState } from '../state';
-import { WATCHLIST_PAGE_SIZE } from '../browse';
 import { markDisclosureInput, useListMotion } from '../motion';
 import { dateKey, seasonLabel } from '../../shared/schedule';
-import { createWorkMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
 import WatchEntry from '../watchlist/WatchEntry.vue';
 import WatchImprint from '../watchlist/WatchImprint.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
 import { watchDisplayDays } from '../watchlist/catalog';
-import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchStatus } from '../watchlist/model';
+import { defaultWatchRecord, WATCH_LIMITS, WATCH_STATUSES, WATCH_STATUS_LABELS, type WatchConflictPolicy, type WatchList, type WatchStatus } from '../watchlist/model';
+import { useWatchResults } from '../watchlist/useWatchResults';
 import '../watchlist/workspace.css';
 
 const state = useAppState();
@@ -28,7 +27,7 @@ const panel = ref<HTMLDialogElement>();
 const fileInput = ref<HTMLInputElement>();
 const exportOptions = ref<HTMLDetailsElement>();
 const selected = shallowRef(new Set<string>());
-const savedIds = computed(() => new Set(state.favorites.value));
+const savedIds = computed(() => new Map(state.favorites.value.map((id, rank) => [id, rank])));
 const records = computed(() => new Map(snapshot.value.records.map(record => [record.id, record])));
 const lists = computed(() => [...snapshot.value.lists].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)));
 const activeList = computed(() => lists.value.find(list => list.id === browse.listId));
@@ -107,13 +106,8 @@ const scope = computed(() => {
   if (browse.section === 'archive') return [...archived.value, ...detached.value];
   return active.value;
 });
-const collator = new Intl.Collator('zh-CN', { numeric: true });
-function searchText(id: string) {
-  const item = title(id);
-  return (item ? [item.title, item.originalTitle, ...item.aliases, id] : [id]).map(normalizeSearchTitle);
-}
-const searchIndex = computed(() => new Map(scope.value.map(id => [id, searchText(id)])));
-const quarterOptions = computed(() => [...new Set(scope.value.map(id => title(id)?.season).filter((value): value is string => !!value))].sort().reverse());
+const { quarterOptions, hasFilters, match, sortHint, pages, pageIds, holdPosition, releasePositions } =
+  useWatchResults(browse, { scope, savedIds, records, titles });
 const quarterChoices = computed(() => [{ value: '', label: '全部季度' }, ...quarterOptions.value.map(value => ({ value, label: seasonLabel(value) }))]);
 const listChoices = computed(() => [{ value: '', label: '所有清单' }, ...lists.value.map(list => ({ value: list.id, label: list.name }))]);
 const sortChoices: { value: typeof browse.sort; label: string }[] = [
@@ -124,59 +118,6 @@ function changeSort(value: string) {
   const choice = sortChoices.find(option => option.value === value);
   if (choice) browse.sort = choice.value;
 }
-const addedRank = computed(() => new Map(state.favorites.value.map((id, rank) => [id, rank])));
-// Keep the same quick action under the pointer during consecutive increments,
-// including when the first episode changes the active status filter.
-const held = shallowRef(new Map<string, WatchRecord>());
-let releaseTimer: ReturnType<typeof setTimeout> | undefined;
-function releasePositions() {
-  clearTimeout(releaseTimer);
-  if (held.value.size) held.value = new Map();
-}
-function holdPosition(id: string) {
-  if (!held.value.has(id)) held.value = new Map(held.value).set(id, record(id));
-  clearTimeout(releaseTimer);
-  releaseTimer = setTimeout(releasePositions, 3500);
-}
-watch(() => [browse.section, browse.listId, browse.sort, browse.page, browse.status, browse.query, browse.season], releasePositions);
-onUnmounted(() => clearTimeout(releaseTimer));
-const orderingRecords = computed(() => held.value.size ? new Map([...records.value, ...held.value]) : records.value);
-const recordTimes = computed(() => {
-  const times = new Map<string, number>();
-  for (const [id, entry] of orderingRecords.value) if (entry.updatedAt) times.set(id, Date.parse(entry.updatedAt));
-  return times;
-});
-function planDate(id: string) {
-  const entry = orderingRecords.value.get(id);
-  return entry && entry.status !== 'completed' && entry.status !== 'dropped' ? entry.plannedDate : null;
-}
-const match = computed(() => {
-  const matches = normalizeSearchTitle(browse.query) ? createWorkMatcher(browse.query) : null;
-  return scope.value.filter(id => {
-    return (!matches || matches(searchIndex.value.get(id)!, title(id)) >= 0)
-      && (!browse.status || (orderingRecords.value.get(id)?.status ?? 'wanted') === browse.status)
-      && (!browse.season || title(id)?.season === browse.season);
-  }).sort((a, b) => {
-    if (browse.section === 'archive' && savedIds.value.has(a) !== savedIds.value.has(b)) return savedIds.value.has(a) ? -1 : 1;
-    const recentAdded = (addedRank.value.get(b) ?? -1) - (addedRank.value.get(a) ?? -1);
-    if (browse.sort === 'title') return Number(!title(a)) - Number(!title(b)) || collator.compare(name(a), name(b)) || a.localeCompare(b);
-    if (browse.sort === 'date') return (planDate(a) ?? 'z').localeCompare(planDate(b) ?? 'z') || recentAdded || a.localeCompare(b);
-    if (browse.sort === 'added') return recentAdded || a.localeCompare(b);
-    const timeA = recordTimes.value.get(a) ?? -Infinity;
-    const timeB = recordTimes.value.get(b) ?? -Infinity;
-    return timeA === timeB ? recentAdded || a.localeCompare(b) : timeB - timeA;
-  });
-});
-const sortHint = computed(() => {
-  const ids = match.value;
-  if (!ids.length) return '';
-  if (browse.sort === 'recent' && !ids.some(id => recordTimes.value.has(id))) return '还没有记录，按加入时间排列';
-  if (browse.sort === 'date' && !ids.some(planDate)) return '还没有计划日期，按加入时间排列';
-  return '';
-});
-const pages = computed(() => Math.max(1, Math.ceil(match.value.length / WATCHLIST_PAGE_SIZE)));
-const pageIds = computed(() => match.value.slice((browse.page - 1) * WATCHLIST_PAGE_SIZE, browse.page * WATCHLIST_PAGE_SIZE));
-const hasFilters = computed(() => !!(browse.query.trim() || browse.status || browse.season));
 const listMotion = useListMotion(entries, () => pageIds.value.join(','));
 const listTitle = computed(() => activeList.value && browse.section === 'lists' ? activeList.value.name : navigation.value.find(item => item.id === browse.section)?.label ?? '全部作品');
 const visibleGroups = computed(() => browse.section !== 'archive' ? [{ label: '', ids: pageIds.value }] : [

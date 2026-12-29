@@ -109,21 +109,22 @@ function savePendingScroll() {
   if (pendingScroll?.route === hash.value) rememberEntry(pendingScroll.top);
   pendingScroll = undefined;
 }
-async function restorePosition(focusOrigin?: Element | null, workLink?: string) {
-  const target = hash.value;
+// The same hash can be visited again while the previous request is still pending.
+let navigationId = 0;
+async function loadAndRestore(target: string, focusOrigin?: Element | null, workLink?: string) {
+  const visit = ++navigationId;
+  if (target.startsWith('#/season') && isListRoute(target)) state.browse.lastSeason = target;
+  await state.loadPage(target);
   await nextTick();
-  if (target !== hash.value) return;
-  cancelAnimationFrame(scrollFrame);
+  if (visit !== navigationId) return;
   scrollFrame = requestAnimationFrame(() => {
-    if (target !== hash.value) return;
-    const focusSearch = target === '#/search' && !state.browse.scroll[target] && matchMedia('(hover:hover) and (pointer:fine)').matches;
+    if (visit !== navigationId) return;
     // A late view response must not steal focus from the user's next interaction.
-    const work = workLink && Array.from(document.querySelectorAll<HTMLAnchorElement>('a.series-item, .catalog-search-results a'))
-      .find(link => link.getAttribute('href') === workLink);
-    if (work && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
-      work.focus({ preventScroll: true });
-    } else if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
-      document.getElementById(focusSearch ? 'catalog-search' : 'content')?.focus({ preventScroll: true });
+    if (focusOrigin !== undefined && (document.activeElement === focusOrigin || document.activeElement === document.body)) {
+      const work = workLink ? Array.from(document.querySelectorAll<HTMLAnchorElement>('a.series-item, .catalog-search-results a'))
+        .find(link => link.getAttribute('href') === workLink) : undefined;
+      const focusSearch = target === '#/search' && !state.browse.scroll[target] && matchMedia('(hover:hover) and (pointer:fine)').matches;
+      (work ?? document.getElementById(focusSearch ? 'catalog-search' : 'content'))?.focus({ preventScroll: true });
     }
     window.scrollTo({ top: isListRoute(target) ? state.browse.scroll[target] ?? 0 : detailScroll, behavior: 'instant' });
   });
@@ -169,7 +170,6 @@ function changeHash() {
       state.browse.searchFrom = prior;
     }
   }
-  if (next.startsWith('#/season') && isListRoute(next)) state.browse.lastSeason = next;
   const fromRail = document.activeElement?.matches('.season-rail a:focus-visible') && document.activeElement.getAttribute('href') === next;
   hash.value = next;
   if (entry?.route !== next && next === '#/search') rememberEntry(state.browse.scroll[next] ?? 0);
@@ -182,7 +182,7 @@ function changeHash() {
       document.querySelector<HTMLElement>('.season-rail [aria-current="page"]')?.focus({ preventScroll: true });
   });
   const focusOrigin = viewChanged || returnLink ? document.activeElement : undefined;
-  void state.loadPage(next).then(() => { if (hash.value === next) void restorePosition(focusOrigin, returnLink); });
+  void loadAndRestore(next, focusOrigin, returnLink);
 }
 function hideLeavingPage(element: Element) { element.setAttribute('hidden', ''); element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true'); }
 function showEnteringPage(element: Element) { element.removeAttribute('hidden'); element.removeAttribute('inert'); element.removeAttribute('aria-hidden'); }
@@ -219,7 +219,14 @@ window.addEventListener('resize', keepFocusedFieldVisible, { passive: true });
 visualViewport?.addEventListener('resize', keepFocusedFieldVisible, { passive: true });
 onUnmounted(() => { cancelAnimationFrame(fieldVisibilityFrame); window.removeEventListener('resize', keepFocusedFieldVisible); visualViewport?.removeEventListener('resize', keepFocusedFieldVisible); });
 window.addEventListener('scroll', trackScroll, { passive: true }); window.addEventListener('pagehide', rememberPosition);
-onUnmounted(() => { savePendingScroll(); cancelAnimationFrame(scrollFrame); history.scrollRestoration = previousScrollRestoration; window.removeEventListener('scroll', trackScroll); window.removeEventListener('pagehide', rememberPosition); });
+onUnmounted(() => {
+  navigationId++;
+  savePendingScroll();
+  cancelAnimationFrame(scrollFrame);
+  history.scrollRestoration = previousScrollRestoration;
+  window.removeEventListener('scroll', trackScroll);
+  window.removeEventListener('pagehide', rememberPosition);
+});
 window.addEventListener('hashchange', changeHash); onUnmounted(() => window.removeEventListener('hashchange', changeHash));
 // Pasting a character link on a search page leaves two #/search entries.
 // Traversing those entries fires popstate alone, without a hashchange.
@@ -228,7 +235,7 @@ function restoreSearchVisit(event: PopStateEvent) {
 }
 window.addEventListener('popstate', restoreSearchVisit);
 onUnmounted(() => window.removeEventListener('popstate', restoreSearchVisit));
-onMounted(async () => { if (hash.value.startsWith('#/season') && isListRoute(hash.value)) state.browse.lastSeason = hash.value; await state.initialize(); void restorePosition(); });
+onMounted(() => { void loadAndRestore(hash.value); });
 const route = computed(() => hash.value.replace(/^#/, ''));
 const page = computed(() => route.value.startsWith('/anime/') ? 'detail' : route.value.startsWith('/season') ? 'season' : route.value === '/search' ? 'search' : route.value === '/favorites' ? 'favorites' : route.value === '/weekly' || route.value === '/' ? 'weekly' : 'not-found');
 provideCoverRenderer(page);

@@ -9,6 +9,29 @@ import type { Anime } from '../shared/types';
 const snapshot = (season = '2026-4'): SeasonRatings => ({ schemaVersion: 1, scope: { type: 'ratings', key: `ratings:${season}`, season }, ids: ['bgm:1'], entries: [{ id: 'bgm:1', rating: { score: 8, total: 20, rank: null }, fetchedAt: '2026-10-30T00:00:00Z', error: null }], total: 1, processed: 1, status: 'ready', updatedAt: '2026-10-30T00:00:00Z' });
 afterEach(() => vi.useRealTimers());
 describe('评分摘要加载与缓存', () => {
+  it('季榜载入后的归档到期会移除裸分和摘要，迟到的失败响应也不能写回旧分', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const cache = new DataCache(() => {}, undefined), data = snapshot(), entry = data.entries[0]!;
+    const archiveUntil = Date.now() + 1000;
+    entry.rating!.archiveUntil = archiveUntil;
+    const source = { provider: 'bangumi', score: 8, votes: 20, maxScore: 10, status: 'ready',
+      url: 'https://bgm.tv/subject/1', fetchedAt: entry.fetchedAt, archiveUntil } as const;
+    entry.summary = summarizeRatings([source]);
+    await cache.write('views', data.scope.key, data, null);
+    const pending = Promise.withResolvers<Response>();
+    const client = createSeasonRatings(cache, () => pending.promise);
+    await client.load('2026-4', data.ids);
+    expect(client.snapshot.value?.entries[0]?.summary?.score).toBe(8);
+    vi.setSystemTime(archiveUntil);
+    client.expire(Date.now());
+    const expired = { rating: null, summary: { count: 0, score: null } };
+    expect(client.snapshot.value?.entries[0]).toMatchObject(expired);
+    pending.resolve(Response.json({ ...data, status: 'partial', entries: [{ ...entry, rating: null, summary: undefined, error: '暂不可用' }] }));
+    await vi.waitFor(() => expect(client.loading.value).toBe(false));
+    const saved = await cache.read('views', data.scope.key, isSeasonRatings);
+    expect(saved?.data.entries[0]?.rating).toBeNull();
+    expect(saved?.data.entries[0]?.summary?.score).toBeUndefined();
+  });
   it('筛选排名只请求匹配的作品，先利用整季快照且不覆盖它', async () => {
     const cache = new DataCache(() => {}, undefined);
     const ids = ['bgm:1','bgm:2','bgm:3'];

@@ -1,21 +1,21 @@
 import type { AnimeRating, SeasonRatings } from './types.js';
-import { expireFilmarks, validRatingSummary } from './scores.js';
+import { archiveExpired, expireRatings, validArchiveUntil, validRatingSummary } from './scores.js';
 
 /** Season snapshots may outlive the individual scores they contain. */
 export function expireSeasonRatings(view: SeasonRatings, now: number): SeasonRatings {
   let changed = false;
   const entries = view.entries.map(entry => {
-    if (!entry.summary) return entry;
-    const summary = expireFilmarks(entry.summary, now);
-    if (summary === entry.summary) return entry;
+    const summary = entry.summary && expireRatings(entry.summary, now);
+    const rating = archiveExpired(entry.rating, now) ? null : entry.rating;
+    if (summary === entry.summary && rating === entry.rating) return entry;
     changed = true;
-    return { ...entry, summary, fetchedAt: summary.fetchedAt, error: entry.error ?? '部分评分来源暂不可用。' };
+    return { ...entry, rating, summary, fetchedAt: summary?.fetchedAt ?? null, error: entry.error ?? '部分评分来源暂不可用。' };
   });
   return changed ? { ...view, entries, status: view.status === 'ready' ? 'partial' : view.status } : view;
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function validRating(value: unknown): value is AnimeRating {
-  return record(value) && typeof value.score === 'number' && Number.isFinite(value.score) && value.score > 0 && value.score <= 10 && Number.isSafeInteger(value.total) && Number(value.total) > 0 && (value.rank === null || Number.isSafeInteger(value.rank) && Number(value.rank) > 0);
+  return record(value) && validArchiveUntil(value.archiveUntil) && typeof value.score === 'number' && Number.isFinite(value.score) && value.score > 0 && value.score <= 10 && Number.isSafeInteger(value.total) && Number(value.total) > 0 && (value.rank === null || Number.isSafeInteger(value.rank) && Number(value.rank) > 0);
 }
 const instant = (value: unknown) => value === null || typeof value === 'string' && Number.isFinite(Date.parse(value));
 export function isSeasonRatings(value: unknown): value is SeasonRatings {

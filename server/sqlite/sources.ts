@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { CatalogSnapshot } from '../../shared/types.js';
+import type { CatalogBase, CatalogSnapshot } from '../../shared/types.js';
 import { calendarDay } from '../catalog-supplement.js';
 import { instant } from '../normalize.js';
 import { normalizeStreamingData, streamingPageShrank } from '../streaming-sources.js';
@@ -10,6 +10,31 @@ import type { LocalCatalog } from './catalog.js';
 
 export function revision(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function seriesCount(base: CatalogBase) {
+  return base.items.filter(a => a.type === 'tv' || a.type === 'web').length;
+}
+
+// Compare filtered, deduplicated bangumi-data before either cache or SQLite publication.
+export function checkCatalogSize(db: DatabaseSync, next: CatalogBase, current?: CatalogBase | null) {
+  const series = seriesCount(next);
+  const saved = db.prepare(`SELECT c.accepted_count, json_extract(p.context_json, '$.baseSeriesCount') AS series
+    FROM sync_state c LEFT JOIN sync_state p ON p.source='projection' AND p.scope='all'
+    WHERE c.source='catalog' AND c.scope='all'`).get();
+  // Older checkpoints have no series count. Only base titles can lack a Bangumi link.
+  const priorSeries = saved && (saved.series ?? db.prepare(`SELECT count(*) AS n FROM anime a
+    LEFT JOIN external_links l ON l.anime_id=a.id AND l.provider='bangumi'
+    WHERE a.listed=1 AND a.type IN ('tv','web') AND (l.origin IS NULL OR l.origin='bangumi-data')`).get()!.n);
+  const previous = Math.max(current?.items.length ?? 0, Number(saved?.accepted_count ?? 0));
+  const previousSeries = Math.max(current ? seriesCount(current) : 0, Number(priorSeries ?? 0));
+  if (series < previousSeries * 0.9) {
+    throw new Error(`基础目录的 TV / WEB 从 ${previousSeries} 部异常减少至 ${series} 部，已保留原目录。`);
+  }
+  if (next.items.length < previous * 0.9) {
+    throw new Error(`基础目录从 ${previous} 部异常减少至 ${next.items.length} 部，已保留原目录。`);
+  }
+  return series;
 }
 
 export function readRatingMap(db: DatabaseSync): RatingMap | undefined {
@@ -65,7 +90,7 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
     if (old?.accepted_at && (!at || Date.parse(at) < Date.parse(String(old.accepted_at)))) {
       throw new Error(`来源 ${name} 缺失或早于数据库中的版本，已停止导入。`);
     }
-    if (old && (name === 'catalog' || name === 'archive' || name === 'projection') && count < Number(old.accepted_count) * 0.9) {
+    if (old && (name === 'archive' || name === 'projection') && count < Number(old.accepted_count) * 0.9) {
       throw new Error('目录条目异常减少，已保留数据库原有数据。');
     }
     if (at) save.run(name, scope, at, checkedAt, digest, count, context ? JSON.stringify(context) : null);
@@ -73,6 +98,7 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
 
   // Preserve ordering and unmatched active IDs, and keep editorial exceptions separate from the materialized rows.
   const { items, overrides: { events, ...overrides }, ...context } = snapshot;
+  const baseSeriesCount = checkCatalogSize(db, local.base);
   const base = revision(local.base.items);
   const structure = revision([items, snapshot.overrides, snapshot.activeIds, base, local.annict, [...local.editorial], [...local.autoLinks]]);
   const prior = previous.get('projection', 'all');
@@ -86,23 +112,20 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
     const map = local.ratingMap;
     source('rating-map', map.at, map.rows.length, revision(map.rows), map);
   }
-  source('projection', checkedAt, items.length, structure, { warnings: local.catalogWarnings, rawRevision: local.rawRevision });
+  source('projection', checkedAt, items.length, structure, { warnings: local.catalogWarnings, rawRevision: local.rawRevision, baseSeriesCount });
   for (const row of db.prepare("SELECT scope FROM sync_state WHERE source='editorial'").all()) {
     if (!local.editorial.has(String(row.scope))) throw new Error('缺少上次导入的人工核实文件，已停止导入。');
   }
   for (const [name, digest] of local.editorial) source('editorial', checkedAt, 1, digest, undefined, name);
   for (const row of db.prepare("SELECT scope FROM sync_state WHERE source='streaming'").all()) {
-    if (!local.streamingSeasons.has(String(row.scope))) {
+    if (!local.streaming.has(String(row.scope))) {
       db.prepare("DELETE FROM sync_state WHERE source='streaming' AND scope=?").run(row.scope);
     }
   }
-  for (const season of local.streamingSeasons) {
-    const at = local.streamingFetchedAt.get(season) ?? null;
-    const records = local.streamingRecords.filter(row => row.season === season);
-    const page = local.streamingPages.get(season) ?? [];
+  for (const [season, { fetchedAt, records, page }] of local.streaming) {
     const old = previous.get('streaming', season)?.context_json;
     if (old && page.length && streamingPageShrank(JSON.parse(String(old)), page)) throw new Error('官方网络排期异常减少。');
-    source('streaming', at, records.length, revision(records), page, season);
+    source('streaming', fetchedAt, records.length, revision(records), page, season);
   }
 
   db.exec("DELETE FROM review_issues WHERE source IN ('annict','catalog')");

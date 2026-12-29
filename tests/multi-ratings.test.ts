@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { expireFilmarks, retainUnavailableRatings, summarizeRatings, validProviderRating, validRatingSummary, type ProviderRating } from '../shared/scores.js';
+import { expireRatings, retainUnavailableRatings, summarizeRatings, validProviderRating, validRatingSummary, type ProviderRating } from '../shared/scores.js';
 
 const source = (provider: ProviderRating['provider'], score: number | null, maxScore: ProviderRating['maxScore'], votes: number | null = null): ProviderRating => ({ provider, score, maxScore, votes, url: null, fetchedAt: '2026-10-31T00:00:00Z', status: score === null ? 'unrated' : 'ready' });
 describe('跨站评分摘要', () => {
+  it('归档只在截止前回退，到期重算其他来源，同时间的在线分不受影响', () => {
+    const online = { ...source('bangumi', 8, 10, 120), url: 'https://bgm.tv/subject/1' };
+    const archiveUntil = Date.parse(online.fetchedAt!) + 14 * 86_400_000;
+    const archive = { ...online, archiveUntil };
+    const missing = summarizeRatings([{ ...online, score: null, votes: null, status: 'unavailable', fetchedAt: null }]);
+    const previous = summarizeRatings([archive]);
+    const fallback = retainUnavailableRatings(missing, previous, archiveUntil - 1);
+    expect(fallback.score).toBe(8);
+    expect(retainUnavailableRatings(missing, fallback, archiveUntil)).toBe(missing);
+    expect(retainUnavailableRatings(missing, summarizeRatings([online]), archiveUntil).score).toBe(8);
+    const mal = source('mal', 7, 10);
+    const expired = expireRatings(summarizeRatings([archive, mal]), archiveUntil);
+    expect(expired).toMatchObject({ score: 7, count: 1, sources: [{ score: null, votes: null, fetchedAt: null }, mal] });
+    expect(validRatingSummary(expired)).toBe(true);
+    expect(validProviderRating({ ...mal, archiveUntil })).toBe(false);
+    expect(validProviderRating({ ...archive, archiveUntil: 'tomorrow' })).toBe(false);
+  });
   it('Filmarks 七天截止后不回填旧分，已过期标记也阻止浏览器用更旧的缓存复活分数', () => {
     const now = Date.parse('2026-11-07T00:00:00Z');
     const film = { ...source('filmarks', 4, 5, 45), url: 'https://filmarks.com/animes/1/2' };
@@ -13,7 +30,7 @@ describe('跨站评分摘要', () => {
     expect(expired).toMatchObject({ score: null, count: 0, sources: [{ expired: true, score: null, votes: null }] });
     expect(validRatingSummary(expired)).toBe(true);
     expect(retainUnavailableRatings(expired, previous, now - 1)).toBe(expired);
-    expect(expireFilmarks(summarizeRatings([{ ...film, fetchedAt: null }]), now).count).toBe(0);
+    expect(expireRatings(summarizeRatings([{ ...film, fetchedAt: null }]), now).count).toBe(0);
     expect(validProviderRating({ ...film, expired: true })).toBe(false);
   });
   it('历史评分在原始期限内可回退，禁止其它来源或无效期限扩大有效期', () => {

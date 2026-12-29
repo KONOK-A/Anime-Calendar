@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, type Ref } from 'vue';
 import { useAppState } from '../state';
 import { useCoverRenderer } from './renderer';
 
@@ -12,8 +12,11 @@ export function useCoverLight(
   const { enabled, whenReady, submit, fail } = useCoverRenderer();
   const focused = ref(document.hasFocus());
   const detail = variant === 'detail';
-  const layer = ref<HTMLDivElement>(), lit = ref(false);
-  const shade = ref<HTMLCanvasElement>(), sun = ref<HTMLCanvasElement>(), coating = ref<HTMLCanvasElement>();
+  const lit = ref(false);
+  const layer = useTemplateRef<HTMLDivElement>('layer');
+  const shade = useTemplateRef<HTMLCanvasElement>('shade');
+  const sun = useTemplateRef<HTMLCanvasElement>('sun');
+  const coating = useTemplateRef<HTMLCanvasElement>('coating');
   const cover = shallowRef<Photo>(), wash = shallowRef<Photo>();
   const image = computed(() => wash.value ?? cover.value);
   const running = computed(() => active.value && focused.value);
@@ -139,5 +142,5 @@ export function useCoverLight(
       cancel?.();
     });
   }, { flush: 'post' });
-  return { enabled, layer, shade, sun, coating, lit, running, onImageEvent };
+  return { enabled, lit, running, onImageEvent };
 }

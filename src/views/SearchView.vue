@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { formatLabel } from '../../shared/work-format';
-import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
+import { SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import DiscoveryFilters from '../components/DiscoveryFilters.vue';
 import WatchSelect from '../watchlist/WatchSelect.vue';
 import DiscoveryOptions from '../components/DiscoveryOptions.vue';
-import { useFormatNotice, searchFilters, positions, setChoice, filterBadges, hasFilters, type SearchCriteria } from '../discovery';
-import { discoveryParams, MAX_CREDIT_SELECTION, staffRoles, type DiscoveryQuery, type Suggestion } from '../../shared/discovery';
+import { useFormatNotice, positions, setChoice, filterBadges, hasFilters, type SearchCriteria } from '../discovery';
+import { MAX_CREDIT_SELECTION, staffRoles, type Suggestion } from '../../shared/discovery';
+import { useSearchResults } from '../useSearchResults';
 import { seasonLabel } from '../../shared/schedule';
 import CompactPagination from '../components/CompactPagination.vue';
 import Icon from '../components/Icon.vue';
@@ -23,50 +24,48 @@ const saved = computed(() => new Set(state.favorites.value));
 const results = ref<HTMLOListElement>();
 const photos = ref(new Set<string>());
 const paging = ref<HTMLElement>();
-const searching = ref(false), error = ref(''), retry = ref(0);
 const query = computed({
   get: () => search.query,
   set: value => { search.query = value; search.page = 1; },
 });
 const term = computed(() => query.value.trim());
 const starters = ['奇幻', '恋爱', '校园', '推理', '日常', '治愈'] as const;
-search.criteria ??= {};
-const criteria = computed(() => search.criteria!);
-const selected = computed(() => criteria.value.selected ?? []);
-const staff = computed(() => selected.value.find(item => item.kind === 'staff'));
-const actors = computed(() => selected.value.filter(item => item.kind === 'actor'));
 const more = ref(0), kind = ref<Suggestion['kind']>();
-const namesVisible = ref<boolean>();
-function expand(n: number, type?: Suggestion['kind']) {
+const active = ref(-1), namesVisible = ref<boolean>();
+function setChoicePage(n: number, type?: Suggestion['kind']) {
   more.value = n;
   kind.value = type;
+}
+function expand(n: number, type?: Suggestion['kind']) {
+  setChoicePage(n, type);
   input.value?.focus({ preventScroll: true });
 }
 watch(term, () => {
-  more.value = 0;
-  kind.value = undefined;
+  setChoicePage(0);
   if (!mobile.value) filtersOpen.value = false;
 });
-const requestQuery = computed<DiscoveryQuery>(() => ({
-  timezone: state.timezone.value,
-  q: normalizeSearchTitle(term.value) ? term.value : '', filters: searchFilters(criteria.value), sort: criteria.value.sort, more: more.value, kind: kind.value,
-}));
+const { criteria, filters, hasQuery, key, lastMatch, result, pages, page, searching, error, retry } =
+  useSearchResults(term, more, kind, () => {
+    active.value = -1;
+    namesVisible.value = undefined;
+  });
+const selected = computed(() => criteria.value.selected ?? []);
+const staff = computed(() => selected.value.find(item => item.kind === 'staff'));
+const actors = computed(() => selected.value.filter(item => item.kind === 'actor'));
 function resetCriteria() {
   search.criteria = {};
   allShown.value = false;
   search.page = 1;
 }
-const hasQuery = computed(() => Boolean(normalizeSearchTitle(term.value) || hasFilters(criteria.value)));
 const badges = computed(() => filterBadges(criteria.value));
 const allShown = ref(false);
-const combination = computed(() => {
-  const f = requestQuery.value.filters;
-  return [
-    (f.actors?.length ?? 0) > 1 && '共同出演',
-    (f.studios?.length ?? 0) > 1 && '任一制作方',
-    (f.includeTags?.length ?? 0) > 1 && '同时包含所选题材',
-  ].filter(Boolean).join(' · ');
-});
+const multipleStudios = computed(() => (filters.value.studios?.length ?? 0) > 1);
+const multipleTags = computed(() => (filters.value.includeTags?.length ?? 0) > 1);
+const combination = computed(() => [
+  actors.value.length > 1 && '共同出演',
+  multipleStudios.value && '任一制作方',
+  multipleTags.value && '同时包含所选题材',
+].filter(Boolean).join(' · '));
 const filterButton = ref<HTMLButtonElement>();
 const phoneLayout = matchMedia('(max-width:767px)');
 const filtersOpen = ref(false), mobile = ref(phoneLayout.matches);
@@ -85,9 +84,9 @@ function closeFilters() {
   void nextTick(() => filterButton.value?.focus({ preventScroll: true }));
 }
 const { notice: formatNotice, update: notifyFormat } = useFormatNotice();
-function applyFilters(filters: SearchCriteria) {
-  notifyFormat(filters.type === 'movie' && !!(criteria.value.airing || criteria.value.episodes));
-  search.criteria = filters;
+function applyFilters(next: SearchCriteria) {
+  notifyFormat(next.type === 'movie' && !!(criteria.value.airing || criteria.value.episodes));
+  search.criteria = next;
   search.page = 1;
 }
 function removeBadge(index: number) {
@@ -107,17 +106,10 @@ const emptyHint = computed(() => {
   if (actors.value.length > 1) return criteria.value.mainOnly
     ? '所选声优需共同出演，且都为主角配音。' : '所选声优需共同出演，试试减少一位声优。';
   if (actors.value.length && criteria.value.mainOnly) return '取消「仅主角」也能查找配角。';
-  if ((requestQuery.value.filters.studios?.length ?? 0) > 1) return '任一制作方参与即可，试试放宽其他条件。';
-  if ((requestQuery.value.filters.includeTags?.length ?? 0) > 1) return '作品需同时包含所选题材，试试减少一项。';
+  if (multipleStudios.value) return '任一制作方参与即可，试试放宽其他条件。';
+  if (multipleTags.value) return '作品需同时包含所选题材，试试减少一项。';
   return badges.value.length ? '试试减少筛选条件。' : '试试更短的关键词或日文原名。';
 });
-const key = computed(() => discoveryParams(requestQuery.value).toString() +
-  (criteria.value.hideSaved ? '|' + state.favorites.value.join(',') : ''));
-const lastMatch = computed(() => {
-  const last = state.lastCatalogSearch.value;
-  return last?.key === key.value ? last : undefined;
-});
-const result = computed(() => lastMatch.value?.requestedPage === search.page ? lastMatch.value.result : undefined);
 const noWorks = computed(() => result.value?.total === 0 && !more.value && !searching.value && !error.value
   && (!!result.value.titleTotal || !result.value.suggestions.length));
 const shown = computed(() => allShown.value || noWorks.value ? badges.value : badges.value.slice(0, mobile.value ? 2 : 4));
@@ -126,7 +118,7 @@ const recovery = computed(() => {
   if (unmatchedTerm.value && badges.value.length) return { label: '清空关键词', run: clearSearch };
   if (actors.value.length && criteria.value.mainOnly) return { label: '取消仅主角', run: toggleMainRole };
   // Removing one member of an OR group would only narrow the results.
-  if ((requestQuery.value.filters.studios?.length ?? 0) > 1) {
+  if (multipleStudios.value) {
     return { label: '取消制作方限制', run: () => { criteria.value.selected = selected.value.filter(item => item.kind !== 'studio'); } };
   }
   // Hidden favorites have a separate empty state, only when public hits exist.
@@ -138,8 +130,6 @@ function resumeSearch() {
   search.page = 1;
   input.value?.focus({ preventScroll: true });
 }
-const pages = computed(() => Math.max(1, Math.ceil((lastMatch.value?.result.total ?? 0) / SEARCH_PAGE_SIZE)));
-const page = computed(() => result.value?.page ?? search.page);
 const missingFacts = computed(() => {
   const { missingScore, missingEpisodes } = result.value ?? {};
   return [missingScore && `${missingScore} 部作品暂无评分`, missingEpisodes && `${missingEpisodes} 部作品暂无集数`]
@@ -177,7 +167,6 @@ if (restoreTop && !result.value) {
     user.abort();
   }, { flush: 'post' });
 }
-const active = ref(-1);
 // After narrowing the catalog, a title match takes priority over global names.
 // Arrow keys and the disclosure still reach the same candidates.
 const preferWorks = computed(() => !!result.value?.titleTotal && hasFilters(criteria.value));
@@ -186,6 +175,11 @@ const options = computed(() => {
   if (filtersOpen.value || (!more.value && !visible)) return [];
   const names = result.value?.suggestions ?? [];
   return mobile.value && result.value?.total && !more.value && !namesVisible.value ? names.slice(0, 1) : names;
+});
+// Revalidation can reorder or remove a keyboard choice from the cached results.
+watch(options, (items, previous) => {
+  const choice = previous[active.value];
+  if (choice) active.value = items.findIndex(item => item.kind === choice.kind && item.id === choice.id);
 });
 const moreNames = computed(() => !!result.value?.hasMore || options.value.length < (result.value?.suggestions.length ?? 0));
 const canLookUp = computed(() => result.value?.available && page.value === 1 && !filtersOpen.value
@@ -204,11 +198,11 @@ function handleKey(event: KeyboardEvent) {
   if (event.isComposing) return;
   if (event.key === 'Escape' && more.value) { event.preventDefault(); expand(0); return; }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') namesVisible.value = true;
-  if (!options.value.length) return;
-  const count = options.value.length;
+  const count = options.value.length, choice = options.value[active.value];
+  if (!count) return;
   if (event.key === 'ArrowDown') active.value = (active.value + 1) % count;
   else if (event.key === 'ArrowUp') active.value = active.value <= 0 ? count - 1 : active.value - 1;
-  else if (event.key === 'Enter' && active.value >= 0) select(options.value[active.value]!);
+  else if (event.key === 'Enter' && choice) select(choice);
   else if (event.key === 'Escape') { active.value = -1; namesVisible.value = false; }
   else return;
   event.preventDefault();
@@ -230,29 +224,6 @@ watch([results, result], ([list, data], _, cleanup) => {
   cleanup(() => { window.clearTimeout(timer); observer.disconnect(); });
 }, { flush: 'post' });
 
-watch([term, key, () => search.page, () => state.status.value?.sources.catalog.fetchedAt, retry], ([value, queryKey, requestedPage], [previousTerm], cleanup) => {
-  error.value = '';
-  active.value = -1;
-  namesVisible.value = undefined;
-  searching.value = hasQuery.value;
-  if (!searching.value) return;
-  const controller = new AbortController();
-  const current = () => !controller.signal.aborted && key.value === queryKey && search.page === requestedPage;
-  async function request() {
-    try {
-      const data = await state.searchDiscovery({ ...requestQuery.value, page: requestedPage }, controller.signal, criteria.value.hideSaved);
-      if (current()) state.lastCatalogSearch.value = { key: queryKey, requestedPage, result: data };
-    } catch {
-      if (current()) error.value = '搜索失败，请稍后再试';
-    } finally {
-      if (current()) searching.value = false;
-    }
-  }
-  const timer = value && previousTerm !== undefined && value !== previousTerm ? window.setTimeout(request, 180) : undefined;
-  cleanup(() => { window.clearTimeout(timer); controller.abort(); });
-  if (timer === undefined) void request();
-}, { immediate: true });
-
 function layoutChanged() {
   if (filtersOpen.value) closeFilters();
   mobile.value = phoneLayout.matches;
@@ -268,14 +239,13 @@ function clearSearch() {
   input.value?.focus({ preventScroll: true });
 }
 function retrySearch() {
-  retry.value++;
+  retry();
   input.value?.focus({ preventScroll: true });
 }
 function changePage(value: number, fromBottom = false) {
   // Only the first work page includes name suggestions.
   const reposition = fromBottom || !!more.value;
-  more.value = 0;
-  kind.value = undefined;
+  setChoicePage(0);
   search.page = value;
   if (reposition) void nextTick(() => {
     paging.value?.focus({ preventScroll: true });

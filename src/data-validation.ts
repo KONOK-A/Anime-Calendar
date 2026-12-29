@@ -2,7 +2,7 @@ import { isMedia } from '../shared/work-format';
 import { acceptsFilmarksPage, parseFilmarksUrl } from '../shared/filmarks';
 import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView } from '../shared/types';
 import { STREAMING_ACCESS_POLICY } from '../shared/airing-policy';
-import { ratingProviders, type CardRating, type RatingProvider } from '../shared/scores';
+import { ratingProviders, validArchiveUntil, type CardRating, type RatingProvider } from '../shared/scores';
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -61,5 +61,5 @@ export function isAnimeDetail(value: unknown): value is AnimeDetail {
   if (detail.detailFetchFailed !== undefined && typeof detail.detailFetchFailed !== 'boolean') return false;
   const variants = detail.imageVariants;
   if (variants !== undefined && (!record(variants) || !['thumb', 'card', 'hero'].every(key => variants[key] === null || typeof variants[key] === 'string'))) return false;
-  return typeof detail.summary === 'string' && (detail.image === null || typeof detail.image === 'string') && (detail.episodes === null || typeof detail.episodes === 'number') && strings(detail.tags) && Array.isArray(detail.staff) && detail.staff.every(item => record(item) && typeof item.role === 'string' && strings(item.names)) && instant(detail.detailFetchedAt) && (detail.detailError === null || typeof detail.detailError === 'string') && (detail.rating === null || record(detail.rating) && typeof detail.rating.score === 'number' && typeof detail.rating.total === 'number');
+  return typeof detail.summary === 'string' && (detail.image === null || typeof detail.image === 'string') && (detail.episodes === null || typeof detail.episodes === 'number') && strings(detail.tags) && Array.isArray(detail.staff) && detail.staff.every(item => record(item) && typeof item.role === 'string' && strings(item.names)) && instant(detail.detailFetchedAt) && (detail.detailError === null || typeof detail.detailError === 'string') && (detail.rating === null || record(detail.rating) && validArchiveUntil(detail.rating.archiveUntil) && typeof detail.rating.score === 'number' && typeof detail.rating.total === 'number');
 }

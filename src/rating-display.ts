@@ -1,13 +1,14 @@
 import type { AnimeRating } from '../shared/types';
-import { ratingProviders, singleRatingProvider, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores';
+import { archiveExpired, ratingProviders, singleRatingProvider, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores';
 
 export interface RatingSourceRow extends ProviderRating { name: string; scoreLabel: string; votesLabel: string; note: string }
 
-export function resolveRatingSummary(override: RatingSummary | null | undefined, live: RatingSummary | null | undefined, rating: AnimeRating | null | undefined, url: string, fetchedAt: string | null | undefined): RatingSummary | null {
+export function resolveRatingSummary(override: RatingSummary | null | undefined, live: RatingSummary | null | undefined, rating: AnimeRating | null | undefined, url: string, fetchedAt: string | null | undefined, now = Date.now()): RatingSummary | null {
   if (override !== undefined) return override;
   if (live && (!live.revalidating || live.count)) return live;
-  if (!rating || !Number.isFinite(rating.score) || rating.score <= 0 || rating.score > 10) return live ?? null;
-  const source: ProviderRating = { provider: 'bangumi', score: rating.score, maxScore: 10, votes: rating.total, url, fetchedAt: fetchedAt ?? null, status: 'ready' };
+  if (!rating || archiveExpired(rating, now) || !Number.isFinite(rating.score) || rating.score <= 0 || rating.score > 10) return live ?? null;
+  const source: ProviderRating = { provider: 'bangumi', score: rating.score, maxScore: 10, votes: rating.total, url, fetchedAt: fetchedAt ?? null, status: 'ready',
+    ...(rating.archiveUntil && { archiveUntil: rating.archiveUntil }) };
   // The detail may arrive before a queued multi-site confirmation. Never override an explicit "unrated".
   const pending = live?.sources.find(row => row.provider === 'bangumi' && row.url === url && row.status === 'unavailable');
   if (live && !pending) return live;

@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createRenderer, ref } from 'vue';
 import { exportBackup, FAVORITES_KEY } from '../src/favorites';
+import { createAppState } from '../src/state';
 import { useWatchLibrary } from '../src/watchlist/library';
 import { defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, updateWatchRecord } from '../src/watchlist/model';
 import * as store from '../src/watchlist/store';
@@ -11,6 +12,15 @@ const records = [updateWatchRecord(defaultWatchRecord('bgm:2'), { watched: 3 }, 
 function file(version: number) {
   const text = version === 1 ? exportBackup(ids, at) : exportWatchBackup(ids, { ...emptyWatchSnapshot(), records }, at);
   return new File([text], 'backup.json');
+}
+
+function mount<T>(create: () => T): T {
+  const renderer = createRenderer({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
+  let state!: T;
+  const app = renderer.createApp({ setup() { state = create(); return () => null; } });
+  app.mount({});
+  onTestFinished(() => { app.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  return state;
 }
 
 function setup(singleWork = (_id: string): boolean | undefined => false) {
@@ -35,14 +45,7 @@ function setup(singleWork = (_id: string): boolean | undefined => false) {
   const favorites = ref(['bd:stale']);
   const getItem = vi.fn<() => string | null>(() => '["bgm:1"]'), setItem = vi.fn(), notify = vi.fn();
   const lock = vi.fn(async (work: () => void | Promise<void>) => { await work(); });
-  const renderer = createRenderer({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
-  let library!: ReturnType<typeof useWatchLibrary>;
-  const app = renderer.createApp({ setup() {
-    library = useWatchLibrary({ favorites, storage: { getItem, setItem }, notify, lock, singleWork });
-    return () => null;
-  } });
-  app.mount({});
-  onTestFinished(() => { app.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const library = mount(() => useWatchLibrary({ favorites, storage: { getItem, setItem }, notify, lock, singleWork }));
   return { library, favorites, getItem, setItem, notify, mutate, lock, record };
 }
 
@@ -128,4 +131,63 @@ it('原键不存在时可以导入，第二阶段写入失败后重试不重复�
   expect(await library.applyWatchBackup(preview!)).toBe(true);
   expect(library.watchlist.value.records).toEqual(records);
   expect(setItem).toHaveBeenLastCalledWith(FAVORITES_KEY, JSON.stringify(ids));
+});
+
+it('等待记录写入期间，其他标签页增删的收藏仍然生效', async () => {
+  const { library, favorites, getItem, setItem, mutate } = setup();
+  getItem.mockReturnValue('["bd:removed"]');
+  const preview = await library.previewWatchBackup(file(2));
+  const result = library.applyWatchBackup(preview!);
+  expect(mutate).toHaveBeenCalledOnce();
+  getItem.mockReturnValue('["bd:added"]');
+  expect(await result).toBe(true);
+  expect(setItem).toHaveBeenCalledWith(FAVORITES_KEY, '["bd:added","bgm:1","bgm:2"]');
+  expect(favorites.value).toEqual(['bd:added', ...ids]);
+});
+
+it('记录写入后收藏损坏时提示部分导入，恢复后仍可用原预览采用备份', async () => {
+  const { library, getItem, setItem, notify } = setup();
+  await library.incrementWatch('bgm:2');
+  const preview = await library.previewWatchBackup(file(2));
+  expect(preview?.conflicts).toBe(1);
+  const result = library.applyWatchBackup(preview!, 'backup');
+  getItem.mockReturnValue('{bad');
+  expect(await result).toBe(false);
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('记录和清单已导入，但追番列表保存失败'), 'error');
+  expect(setItem).not.toHaveBeenCalled();
+  expect(library.watchlist.value.records).toEqual(records);
+  getItem.mockReturnValue(null);
+  expect(await library.applyWatchBackup(preview!, 'backup')).toBe(true);
+  expect(setItem).toHaveBeenCalledWith(FAVORITES_KEY, JSON.stringify(ids));
+});
+
+it.each(['清除', '修改'])('预览后本机冲突记录已%s，采用备份时中止导入', async action => {
+  const { library, setItem, notify } = setup();
+  await library.incrementWatch('bgm:2');
+  const preview = await library.previewWatchBackup(file(2));
+  expect(preview?.conflicts).toBe(1);
+  if (action === '清除') await library.clearWatchRecord('bgm:2');
+  else await library.incrementWatch('bgm:2');
+  const before = library.watchlist.value.records;
+  expect(await library.applyWatchBackup(preview!, 'backup')).toBe(false);
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('预览后本机记录已改变'), 'error');
+  expect(setItem).not.toHaveBeenCalled();
+  expect(library.watchlist.value.records).toEqual(before);
+});
+
+it('仅导出追番列表时读取最新收藏，存储损坏时拒绝下载', async () => {
+  const getItem = vi.fn((key: string) => key === FAVORITES_KEY ? '["bd:stale"]' : null);
+  const click = vi.fn(), url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+  vi.stubGlobal('window', { localStorage: { getItem }, sessionStorage: { getItem }, location: { hash: '#/weekly' }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal('document', { documentElement: { dataset: {} }, querySelector: () => null, createElement: () => ({ click }) });
+  const state = mount(createAppState);
+  expect(state.favorites.value).toEqual(['bd:stale']);
+  getItem.mockReturnValue('["bd:latest"]');
+  state.downloadFavorites();
+  expect(click).toHaveBeenCalledOnce();
+  expect.soft(JSON.parse(await (url.mock.calls[0][0] as Blob).text())).toMatchObject({ version: 1, favorites: ['bd:latest'] });
+  getItem.mockReturnValue('{bad');
+  state.downloadFavorites();
+  expect.soft(click).toHaveBeenCalledOnce();
+  expect(state.notice.value).toMatchObject({ kind: 'error', text: expect.stringContaining('追番列表读取失败') });
 });

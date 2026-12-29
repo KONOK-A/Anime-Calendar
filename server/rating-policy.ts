@@ -1,8 +1,11 @@
 import { validRating } from '../shared/ratings.js';
-import type { AnimeRating } from '../shared/types.js';
+import type { AnimeDetail, AnimeRating } from '../shared/types.js';
 import { ARCHIVE_RATING_AGE } from './archive.js';
 import { calendarDay } from './catalog-supplement.js';
 import { instant } from './normalize.js';
+
+export type RatingDetail = Pick<AnimeDetail, 'rating' | 'detailFetchedAt' | 'detailError' | 'detailFetchFailed' | 'revalidating'>;
+export const failedDetail = (detail: RatingDetail) => detail.detailFetchFailed ?? !!detail.detailError;
 
 export function ratingTime(value: string) {
   return calendarDay(value.slice(0, 10)) && instant(value) ? Date.parse(value) : NaN;

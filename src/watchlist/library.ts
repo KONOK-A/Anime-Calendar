@@ -1,5 +1,5 @@
 import { onUnmounted, ref, shallowRef, type Ref } from 'vue';
-import { readFavorites, saveFavorites } from '../favorites';
+import { exportBackup, readFavorites, saveFavorites } from '../favorites';
 import { defaultWatchRecord, emptyWatchSnapshot, exportWatchBackup, mergeWatchBackup, parseWatchBackup, updateWatchRecord, type ParsedWatchBackup, type WatchConflictPolicy, type WatchList, type WatchRecord, type WatchRecordPatch, type WatchSnapshot, type WatchTitle } from './model';
 import { createWatchStore, type RecordChange } from './store';
 
@@ -24,6 +24,18 @@ interface LibraryOptions {
 const maxBackupBytes = 64 * 1024 * 1024;
 const nameKey = (value: string) => value.trim().normalize('NFKC').toLocaleLowerCase('zh-CN');
 const stamp = () => new Date().toISOString();
+
+function downloadBackup(json: string, filename: string) {
+  const backup = new Blob([json], { type: 'application/json' });
+  if (backup.size > maxBackupBytes) throw new Error('完整备份超过 64 MB，可以先只导出追番列表');
+  const anchor = document.createElement('a');
+  const url = URL.createObjectURL(backup);
+  try {
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
 
 export function useWatchLibrary(options: LibraryOptions) {
   const { favorites, storage, lock, notify } = options;
@@ -250,9 +262,14 @@ export function useWatchLibrary(options: LibraryOptions) {
     }, 120);
   }
 
-  function mergeImportedFavorites(incoming: string[]) {
+  function currentFavoriteIds() {
     const { ids, error } = readFavorites(storage);
     if (error) throw new Error(error);
+    return ids;
+  }
+
+  function mergeImportedFavorites(incoming: string[]) {
+    const ids = currentFavoriteIds();
     const next = [...new Set([...ids, ...incoming])];
     if (next.length > 30_000) throw new Error('导入后追番数量超出上限');
     return { next, addedFavorites: next.length - ids.length };
@@ -278,13 +295,17 @@ export function useWatchLibrary(options: LibraryOptions) {
     let recordsSaved = false;
     try {
       await lock(async () => {
-        const { next } = mergeImportedFavorites(backup.favorites);
         if (backup.version === 2) {
+          // Validate before committing records. Without Web Locks the list may change while IndexedDB writes.
+          mergeImportedFavorites(backup.favorites);
           publish(await store.mutate(snapshot => {
             const merged = mergeWatchBackup(snapshot, backup.snapshot, policy);
             if (policy === 'backup') {
               const preview = new Map(backup.conflictingRecords.map(row => [row.id, row]));
-              if (merged.conflictingRecords.some(row => JSON.stringify(row) !== JSON.stringify(preview.get(row.id)))) {
+              // A retry can already match the backup. A deleted conflict must not be added back.
+              const localIds = new Set(snapshot.records.map(row => row.id));
+              if (backup.conflictingRecords.some(row => !localIds.has(row.id)) ||
+                  merged.conflictingRecords.some(row => JSON.stringify(row) !== JSON.stringify(preview.get(row.id)))) {
                 throw new Error('预览后本机记录已改变，请重新选择备份文件');
               }
             }
@@ -292,6 +313,7 @@ export function useWatchLibrary(options: LibraryOptions) {
           }));
           recordsSaved = true;
         }
+        const { next } = mergeImportedFavorites(backup.favorites);
         const saved = saveFavorites(storage, next);
         if (!saved.saved) throw new Error(saved.error);
         favorites.value = next;
@@ -304,22 +326,21 @@ export function useWatchLibrary(options: LibraryOptions) {
     }
   }
 
+  function downloadFavorites() {
+    try {
+      const at = stamp();
+      downloadBackup(exportBackup(currentFavoriteIds(), at), `anime-calendar-${at.slice(0, 10)}.json`);
+    } catch (error) { notify(error instanceof Error ? error.message : '备份导出失败', 'error'); }
+  }
+
   async function downloadWatchBackup() {
     try {
       await ensureWatchLibrary();
       const snapshot = await store.read(), at = stamp();
-      const ids = readFavorites(storage);
-      if (ids.error) throw new Error(ids.error);
-      const retained = new Set([...ids.ids, ...snapshot.records.map(row => row.id), ...snapshot.memberships.map(row => row.animeId)]);
+      const ids = currentFavoriteIds();
+      const retained = new Set([...ids, ...snapshot.records.map(row => row.id), ...snapshot.memberships.map(row => row.animeId)]);
       const exported = { ...snapshot, titles: snapshot.titles.filter(title => retained.has(title.id)) };
-      const backup = new Blob([exportWatchBackup(ids.ids, exported, at)], { type: 'application/json' });
-      if (backup.size > maxBackupBytes) throw new Error('完整备份超过 64 MB，可以先只导出追番列表');
-      const url = URL.createObjectURL(backup);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `anime-calendar-watchlist-${at.slice(0, 10)}.json`;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBackup(exportWatchBackup(ids, exported, at), `anime-calendar-watchlist-${at.slice(0, 10)}.json`);
     } catch (error) { notify(error instanceof Error ? error.message : '备份导出失败', 'error'); }
   }
 
@@ -334,6 +355,6 @@ export function useWatchLibrary(options: LibraryOptions) {
   return {
     watchlist, watchReady, watchStorageError, watchEditor, ensureWatchLibrary, rememberWatchTitles, openWatchEditor,
     mutateWatchlist: mutate, updateWatchRecords, incrementWatch, saveWatchRecord, saveWatchList, deleteWatchList, addWatchListMembers,
-    removeWatchListMembers, clearWatchRecord, previewWatchBackup, applyWatchBackup, downloadWatchBackup,
+    removeWatchListMembers, clearWatchRecord, previewWatchBackup, applyWatchBackup, downloadFavorites, downloadWatchBackup,
   };
 }

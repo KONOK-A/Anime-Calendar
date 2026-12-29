@@ -4,7 +4,7 @@ import { isEligibleNetwork, isMemberAdvance } from './airing-policy.js';
 
 const DAY = 86_400_000;
 const offsets: Record<Timezone, number> = { 'Asia/Shanghai': 8, 'Asia/Tokyo': 9 };
-export function effectiveActiveIds(snapshot: CatalogSnapshot): Set<string> {
+export function effectiveActiveIds(snapshot: Pick<CatalogSnapshot, 'activeIds' | 'overrides'>): Set<string> {
   const active = new Set(snapshot.activeIds);
   for (const override of snapshot.overrides.active) override.active ? active.add(override.animeId) : active.delete(override.animeId);
   return active;

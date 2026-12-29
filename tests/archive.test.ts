@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { databaseName } from '../server/sqlite/database.js';
+import { importLocalCatalog } from '../server/sqlite/import.js';
 import { archiveRow, publishArchive } from '../server/archive-builder.js';
 import { ARCHIVE_FILE, ArchiveIndex, readArchive, type ArchiveData } from '../server/archive.js';
 import { AnimeService } from '../server/service.js';
@@ -48,18 +49,29 @@ afterEach(async () => {
 });
 
 describe('Bangumi 历史资料', () => {
-  it('新快照多了同名候选时已有独立发行版仍在列，新增候选待核', async () => {
+  it.each(['重启', '离线重导'])('%s时已有独立发行版仍在列，新增同名候选待核', async mode => {
     const dir = await folder();
     const first = archiveRow({ ...sample, platform: 2, infobox: '|发售日=2001年1月8日' }, publishedAt)!;
-    await publishArchive(dir, { ...snapshot(), version: 3, rows: [first] });
+    // A single withdrawal must stay below the overall catalog shrinkage guard.
+    const others = Array.from({ length: 8 }, (_, i) => ({ ...snapshot(100 + i).rows[0]!, name: '旧作' + i, cn: '' }));
+    await publishArchive(dir, { ...snapshot(), version: 3, rows: [first, ...others] });
     const { service } = await create(dir);
     expect(service.item('bgm:42')?.begin).toBe('2001-01-08');
+    await service.drain();
     const candidate = { ...first, id: 43, date: '2020-07-01' };
     await publishArchive(dir, { ...snapshot(), version: 3, digest: '2'.repeat(64),
-      publishedAt: '2026-12-16T00:00:00Z', rows: [candidate, first] });
+      publishedAt: '2026-12-16T00:00:00Z', rows: [candidate, first, ...others] });
+    if (mode === '离线重导') {
+      await importLocalCatalog(dir, join(dir, 'overrides.json'), { now: new Date('2026-12-21T01:00:00Z') });
+    }
     const { service: reopened } = await create(dir);
     expect(reopened.item('bgm:42')?.begin).toBe('2001-01-08');
     expect(reopened.item('bgm:43')).toBeUndefined();
+    const db = new DatabaseSync(join(dir, databaseName), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT source_key FROM review_issues WHERE source='archive' AND reason='same-title'").all())
+        .toEqual([{ source_key: '43' }]);
+    } finally { db.close(); }
   });
   it('同一来源包重提取后使用新版资料，缺包时可从 SQLite 读取该版本', async () => {
     const dir = await folder();

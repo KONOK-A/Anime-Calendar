@@ -92,15 +92,16 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
           }
         }
         if (complete(value) && (value.status !== 'loading' || !snapshot.value || !complete(snapshot.value)) && (!snapshot.value?.updatedAt || !value.updatedAt || Date.parse(value.updatedAt) >= Date.parse(snapshot.value.updatedAt))) {
+          const now = Date.now();
           const old = new Map(snapshot.value?.entries.map(entry => [entry.id, entry]));
           const entries = value.entries.map(entry => {
             const previous = old.get(entry.id);
             if (!previous) return entry;
             if (!entry.summary) return entry.error && !scored(entry) && scored(previous) ? { ...previous, error: entry.error } : entry;
-            const summary = retainUnavailableRatings(entry.summary, previous.summary);
+            const summary = retainUnavailableRatings(entry.summary, previous.summary, now);
             return summary === entry.summary ? entry : { ...entry, summary, fetchedAt: summary.fetchedAt };
           });
-          snapshot.value = expireSeasonRatings({ ...value, entries }, Date.now());
+          snapshot.value = expireSeasonRatings({ ...value, entries }, now);
           snapshotSignature = wanted;
           if (!subset) void cache.write('views', key, snapshot.value, null);
           settle();

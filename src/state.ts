@@ -1,19 +1,21 @@
 import { computed, inject, onUnmounted, reactive, ref, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
-import type { Anime, AnimeCredits, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, CharacterNames, Timezone } from '../shared/types';
-import { SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search';
-import { discoveryParams, type DiscoveryQuery, type DiscoveryResult, type SeasonDiscovery } from '../shared/discovery';
+import type { Anime, AnimeDetail, AppStatus, CatalogSnapshot, CatalogView, Timezone } from '../shared/types';
+import type { CatalogSearchItem } from '../shared/catalog-search';
+import { createCatalogClient, type SearchPage } from './catalog-client';
+import { createCredits } from './credits';
+import { json, RequestScope } from './requests';
 import { isRelease, watchMode } from '../shared/work-format';
 import { getAiringStatus, seasonFrom } from '../shared/schedule';
-import { exportBackup, FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
+import { FAVORITES_KEY, readFavorites, saveFavorites } from './favorites';
 import { useTheme } from './theme';
 import { useBrowseState } from './browse';
 import type { CatalogColumns, WeeklyLayout } from './presentation';
-import { DataCache, type CachedData } from './data-cache';
-import { isAnimeDetail, isCatalogView, isCurrentCatalogView, validCardRating } from './data-validation';
+import { DataCache } from './data-cache';
+import { isAnimeDetail, isCurrentCatalogView, validCardRating } from './data-validation';
 import { catalogRequests, type CatalogRequest } from './catalog-requests';
 import { createSeasonRatings, ratingItemIdentity, ratingMatchesItem } from './season-ratings';
 import { createCardRatings } from './card-ratings';
-import { expireFilmarks, retainUnavailableRatings, validRatingSummary, type CardRating, type RatingSummary } from '../shared/scores';
+import { archiveExpired, expireRatings, retainUnavailableRatings, validRatingSummary, type CardRating, type RatingSummary } from '../shared/scores';
 import { createWatchCatalog, watchReferenceEvents, watchWeekRequests } from './watchlist/catalog';
 import { useWatchLibrary } from './watchlist/library';
 import { watchTitle } from './watchlist/model';
@@ -26,15 +28,6 @@ function isAnimeRatings(value: unknown): value is AnimeRatings {
 }
 
 const storage = { getItem: (key: string) => window.localStorage.getItem(key), setItem: (key: string, value: string) => window.localStorage.setItem(key, value) };
-async function json<T>(url: string, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try { response = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }); } catch { throw new Error('连不上服务器，请稍后再试'); }
-  const value = await response.json();
-  if (!response.ok) throw Object.assign(new Error(value.error ?? `服务暂时不可用（${response.status}）`), { statusCode: response.status });
-  return value as T;
-}
-type SearchPage = DiscoveryResult & { hiddenSaved?: number };
-
 export function createAppState() {
   const catalog = ref<CatalogSnapshot | null>(null), status = ref<AppStatus | null>(null), loading = ref(true);
   const seasons = ref<CatalogView['seasons']>([]), missingIds = ref<string[]>([]), unresolvedIds = ref<string[]>([]), viewError = ref<string | null>(null);
@@ -50,10 +43,6 @@ export function createAppState() {
   const ratingSummaries = reactive(new Map<string, RatingSummary>()), ratingsLoading = reactive(new Set<string>()), ratingErrors = reactive(new Map<string, string>());
   const pendingRatings = new Map<string, { identity: string; controller: AbortController; task: Promise<void> }>(), ratingIdentities = new Map<string, string>();
   const missingDetails = new Set<string>();
-  const credits = reactive(new Map<string, AnimeCredits>()), creditsLoading = reactive(new Set<string>()), creditsErrors = reactive(new Map<string, string>());
-  const pendingCredits = new Map<string, Promise<void>>();
-  const characterNamesLoading = reactive(new Set<string>()), characterNameErrors = reactive(new Map<string, string>());
-  const pendingNames = new Map<string, Promise<void>>(), namedPages = new Map<string, number>();
   const now = ref(new Date().toISOString());
   const currentSeason = computed(() => seasonFrom(now.value));
   const cache = new DataCache(text => { if (notice.value?.kind !== 'error') notify(text); });
@@ -62,9 +51,10 @@ export function createAppState() {
   const seasonBadges = shallowReactive(new Map<string, CardRating>());
   const retryAt = new Map<string, number>();
   onUnmounted(() => seasonRatings.cancel());
-  const knownItems = shallowReactive(new Map<string, Anime>()), viewRequests = new Map<string, Promise<{ data: CatalogView; etag: string | null }>>();
-  const controllers = new Set<AbortController>();
-  const confirmations = new Set<AbortController>();
+  const knownItems = shallowReactive(new Map<string, Anime>());
+  const requestScope = new RequestScope();
+  const { fetchView, seasonDiscovery, searchDiscovery, searchCatalog } = createCatalogClient(requestScope, () => favorites.value);
+  const creditState = createCredits(requestScope, relevant);
   const cardOwners = new Map<string, number>();
   let detailId: string | undefined;
   let currentRoute = window.location.hash || '#/weekly', signature = '', viewVersion = 0, disposed = false, initialized = false;
@@ -74,8 +64,11 @@ export function createAppState() {
     if (globalThis.document?.hidden) return;
     const time = Date.now();
     now.value = new Date(time).toISOString();
+    for (const detail of details.values()) {
+      if (archiveExpired(detail.rating, time)) detail.rating = null;
+    }
     for (const [id, summary] of ratingSummaries) {
-      const current = expireFilmarks(summary, time);
+      const current = expireRatings(summary, time);
       if (current !== summary) ratingSummaries.set(id, current);
     }
     for (const [id, badge] of seasonBadges) {
@@ -89,7 +82,7 @@ export function createAppState() {
   const clock = setInterval(syncClock, 60_000);
   globalThis.document?.addEventListener?.('visibilitychange', syncClock);
   onUnmounted(() => globalThis.document?.removeEventListener?.('visibilitychange', syncClock));
-  onUnmounted(() => { disposed = true; viewVersion++; for (const controller of controllers) controller.abort(); clearInterval(clock); clearTimeout(pollTimer); });
+  onUnmounted(() => { disposed = true; viewVersion++; requestScope.dispose(); clearInterval(clock); clearTimeout(pollTimer); });
   const read = readFavorites(storage); favorites.value = read.ids;
   if (read.error) notice.value = { text: read.error, kind: 'error' };
   function syncFavorites(event: StorageEvent) {
@@ -286,36 +279,6 @@ export function createAppState() {
     }
     for (const id of mounted) if (!changedRatings.has(id)) void loadRatings(id);
   }
-  function fetchView(request: CatalogRequest, previous: CachedData<CatalogView> | undefined, force: boolean, signal?: AbortSignal) {
-    const key = `${request.scope.key}|${force ? 'force' : previous?.etag ?? ''}`;
-    const pending = signal ? undefined : viewRequests.get(key); if (pending) return pending;
-    const task = (async () => {
-      const controller = new AbortController(); controllers.add(controller);
-      const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-      const timeout = setTimeout(() => controller.abort(), 15_000);
-      try {
-        let response: Response;
-        try { response = await fetch(request.url, { headers: !force && previous?.etag ? { 'if-none-match': previous.etag } : {}, signal: requestSignal }); }
-        catch { throw new Error(controller.signal.aborted ? '加载超时，请稍后再试' : '连不上服务器，请稍后再试'); }
-        if (response.status === 304) {
-          if (previous?.data.catalog) return { data: previous.data, etag: previous.etag };
-          response = await fetch(request.url, { cache: 'reload', signal: requestSignal });
-        }
-        const value: unknown = await response.json();
-        if (!response.ok) {
-          const error = new Error((value as { error?: string }).error ?? '加载失败，请稍后再试');
-          if (isCatalogView(value)) Object.assign(error, { appStatus: value.status });
-          throw error;
-        }
-        if (!isCurrentCatalogView(value)) throw new Error('数据异常，请刷新重试');
-        const scope = value.scope, wanted = request.scope;
-        if (scope.type !== wanted.type || scope.key !== wanted.key) throw new Error('数据异常，请刷新重试');
-        return { data: value, etag: response.headers.get('etag') };
-      } finally { clearTimeout(timeout); controllers.delete(controller); }
-    })().finally(() => { if (!signal) viewRequests.delete(key); });
-    if (!signal) viewRequests.set(key, task);
-    return task;
-  }
   async function loadPage(route = currentRoute, force = false) {
     const previousRoute = currentRoute;
     detailId = undefined;
@@ -324,8 +287,7 @@ export function createAppState() {
       const version = ++viewVersion;
       if (signature !== 'watchlist') {
         signature = 'watchlist';
-        for (const controller of confirmations) controller.abort('route-changed');
-        confirmations.clear();
+        requestScope.cancelFollowUps();
       }
       loading.value = false;
       viewError.value = null;
@@ -348,13 +310,13 @@ export function createAppState() {
     const requests = catalogRequests(route, now.value, timezone.value, favorites.value), nextSignature = requests.map(request => request.scope.key).join('|');
     const version = ++viewVersion, current = () => !disposed && version === viewVersion;
     const same = signature === nextSignature; signature = nextSignature;
-    if (!same) { for (const controller of confirmations) controller.abort('route-changed'); confirmations.clear(); }
+    if (!same) requestScope.cancelFollowUps();
     const lookupIds = requests.flatMap(request => request.scope.type === 'items' ? request.scope.ids : []);
     if (route.replace(/^#/, '').startsWith('/anime/') && lookupIds[0]) {
       detailId = lookupIds[0];
       void loadDetail(detailId);
     }
-    const seeded = lookupIds.length > 0 && lookupIds.every(id => knownItems.has(id));
+    const seeded = !!catalog.value && lookupIds.length > 0 && lookupIds.every(id => knownItems.has(id));
     const seedItems = seeded ? lookupIds.map(id => knownItems.get(id)!) : [];
     if (!same && !seeded) catalog.value = null;
     if (seeded && catalog.value) catalog.value = { ...catalog.value, items: seedItems };
@@ -373,6 +335,7 @@ export function createAppState() {
         await Promise.all(requests.slice(index, index + 2).map(async (request, offset) => {
           try {
             const result = await fetchView(request, cached[index + offset], force);
+            if (!current()) return;
             results[index + offset] = result.data;
             void cache.write('views', result.data.scope.key, result.data, result.etag);
           } catch (error) { failures.push({ request, error: error as Error & { appStatus?: AppStatus } }); }
@@ -414,34 +377,6 @@ export function createAppState() {
     const data = await json<CatalogView>('/api/catalog/items?ids=', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
     if (!signal.aborted && !seasons.value.length) seasons.value = data.seasons;
   }
-  function seasonDiscovery(season: string, signal: AbortSignal) {
-    return json<SeasonDiscovery>(`/api/catalog/discovery?season=${season}`,
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
-  }
-  async function searchDiscovery(query: DiscoveryQuery, signal: AbortSignal, hideSaved = false, countOnly = false) {
-    const get = (params: DiscoveryQuery) => json<DiscoveryResult>(`/api/catalog/search?${discoveryParams(params)}`,
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
-    if (!hideSaved) return get(query);
-    // Keep private membership in the browser. Only hydrate visible, non-saved public IDs.
-    const saved = new Set(favorites.value);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { ids, ...matches } = await get({ ...query, idsOnly: true });
-      const visible = (ids ?? []).filter(id => !saved.has(id));
-      const result: SearchPage = { ...matches, total: visible.length, hiddenSaved: matches.total - visible.length };
-      result.page = Math.max(1, Math.min(query.page ?? 1, Math.ceil(result.total / SEARCH_PAGE_SIZE)));
-      const start = (result.page - 1) * SEARCH_PAGE_SIZE;
-      const pick = visible.slice(start, start + SEARCH_PAGE_SIZE);
-      if (!pick.length || countOnly) return result;
-      result.items = (await get({ ...query, pick })).items;
-      if (result.items.length === pick.length && result.items.every((item, i) => item.id === pick[i])) return result;
-      // A new publication may have landed between the two local reads.
-    }
-    throw Error('目录已变化，请重试');
-  }
-  function searchCatalog(query: string, page: number, signal: AbortSignal) {
-    const params = new URLSearchParams({ q: query, page: String(page) });
-    return json<CatalogSearchResult>(`/api/catalog/search?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
-  }
   watch([timezone, currentSeason, () => catalogRequests('#/weekly', now.value, timezone.value, [])[0]!.scope.key], (next, previous) => {
     if (!initialized) return;
     const path = currentRoute.replace(/^#/, '');
@@ -476,7 +411,7 @@ export function createAppState() {
     if (pending?.identity === identity && !pending.controller.signal.aborted && (!force || ratingsLoading.has(id))) return pending.task;
     pending?.controller.abort('rating-identity-changed');
     const stored = ratingSummaries.get(id);
-    const known = stored && expireFilmarks(stored, Date.now());
+    const known = stored && expireRatings(stored, Date.now());
     if (known && known !== stored) ratingSummaries.set(id, known);
     const card = !!cardOwners.get(id) && detailId !== id;
     const batch = card && /^#?\/season(?:\/|$)/.test(currentRoute);
@@ -487,13 +422,14 @@ export function createAppState() {
     if (ratingIdentities.get(id) !== identity) ratingSummaries.delete(id);
     if (force || !ratingSummaries.get(id)?.count) ratingsLoading.add(id);
     ratingErrors.delete(id);
-    const controller = new AbortController(), deadline = Date.now() + 180_000; controllers.add(controller);
+    const controller = requestScope.begin(), deadline = Date.now() + 180_000;
     const current = () => !disposed && !controller.signal.aborted && ratingItemIdentity(ratingItem(id)) === identity && pendingRatings.get(id)?.controller === controller;
     const apply = (value: unknown) => {
       if (!isAnimeRatings(value) || value.id !== id) throw new Error('数据异常，请刷新重试');
       if (!current()) return value;
-      const incoming = expireFilmarks(value, Date.now());
-      const data = retainUnavailableRatings(incoming, ratingSummaries.get(id));
+      const time = Date.now();
+      const incoming = expireRatings(value, time);
+      const data = retainUnavailableRatings(incoming, ratingSummaries.get(id), time);
       if (data !== incoming) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
       if (data.count || !data.revalidating && !data.sources.some(row => row.status === 'unavailable')) seasonBadges.delete(id);
@@ -511,7 +447,7 @@ export function createAppState() {
       if (cached && !ratingSummaries.has(id)) {
         const restored = { ...cached.data, revalidating: false };
         delete restored.retryAfterMs;
-        ratingSummaries.set(id, expireFilmarks(restored, Date.now()));
+        ratingSummaries.set(id, expireRatings(restored, Date.now()));
         ratingIdentities.set(id, identity);
         if (!force && ratingSummaries.get(id)?.count) ratingsLoading.delete(id);
       }
@@ -530,7 +466,7 @@ export function createAppState() {
         const due = batch ? Math.max(1000, Math.ceil((hint ?? 0) / 2500) * 2500) : hint ?? 0;
         const delay = Math.max(due, nextConfirmation - Date.now());
         if (delay >= deadline - Date.now()) break;
-        confirmations.add(controller);
+        requestScope.followUp(controller);
         if (delay) await new Promise<void>((resolve, reject) => {
           const finish = () => { controller.signal.removeEventListener('abort', abort); resolve(); };
           const timer = setTimeout(finish, delay);
@@ -546,7 +482,7 @@ export function createAppState() {
       if (current() && relevant(id) && (latest.revalidating || latest.retryAfterMs)) ratingErrors.set(id, '部分站点暂时没拿到评分，请稍后再试');
     })().catch(() => {
       if (current()) ratingErrors.set(id, '评分加载失败，请稍后再试');
-    }).finally(() => { confirmations.delete(controller); controllers.delete(controller); if (pendingRatings.get(id)?.controller === controller) { pendingRatings.delete(id); ratingsLoading.delete(id); } });
+    }).finally(() => { requestScope.release(controller); if (pendingRatings.get(id)?.controller === controller) { pendingRatings.delete(id); ratingsLoading.delete(id); } });
     pendingRatings.set(id, { identity, controller, task }); return task;
   }
   function loadDetail(id: string, force = false, withRatings = true): Promise<void> {
@@ -557,13 +493,17 @@ export function createAppState() {
     if (!force && cached && (!cached.bangumiId || !cached.detailError && !cached.revalidating && cached.detailFetchedAt && Date.now() - Date.parse(cached.detailFetchedAt) < 24 * 3_600_000)) return Promise.resolve();
     detailLoading.add(id);
     detailErrors.delete(id);
+    const showDetail = (detail: AnimeDetail) => {
+      if (archiveExpired(detail.rating, Date.now())) detail.rating = null;
+      details.set(id, detail);
+    };
     let activeController: AbortController | undefined;
     const task = (async () => {
       const stored = await cache.read('details', id, isAnimeDetail);
       if (disposed) return;
-      if (stored) details.set(id, stored.data);
+      if (stored) showDetail(stored.data);
       if (!force && stored?.data.detailFetchedAt && Date.now() - Date.parse(stored.data.detailFetchedAt) < 24 * 3_600_000) return;
-      const controller = new AbortController(); activeController = controller; controllers.add(controller);
+      const controller = requestScope.begin(); activeController = controller;
       try {
         const value: unknown = await json<unknown>(`/api/anime/${encodeURIComponent(id)}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         const data = value as AnimeDetail;
@@ -571,16 +511,16 @@ export function createAppState() {
           if (value && typeof value === 'object' && data.id === id && data.rating === undefined && isAnimeDetail({ ...data, rating: null })) { if (!disposed) details.set(id, data); return; }
           throw new Error('数据异常，请刷新重试');
         }
-        if (!disposed) details.set(id, data);
+        if (!disposed) showDetail(data);
         if (!data.detailError && !data.revalidating) void cache.write('details', id, data, null);
         if (data.revalidating === true && relevant(id)) {
-          confirmations.add(controller);
+          requestScope.followUp(controller);
           const latest: unknown = await json(`/api/anime/${encodeURIComponent(id)}?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
           if (!isAnimeDetail(latest) || latest.id !== id) throw new Error('数据异常，请刷新重试');
-          if (!disposed && !controller.signal.aborted) details.set(id, latest);
+          if (!disposed && !controller.signal.aborted) showDetail(latest);
           if (!latest.detailError && latest.revalidating !== true) void cache.write('details', id, latest, null);
         }
-      } finally { confirmations.delete(controller); controllers.delete(controller); }
+      } finally { requestScope.release(controller); }
     })().catch(error => { if (!disposed && activeController?.signal.reason !== 'route-changed') { if (error.statusCode === 404) missingDetails.add(id); detailErrors.set(id, '详情加载失败，请稍后再试'); } }).finally(() => {
       pending.delete(id); detailLoading.delete(id);
       if (!disposed && favorites.value.includes(id) && details.has(id)) rememberFavoriteItem(id);
@@ -588,56 +528,6 @@ export function createAppState() {
         && (detailId === id || withRatings && cardOwners.get(id) !== 0)) void loadRatings(id);
     });
     pending.set(id, task); return task;
-  }
-  function loadCredits(id: string, force = false): Promise<void> {
-    if (pendingCredits.has(id)) return pendingCredits.get(id)!;
-    const cached = credits.get(id);
-    if (!force && cached && !cached.revalidating && Object.values(cached.sources).every(source => !source.error && source.fetchedAt && Date.now() - Date.parse(source.fetchedAt) < 24 * 3_600_000)) return Promise.resolve();
-    creditsLoading.add(id); creditsErrors.delete(id);
-    const controller = new AbortController(); controllers.add(controller);
-    const apply = (data: AnimeCredits) => {
-      if (disposed || controller.signal.aborted) return;
-      const previous = new Map(credits.get(id)?.cast.map(character => [character.id, character]));
-      data.cast = data.cast.map(character => { const old = previous.get(character.id); return old?.originalName ? { ...character, name: old.name, originalName: old.originalName } : character; });
-      credits.set(id, data); void loadCharacterNames(id);
-    };
-    const task = (async () => {
-      const url = `/api/anime/${encodeURIComponent(id)}/credits`;
-      const data = await json<AnimeCredits>(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }); apply(data);
-      if (data.revalidating === true && relevant(id)) { confirmations.add(controller); apply(await json<AnimeCredits>(`${url}?wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })); }
-    })().catch(() => { if (!disposed && controller.signal.reason !== 'route-changed') creditsErrors.set(id, '制作与配音信息加载失败，请稍后再试'); }).finally(() => { confirmations.delete(controller); controllers.delete(controller); pendingCredits.delete(id); creditsLoading.delete(id); });
-    pendingCredits.set(id, task); return task;
-  }
-  async function loadCharacterNames(id: string, all = false): Promise<void> {
-    const current = credits.get(id); if (!current?.cast.length) return;
-    characterNameErrors.delete(id);
-    const tasks: Promise<void>[] = [], count = all ? current.cast.length : Math.min(8, current.cast.length);
-    for (let offset = 0; offset < count; offset += 8) {
-      const group = current.cast.slice(offset, offset + 8);
-      if (group.every(character => character.linked && character.originalName)) continue;
-      const ids = group.map(character => character.id).join(',');
-      const key = `${id}:${offset}:${ids}`;
-      if (Date.now() - (namedPages.get(key) ?? 0) < 24 * 3_600_000) continue;
-      const pending = pendingNames.get(key); if (pending) { tasks.push(pending); continue; }
-      characterNamesLoading.add(id);
-      const controller = new AbortController(); controllers.add(controller);
-      const apply = (result: CharacterNames) => {
-        if (disposed || controller.signal.aborted) return;
-        const names = new Map(result.names.map(name => [name.id, name]));
-        const latest = credits.get(id); if (latest) latest.cast = latest.cast.map(character => { const name = names.get(character.id); return name && (!character.originalName || !result.error) ? { ...character, name: name.name, originalName: name.originalName } : character; });
-        if (result.error) characterNameErrors.set(id, result.error); else if (result.revalidating !== true) namedPages.set(key, Date.now());
-      };
-      const task = (async () => {
-        const url = `/api/anime/${encodeURIComponent(id)}/character-names?offset=${offset}`;
-        const data = await json<CharacterNames>(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }); apply(data);
-        if (data.revalidating === true && relevant(id)) { confirmations.add(controller); apply(await json<CharacterNames>(`${url}&wait=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })); }
-      })().catch(() => { if (!disposed && controller.signal.reason !== 'route-changed') characterNameErrors.set(id, '中文角色名加载失败，请稍后再试'); }).finally(() => {
-        confirmations.delete(controller); controllers.delete(controller);
-        pendingNames.delete(key); if (![...pendingNames.keys()].some(key => key.startsWith(`${id}:`))) characterNamesLoading.delete(id);
-      });
-      pendingNames.set(key, task); tasks.push(task);
-    }
-    await Promise.all(tasks);
   }
   async function toggleFavorite(target: string | CatalogSearchItem) {
     const id = typeof target === 'string' ? target : target.id;
@@ -688,11 +578,16 @@ export function createAppState() {
     timezone.value = zone;
     try { storage.setItem('anime-calendar:timezone', zone); } catch { notify('时区已切换，但保存失败'); }
   }
-  function downloadFavorites() {
-    const blob = new Blob([exportBackup(favorites.value, new Date().toISOString())], { type: 'application/json' });
-    const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = `anime-calendar-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  return { catalog, status, seasons, searchCatalog, searchDiscovery, seasonDiscovery, loadSearchYears, lastCatalogSearch, seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, notice, favorites, timezone, weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns, details, episodeCount, singleWork, detailLoading, detailErrors, credits, creditsLoading, creditsErrors, characterNamesLoading, characterNameErrors, now, currentSeason, appearance, browse, notify, initialize, refresh, loadDetail, loadCredits, loadCharacterNames, toggleFavorite, relinkFavorite, setTimezone, downloadFavorites, ...library, watchCatalog, watchReference, pendingWatchIds, watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog };
+  return {
+    catalog, status, seasons, loading, missingIds, unresolvedIds, viewError, loadPage, retryView, initialize, refresh,
+    searchCatalog, searchDiscovery, seasonDiscovery, loadSearchYears, lastCatalogSearch,
+    seasonRatings, seasonBadges, ratingSummaries, ratingsLoading, ratingErrors, loadRatings, observeCard,
+    details, episodeCount, singleWork, detailLoading, detailErrors, loadDetail, ...creditState,
+    now, currentSeason, appearance, browse, notice, notify, timezone, setTimezone,
+    weeklyLayout, setWeeklyLayout, catalogColumns, setCatalogColumns,
+    favorites, toggleFavorite, relinkFavorite, ...library, watchCatalog, watchReference, pendingWatchIds,
+    watchNextEvents, watchReferenceLoading, watchReferenceError, retryWatchCatalog,
+  };
 }
 export type AppState = ReturnType<typeof createAppState>;
 export const appKey: InjectionKey<AppState> = Symbol('anime-calendar');
