@@ -1,13 +1,15 @@
 import { calendarDay } from './release.js';
-import { seasonFrom } from '../shared/schedule.js';
+import { dateKey, seasonFrom } from '../shared/schedule.js';
+import { isRelease } from '../shared/work-format.js';
 import type { Anime, SpecialEpisode } from '../shared/types.js';
 import type { Adaptation } from '../shared/adaptation.js';
-import { isRecord } from './normalize.js';
+import { isRecord, parseRule } from './normalize.js';
 
 export interface CatalogFact {
   adaptation?: Adaptation | null;
   edition?: Anime['edition'];
   releaseDate?: string;
+  season?: string;
   distinctRelease?: true;
   onlineFilm?: boolean;
   releaseRegion?: 'JP';
@@ -39,6 +41,11 @@ export function normalizeCatalogFacts(input: unknown) {
       if (row.edition !== 'special' && row.edition !== 'oad') throw new Error('作品形式无效');
       if (row.editionSource !== undefined) verifiedUrl(row.editionSource);
       fact.edition = row.edition;
+    }
+    if (row.season !== undefined) {
+      if (typeof row.season !== 'string' || !/^[1-9]\d{3}-[1-4]$/.test(row.season)) throw new Error('核对季度无效');
+      if (row.seasonSource !== undefined) verifiedUrl(row.seasonSource);
+      fact.season = row.season;
     }
     if (row.releaseDate !== undefined) {
       if (!calendarDay(row.releaseDate)) throw new Error('发行日期无效');
@@ -97,6 +104,23 @@ export function normalizeCatalogFacts(input: unknown) {
   return facts;
 }
 
+// Classify only after the streaming rules and any premiere corrections are final.
+// A later platform listing or a returning cour alone is not a new season.
+export function catalogSeason(item: Anime, fact?: CatalogFact): string {
+  if (isRelease(item)) return item.season;
+  if (fact?.season) return fact.season;
+  const rules = item.networkAiring?.rules;
+  if (!rules?.length || !Number.isFinite(Date.parse(item.begin)) || item.resumeDate !== undefined || item.resumeAt) return item.season;
+  const day = calendarDay(item.begin) ? item.begin : dateKey(item.begin, 'Asia/Shanghai');
+  if (!rules.some(r => r.frequency === 'once' && r.anchor && dateKey(r.anchor, 'Asia/Shanghai') === day)) return item.season;
+  const regular = rules.flatMap(r => (r.frequency === 'weekly' || r.frequency === 'daily') && r.anchor ? [r.anchor] : [])
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  if (!regular) return item.season;
+  const [year, quarter] = seasonFrom(day).split('-').map(Number);
+  const next = quarter === 4 ? `${year + 1}-1` : `${year}-${quarter + 1}`;
+  return seasonFrom(regular) === next ? next : item.season;
+}
+
 /** Keep editorial evidence server-side, separate from broadcast rules and provider identities. */
 export function applyCatalogFact(item: Anime, fact?: CatalogFact): Anime {
   if (!fact) return item;
@@ -109,6 +133,15 @@ export function applyCatalogFact(item: Anime, fact?: CatalogFact): Anime {
   if (fact.releaseDate) {
     result.begin = fact.releaseDate;
     result.season = seasonFrom(fact.releaseDate);
+    // A corrected calendar day gives no evidence for the old time of day.
+    if (!isRelease(result) && item.broadcastRule.anchor && dateKey(item.broadcastRule.anchor, 'Asia/Shanghai') !== fact.releaseDate) {
+      const end = item.broadcastRule.end;
+      result.broadcastRule = parseRule('', '', end && dateKey(end, 'Asia/Shanghai') >= fact.releaseDate ? end : '');
+      if (item.networkAiring?.rule.anchor === item.broadcastRule.anchor && item.rule.frequency === 'once') {
+        result.rule = parseRule('', '', '');
+        delete result.networkAiring;
+      }
+    }
   }
   if (fact.episodes !== undefined) result.reviewedEpisodes = fact.episodes;
   if (fact.officialSite) result.officialSite = fact.officialSite;

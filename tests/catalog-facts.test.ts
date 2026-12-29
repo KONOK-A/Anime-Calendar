@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { normalizeCatalogFacts } from '../server/catalog-facts.js';
+import { applyCatalogFact, catalogSeason, normalizeCatalogFacts } from '../server/catalog-facts.js';
+import { normalizeCatalog, parseRule } from '../server/normalize.js';
 import { AnimeService } from '../server/service.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 
@@ -40,8 +41,49 @@ describe('按作品核对的原作、集数与播放入口', () => {
     expect(service.catalog()?.items).toHaveLength(2);
   });
 
+  it('仅按首发当日的单次档和下一季首次常规档调整，忽略跨季续播、晚到平台和独立发行', () => {
+    const first = parseRule('R/2026-03-30T14:00:00Z/P0D', '', '');
+    const weekly = parseRule('R/2026-04-03T14:00:00Z/P7D', '', '');
+    const item = { ...normalizeCatalog(rawCatalog).items[0]!, begin: '2026-03-30', season: '2026-1' };
+    const airing = { ...item.networkAiring!, rule: first, rules: [first, weekly] };
+    const split = { ...item, networkAiring: airing };
+    expect(catalogSeason(split)).toBe('2026-2');
+    expect(catalogSeason(split, { season: '2026-1' })).toBe('2026-1');
+    expect(catalogSeason({ ...split, type: 'web' })).toBe('2026-2');
+    expect(catalogSeason({ ...split, resumeDate: '2026-04-03' })).toBe('2026-1');
+    expect(catalogSeason({ ...split, begin: '2026-02-02' })).toBe('2026-1');
+    expect(catalogSeason({ ...split, networkAiring: { ...airing, rules: [weekly] } })).toBe('2026-1');
+    for (const type of ['movie', 'ova'] as const) expect(catalogSeason({ ...split, type })).toBe('2026-1');
+    for (const anchor of ['2026-03-31T15:30:00Z', '2026-07-01T09:00:00Z']) {
+      const rules = [first, { ...weekly, anchor }];
+      expect(catalogSeason({ ...split, networkAiring: { ...airing, rules } })).toBe('2026-1');
+    }
+  });
+
+  it('核实季度独立于首播日期，刷新和重开后保持，独立特别篇按实际日期', async () => {
+    const facts = [{ ...fact, season: '2027-1' }, { animeId: 'bgm:2', edition: 'special', season: '2027-1', sourceUrl: fact.sourceUrl }];
+    const { service, directory } = await setup(facts);
+    const before = service.item('bgm:1')!;
+    expect(before.season).toBe('2027-1');
+    expect(Date.parse(before.begin)).toBe(Date.parse(rawCatalog.items[0]!.begin));
+    expect(service.item('bgm:2')?.season).toBe('2026-4');
+    const reopened = await setup(facts, 0, directory);
+    expect(reopened.service.item(before.id)).toMatchObject({ begin: before.begin, season: '2027-1' });
+  });
+
+  it('更正网络单次首发年份后移除同源的错误时刻，保留有独立证据的网络排期', () => {
+    const original = normalizeCatalog(rawCatalog).items[0]!;
+    const once = parseRule('', original.begin, original.begin);
+    const item = { ...original, type: 'web' as const, rule: once, broadcastRule: once,
+      networkAiring: { ...original.networkAiring!, rule: once } };
+    const corrected = applyCatalogFact(item, { releaseDate: '2027-01-07' });
+    expect(corrected).toMatchObject({ begin: '2027-01-07', season: '2027-1', rule: { anchor: null }, broadcastRule: { anchor: null, end: null } });
+    expect(corrected.networkAiring).toBeUndefined();
+    expect(applyCatalogFact(original, { releaseDate: '2026-10-18' }).networkAiring).toEqual(original.networkAiring);
+  });
+
   it('核对资料必须包含有效的发行事实', () => {
-    for (const invalid of [{ releaseDate: '2026-02-29' }, { distinctRelease: true }, { edition: 'demo' }, { specials: [{ episodeId: 0, title: 'SP' }] }]) {
+    for (const invalid of [{ season: '2027-5' }, { season: '2027-1', seasonSource: 'bad' }, { releaseDate: '2026-02-29' }, { distinctRelease: true }, { edition: 'demo' }, { specials: [{ episodeId: 0, title: 'SP' }] }]) {
       expect(() => normalizeCatalogFacts({ version: 1, facts: [{ ...fact, ...invalid }] })).toThrow();
     }
   });

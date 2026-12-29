@@ -1127,6 +1127,32 @@
       "note": "发行方确认 12 月 13 日为第 36 话最终回，U-NEXT 已上架该集。"
     },
     {
+      "animeId": "bgm:349032", "kind": "broadcast", "catalogBegin": "2021-09-12T10:00:00Z",
+      "broadcast": "R/2021-09-12T10:00:00Z/P0D", "end": "2021-09-12T10:00:00Z",
+      "sourceUrl": "https://kimetsu.com/anime/movie/?category=risshi",
+      "note": "《浅草篇》为 2021 年 9 月 12 日日本时间 19:00 播出的特别编辑版。"
+    },
+    {
+      "animeId": "bgm:349033", "kind": "broadcast", "catalogBegin": "2021-09-18T10:00:00Z",
+      "broadcast": "R/2021-09-18T10:00:00Z/P0D", "end": "2021-09-18T10:00:00Z",
+      "sourceUrl": "https://kimetsu.com/anime/movie/?category=risshi",
+      "note": "《鼓屋敷篇》为 2021 年 9 月 18 日日本时间 19:00 播出的特别编辑版。"
+    },
+    {
+      "animeId": "bgm:306559", "kind": "network",
+      "broadcast": "R/2022-01-07T16:30:00Z/P7D", "end": "2022-03-18T16:30:00Z",
+      "platform": "dアニメストア / ABEMA", "regions": ["JP"],
+      "sourceUrl": "https://end-harem-anime.com/news/index00330000.html",
+      "note": "2021 年 10 月为第一话特别放送。常规网络配信从 2022 年 1 月 7 日日本时间 25:30 开始。"
+    },
+    {
+      "animeId": "bgm:598013", "kind": "network", "catalogBegin": "2027-01-07T12:30:00Z",
+      "broadcast": "R/2027-01-07T13:00:00Z/P7D", "begin": "2027-01-07T13:00:00Z",
+      "platform": "ABEMA / dアニメストア", "regions": ["JP"],
+      "sourceUrl": "https://isshikisan-anime.com/onair/",
+      "note": "官网确认 2027 年 1 月 7 日首播，AT-X 为日本时间 21:30，ABEMA 与 d 动画商店每周四 22:00 配信，北京时间 21:00。"
+    },
+    {
       "animeId": "bgm:705345", "kind": "network", "catalogBegin": "2027-01-10T14:45:00Z",
       "broadcast": "R/2027-01-10T15:15:00Z/P7D", "begin": "2027-01-10T15:15:00Z",
       "platform": "dアニメストア 等", "regions": ["JP"],

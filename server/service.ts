@@ -28,7 +28,7 @@ import { SeasonRatingService } from './season-ratings.js';
 import { adaptationFromTags } from '../shared/adaptation.js';
 import { MultiRatingService, type BangumiRatingState } from './multi-ratings.js';
 import { expireFilmarks, summarizeRatings, type CardRating, type RatingSummary } from '../shared/scores.js';
-import { applyCatalogFact, normalizeCatalogFacts } from './catalog-facts.js';
+import { applyCatalogFact, catalogSeason, normalizeCatalogFacts } from './catalog-facts.js';
 import { applyRatingMap, fetchRatingMap, type RatingMap } from './rating-map.js';
 import { normalizeRatingLinks, type RatingLink } from './rating-links.js';
 import { isEligibleNetwork, isMemberAdvance, STREAMING_ACCESS_POLICY } from '../shared/airing-policy.js';
@@ -407,7 +407,7 @@ export class AnimeService {
       platforms.set(animeId, links);
     }
     const streamingBase = applyStreamingSchedules(this.supplementedBase(base), this.streamingRecords, this.overrides.rules);
-    const items = streamingBase.items.map(anime => {
+    const scheduled = streamingBase.items.map(anime => {
       // Announcements are evidence for a timetable, never substitutes for a series link.
       const additions = platforms.get(anime.id)?.filter(link => !anime.platforms.some(existing => existing.url === link.url ||
         existing.name === link.name && existing.regions.join() === link.regions.join()));
@@ -463,6 +463,10 @@ export class AnimeService {
       }
       if (override.dateOnly) { if (instant(item.begin)) item.begin = dateKey(item.begin, 'Asia/Tokyo'); item.rule = { ...item.rule, anchor: null, frequency: 'unknown', raw: '', end: instant(override.end) ?? item.rule.end }; delete item.networkAiring; }
       return item;
+    });
+    const items = scheduled.map(item => {
+      const season = catalogSeason(item, this.catalogFacts.get(item.id));
+      return season === item.season ? item : { ...item, season };
     });
     const catalogWarnings = streamingBase.warnings;
     const view = timedCatalog({ schemaVersion: 1, schedulePolicy: 'streaming', streamingAccessPolicy: STREAMING_ACCESS_POLICY,
