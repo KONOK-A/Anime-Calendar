@@ -12,6 +12,7 @@ const rows = computed(() => ratingSourceRows(props.summary, !!props.loading || !
 const failed = computed(() => !!props.error || !!props.summary?.sources.some(source => source.status === 'unavailable' || source.status === 'ready' && source.error));
 const notes = computed(() => rows.value.filter(row => row.note));
 const errorMessage = computed(() => {
+  if (props.summary?.insufficient) return '部分来源暂不可用，已有评分样本不足。';
   if (!props.summary?.count) return '评分加载失败，请重试。';
   if (rows.value.some(row => row.expired)) return '已按当前可用的评分计算。';
   if (props.summary.count === 1) return '综合评分暂不可用，先显示单站评分。';
@@ -33,7 +34,9 @@ const errorMessage = computed(() => {
     <details class="rating-explanation">
       <summary @click="markDisclosureInput">评分说明<Icon name="chevron" :size="12" /></summary>
       <div class="detail-disclosure-copy">
-        <p>各站评分换算成 10 分制后取平均，没有评分的站点不计入。评分人数按站点分开显示，不做合计。</p>
+        <p>番时记综合评分 V1.0 将各站分数换算为 10 分制。评分人数越少，影响越小。人数充足时，各站权重接近相同。</p>
+        <p>至少一个站点有 10 人评分才显示分数。人数未知的来源只展示原始分，单站评分注明来源。</p>
+        <p>综合分按首播季度校正各站打分尺度。各站评分越接近，校正幅度越小。评分人数按站点分开显示，不做合计。</p>
         <p>MyAnimeList 的评分可能略有延迟。</p>
         <p v-if="summary?.fetchedAt">更新于 {{ new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(summary.fetchedAt)) }}（北京时间）。</p>
         <p v-for="row in notes" :key="row.provider">{{ row.name }}：{{ row.note }}</p>

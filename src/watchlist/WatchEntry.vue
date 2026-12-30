@@ -208,7 +208,7 @@ function menuToggled() {
           <span class="watch-state-chip">{{ record.status === 'completed' ? '已看完' : WATCH_STATUS_LABELS[record.status] }}</span>
           <span v-if="record.archived">已归档</span>
           <span v-if="title">{{ formatLabel(title) }}</span>
-          <RatingBadge v-if="rating?.score != null" class="card-rating" :summary="rating" />
+          <RatingBadge v-if="rating?.score != null || rating?.insufficient" class="card-rating" :summary="rating" />
         </div>
         <h3>{{ name }}</h3>
         <p v-if="title?.originalTitle && title.originalTitle !== name && !reference" class="watch-original">{{ title.originalTitle }}</p>

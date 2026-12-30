@@ -61,12 +61,12 @@ it('Filmarks 电影链接及评分随 SQLite 重开后仍可离线读取', async
     ? new Response(`<link rel="canonical" href="${url}"><script type="application/ld+json">{"@type":"Movie","url":"${url}","aggregateRating":{"ratingValue":"4.0","bestRating":"5","reviewCount":"5875"}}</script>`)
     : Response.json({ id: 31, name: film.title, rating: { score: 6, total: 8 } }));
   expect(first.item('bgm:31')?.filmarksUrl).toBe(url);
-  expect((await first.ratings('bgm:31', true))?.score).toBe(7);
+  expect((await first.ratings('bgm:31', true))?.score).toBe(7.8);
   const restored = await open();
   expect(inspect(readCatalog)?.items.find(item => item.id === 'bgm:31')?.filmarksUrl).toBe(url);
   expect(restored.item('bgm:31')?.filmarksUrl).toBe(url);
   const result = await restored.ratings('bgm:31', true);
-  expect(result?.score).toBe(7);
+  expect(result?.score).toBe(7.8);
   expect(result?.sources.find(row => row.provider === 'filmarks')).toMatchObject({ url, score: 4, votes: 5875 });
   expect(offline).not.toHaveBeenCalled();
 });
@@ -93,13 +93,13 @@ it('季度响应只附卡片需要的评分，冷却不阻塞，过期或刷新�
     const season = (etag?: string) => fetch(base + 'season?season=2026-4', { headers: etag ? { 'if-none-match': etag } : {} });
     const first = await season(), etag = first.headers.get('etag')!;
     const view = await first.json();
-    expect(view.cardRatings['bgm:1']).toEqual({ score: 7, expiresAt: cutoff, refreshAt: retryAt });
+    expect(view.cardRatings['bgm:1']).toEqual({ score: 7.4, expiresAt: cutoff, refreshAt: retryAt });
     expect((await season(etag)).status).toBe(304);
     expect(await (await fetch(base + 'items?ids=bgm:1')).json()).not.toHaveProperty('cardRatings');
     now = new Date(cutoff);
     const expired = await season(etag);
     expect(expired.status).toBe(200);
-    expect((await expired.json()).cardRatings['bgm:1']).toEqual({ score: 6, provider: 'bangumi', refreshAt: retryAt });
+    expect((await expired.json()).cardRatings['bgm:1']).toEqual({ score: null, insufficient: true, refreshAt: retryAt });
     expect(upstream).not.toHaveBeenCalled();
     now = new Date(+now + 86400_000);
     await app.detail('bgm:1', true);
@@ -123,7 +123,7 @@ it('切换评分排序时首个响应就带回整季 SQLite 评分，不等待�
   const restored = await open(), items = restored.catalog()!.items;
   const view = restored.seasonRatings.get('2026-4', items);
   expect(view.entries).toMatchObject([
-    { id: 'bgm:1', summary: { count: 2, score: 7.5 } },
+    { id: 'bgm:1', summary: { count: 2, score: 8.6 } },
     { id: 'bgm:2', summary: { count: 0, score: null } },
   ]);
   expect(view.processed).toBe(2);
@@ -144,8 +144,8 @@ it('可见卡片批次直接返回旧分，复用后台工作，未展示作品�
   const restored = await open(fetcher);
   try {
     const first = await restored.cardRatings(['bgm:1']);
-    expect(first).toMatchObject([{ id: 'bgm:1', score: 6, revalidating: true }]);
-    expect(await restored.cardRatings(['bgm:1'])).toMatchObject([{ score: 6, revalidating: true }]);
+    expect(first).toMatchObject([{ id: 'bgm:1', score: null, insufficient: true, revalidating: true }]);
+    expect(await restored.cardRatings(['bgm:1'])).toMatchObject([{ score: null, insufficient: true, revalidating: true }]);
     expect(fetcher).toHaveBeenCalledTimes(1);
   } finally {
     hold.resolve(Response.json({ id: 1, name: '星旅', rating: { score: 8, total: 55 } }));
@@ -323,8 +323,8 @@ it('重启时缺少 Archive 原文件仍能刷新基础目录，跨越评分有�
   expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 8 }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', episodes: 12, rating: { score: 8 } });
   now = new Date(+now + ARCHIVE_RATING_AGE);
-  expect(restored.catalogRatings(restored.catalog()!.items).ratings['bgm:2']?.score).toBe(6);
-  expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: 6 }]);
+  expect(restored.catalogRatings(restored.catalog()!.items).ratings['bgm:2']).toMatchObject({ score: null, insufficient: true });
+  expect(await restored.cardRatings(['bgm:2'])).toMatchObject([{ id: 'bgm:2', score: null, insufficient: true }]);
   expect(await restored.detail('bgm:2', true)).toMatchObject({ summary: '历史介绍', rating: { score: 6 } });
 });
 
@@ -376,7 +376,7 @@ it('后台补分只让共享同站 ID 的季度失效，其他季度和同号异
     await app.maintainRatings();
     expect(await read('2026-4', changed.etag)).toMatchObject({ status: 304, cache: 'hit' });
     expect(await read('2024-2', shared.etag)).toMatchObject({ status: 304, cache: 'hit' });
-    expect(await read('2022-1', c.etag)).toMatchObject({ status: 200, cache: 'miss', body: { cardRatings: { 'bgm:3': { score: 7.5 } } } });
+    expect(await read('2022-1', c.etag)).toMatchObject({ status: 200, cache: 'miss', body: { cardRatings: { 'bgm:3': { score: null, insufficient: true } } } });
     expect(rebuild).toHaveBeenCalledTimes(3);
     expect(upstream).toHaveBeenCalledTimes(2);
   } finally {

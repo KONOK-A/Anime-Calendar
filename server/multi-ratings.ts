@@ -1,14 +1,15 @@
+import type { SearchRatingInfo } from '../shared/discovery.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { filmarksKey, filmarksRefreshDays, filmarksUrl, filmarksValidDays, parseFilmarksUrl } from '../shared/filmarks.js';
 import { ProviderRatings, type ExternalRatingKey } from './sqlite/provider-ratings.js';
 import type { Anime, AnimeRating } from '../shared/types.js';
-import { archiveExpired, meanRating, scoreOutOfTen, expireRatings, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
+import { archiveExpired, aggregateRatings, type ScoreInput, expireRatings, filmarksMaxAge, singleRatingProvider, summarizeRatings, validProviderRating, type CardRating, type ProviderRating, type RatingSummary } from '../shared/scores.js';
 import { planRatingUpdates, ratingRefreshAt, type ManagedProvider } from './rating-maintenance.js';
 import { UpstreamClient, UpstreamError } from './upstream.js';
 import { parseAniListRating, parseFilmarksRating, parseMalRating, parseMalPageRating, type ParsedRating } from './rating-providers.js';
 
 export type RatingItem = Pick<Anime, 'id' | 'bangumiId' | 'externalIds' | 'filmarksUrl'> &
-  Partial<Pick<Anime, 'begin' | 'type' | 'rule' | 'broadcastRule'>>;
+  Partial<Pick<Anime, 'begin' | 'type' | 'season' | 'rule' | 'broadcastRule'>>;
 export interface BangumiRatingState { rating: AnimeRating | null; fetchedAt: string | null; error?: string | null; fetchFailed?: boolean; revalidating?: boolean }
 export interface MultiRatingOptions {
   onObservation?: (provider: ExternalRatingKey['provider'], externalKey: string, maintenance: boolean) => void;
@@ -114,13 +115,12 @@ export class MultiRatingService {
   /** Search is a read-only consumer. Don't fill the interactive LRU with every title. */
   searchScores(items: Anime[], bangumi: (item: Anime) => BangumiRatingState) {
     const scores = new Map<string, number | null>();
-    const singleSourceVotes = new Map<string, number>();
+    const ratingInfo = new Map<string, SearchRatingInfo>();
     const now = this.options.now().getTime();
-    const rows = items.map(item => {
+    const rows = items.map((item): ScoreInput[] => {
       const { rating } = bangumi(item);
       return rating && !archiveExpired(rating, now)
-        ? { values: [scoreOutOfTen('bangumi', rating.score)], votes: rating.total }
-        : { values: [] as number[], votes: null };
+        ? [{ provider: 'bangumi', score: rating.score, votes: rating.total }] : [];
     });
     // Match the card order even on rounding boundaries. Use published keys directly:
     // searching a handful of titles must not scan every rating or construct HTTP requests.
@@ -134,17 +134,20 @@ export class MultiRatingService {
         const at = known?.fetchedAt ?? row.fetched_at;
         if (!Number.isFinite(Date.parse(at))) continue;
         if (provider === 'filmarks' && now - Date.parse(at) >= filmarksMaxAge({ validDays: this.filmDays(item, at) })) continue;
-        const entry = rows[index];
-        entry.values.push(scoreOutOfTen(provider, known?.score ?? row.score));
-        entry.votes = known ? known.votes : row.votes;
+        rows[index].push({ provider, score: known?.score ?? row.score, votes: known ? known.votes : row.votes });
       }
     }
-    rows.forEach(({ values, votes }, index) => {
-      const id = items[index].id;
-      scores.set(id, meanRating(values));
-      if (values.length === 1 && votes) singleSourceVotes.set(id, votes);
+    rows.forEach((sources, index) => {
+      const { id, season } = items[index];
+      const result = aggregateRatings(sources, season);
+      scores.set(id, result.score);
+      if (result.insufficient) ratingInfo.set(id, { insufficient: true });
+      if (result.count === 1) {
+        const single = sources.find(row => row.votes)!;
+        ratingInfo.set(id, { provider: single.provider, singleSourceVotes: single.votes! });
+      }
     });
-    return { scores, singleSourceVotes };
+    return { scores, ratingInfo };
   }
 
   /** Populate cold keys only. Reads never schedule remote work or reset an in-flight retry. */
@@ -201,9 +204,9 @@ export class MultiRatingService {
       }
       refreshAt = Math.min(refreshAt, due);
     }
-    if (!Number.isFinite(refreshAt) || !refreshAt && !summary.count) return;
+    if (!Number.isFinite(refreshAt) || !refreshAt && !summary.count && !summary.insufficient) return;
     const provider = singleRatingProvider(summary);
-    return { score: summary.score, refreshAt, ...(provider && { provider }), ...(Number.isFinite(expiresAt) && { expiresAt }) };
+    return { score: summary.score, insufficient: summary.insufficient, refreshAt, ...(provider && { provider }), ...(Number.isFinite(expiresAt) && { expiresAt }) };
   }
   /** Earliest time all queued sources of this title can have started, ignoring network latency. */
   confirmationDelay(item: RatingItem): number {
@@ -262,7 +265,7 @@ export class MultiRatingService {
       const validDays = this.filmDays(item, source.fetchedAt);
       return validDays === 7 ? source : { ...source, validDays };
     });
-    const summary = summarizeRatings([checked, ...ratings], undefined, !!bangumi.revalidating || sources.some(value => value.revalidating));
+    const summary = summarizeRatings([checked, ...ratings], item.season, !!bangumi.revalidating || sources.some(value => value.revalidating));
     const retries = sources.flatMap(value => value.retryAfterMs === undefined ? [] : [value.retryAfterMs]);
     return retries.length ? { ...summary, retryAfterMs: Math.min(...retries) } : summary;
   }

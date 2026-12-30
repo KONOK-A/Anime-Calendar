@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ratingCaption, ratingSourceRows, resolveRatingSummary } from '../src/rating-display';
 import type { RatingSummary } from '../shared/scores';
 
-const summary: RatingSummary = { score: 8.3, count: 4, fetchedAt: '2026-10-30T00:00:00Z', sources: [
+const summary: RatingSummary = { season: '2026-4', score: 8.4, count: 3, fetchedAt: '2026-10-30T00:00:00Z', sources: [
   { provider: 'bangumi', score: 8, maxScore: 10, votes: 1234, url: 'https://bgm.tv/subject/1', fetchedAt: null, status: 'ready' },
   { provider: 'mal', score: 8.2, maxScore: 10, votes: 2345, url: 'https://myanimelist.net/anime/1', fetchedAt: null, status: 'ready' },
   { provider: 'filmarks', score: 4.2, maxScore: 5, votes: null, url: 'https://filmarks.com/animes/1/1', fetchedAt: null, status: 'ready' },
@@ -41,7 +41,7 @@ describe('跨页面评分展示', () => {
   });
   it('目录快照优先于后来到达的实时分，显式空快照也不能被旧分覆盖', () => {
     const live = { ...summary, score: 7.5 };
-    expect(resolveRatingSummary(summary, live, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.3);
+    expect(resolveRatingSummary(summary, live, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.4);
     expect(resolveRatingSummary(null, live, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)).toBeNull();
   });
 
@@ -52,7 +52,7 @@ describe('跨页面评分展示', () => {
     expect(fallback?.sources.map(source => source.provider)).toEqual(['bangumi']);
     expect(ratingCaption(fallback)).toBe('Bangumi 评分');
     expect(resolveRatingSummary(undefined, undefined, null, 'https://bgm.tv/subject/1', null)).toBeNull();
-    expect(resolveRatingSummary(undefined, summary, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.3);
+    expect(resolveRatingSummary(undefined, summary, { score: 7.8, total: 20, rank: null }, 'https://bgm.tv/subject/1', null)?.score).toBe(8.4);
   });
 
   it('只有单站临时分时说明来源，加载失败后缺失行不再停在加载中', () => {

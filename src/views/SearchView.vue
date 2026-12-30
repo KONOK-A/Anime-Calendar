@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providers } from '../rating-display';
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { formatLabel } from '../../shared/work-format';
 import { SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
@@ -132,7 +133,7 @@ function resumeSearch() {
 }
 const missingFacts = computed(() => {
   const { missingScore, missingEpisodes } = result.value ?? {};
-  return [missingScore && `${missingScore} 部作品暂无评分`, missingEpisodes && `${missingEpisodes} 部作品暂无集数`]
+  return [missingScore && `${missingScore} 部作品暂无评分或样本不足`, missingEpisodes && `${missingEpisodes} 部作品暂无集数`]
     .filter(Boolean).join('，');
 });
 const missingField = computed(() => [result.value?.missingScore && '评分', result.value?.missingEpisodes && '集数'].filter(Boolean).join('和'));
@@ -346,10 +347,11 @@ function changePage(value: number, fromBottom = false) {
             <small v-if="item.reason || item.originalTitle !== item.title" :class="{ 'joint-credit': item.reason && actors.length > 1 }">{{ item.reason || item.originalTitle }}</small>
           </span>
           <span class="catalog-search-context">
-            <span v-if="item.score != null" class="search-score" :title="item.singleSourceVotes ? item.singleSourceVotes + ' 人评分' : undefined">
+            <span v-if="item.score != null" class="search-score" :title="item.provider ? providers[item.provider].name + ' · ' + item.singleSourceVotes + ' 人评分' : undefined">
               <Icon name="star" :size="13" />{{ item.score.toFixed(1) }}
-              <small v-if="item.singleSourceVotes && item.singleSourceVotes < 10">仅 {{ item.singleSourceVotes }} 人</small>
+              <small v-if="item.provider">{{ providers[item.provider].name }}</small>
             </span>
+            <small v-else-if="item.insufficient" class="rating-sample">样本不足</small>
             <span v-if="item.episodes" class="hit-fact">{{ item.episodes }} 集</span>
             <span class="hit-fact">{{ seasonLabel(item.season) }}</span><span>{{ formatLabel(item) }}</span>
           </span>

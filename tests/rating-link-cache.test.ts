@@ -124,7 +124,7 @@ describe('评分关联变化后的页面缓存', () => {
     const badge = { score: 7, refreshAt: expiresAt + 3600_000, expiresAt };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://127.0.0.1');
-      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), cardRatings: {
+      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), ratingVersion: 1, cardRatings: {
         'bgm:1': badge, 'bgm:2': badge, 'bgm:999': badge,
       } });
       requests.push(url.searchParams.get('ids')!);
@@ -143,9 +143,23 @@ describe('评分关联变化后的页面缓存', () => {
     stop();
   });
 
+  it.each([undefined, 1] as const)('离线只采用 V1 目录卡片分，同时保留旧目录的作品资料 (版本 %s)', async ratingVersion => {
+    const { state, io } = setup(), cached = await io.open('anime-calendar:views:v1');
+    const data = { ...view(true), ratingVersion, cardRatings: {
+      'bgm:1': { score: 7.5, refreshAt: Date.now() + 60_000 },
+    } };
+    await cached.put(new Request('http://127.0.0.1/__anime_calendar_cache__/v1/views/season%3A2026-4'),
+      Response.json({ schemaVersion: 1, savedAt: Date.now(), etag: null, data }));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+    await state.loadPage('#/season/2026/4');
+    await vi.waitFor(() => expect(state.viewError.value).toContain('连不上服务器'));
+    expect(state.catalog.value?.items).toHaveLength(2);
+    expect(state.seasonBadges.get('bgm:1')?.score).toBe(ratingVersion ? 7.5 : undefined);
+  });
+
   it('损坏或过期的精简分不影响目录，离线缓存不会保留超期的综合分', async () => {
     const { state, io } = setup(), cached = await io.open('anime-calendar:views:v1');
-    const data = { ...view(true), cardRatings: {
+    const data = { ...view(true), ratingVersion: 1, cardRatings: {
       'bgm:1': { score: 7.5, refreshAt: Date.now() + 1000, expiresAt: Date.now() - 1 },
       'bgm:2': { score: 21, refreshAt: '坏数据' },
     } };
@@ -164,7 +178,7 @@ describe('评分关联变化后的页面缓存', () => {
     const requests: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://127.0.0.1');
-      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), cardRatings: {
+      if (url.pathname === '/api/catalog/season') return Response.json({ ...view(true), ratingVersion: 1, cardRatings: {
         'bgm:1': { score: 7, refreshAt }, 'bgm:2': { score: 8, refreshAt },
       } });
       requests.push(url.searchParams.get('ids')!);

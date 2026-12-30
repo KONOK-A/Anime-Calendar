@@ -1,5 +1,14 @@
 import type { AnimeRating, SeasonRatings } from './types.js';
-import { archiveExpired, expireRatings, validArchiveUntil, validRatingSummary } from './scores.js';
+import { aggregateRatings, archiveExpired, expireRatings, validArchiveUntil, validRatingSummary } from './scores.js';
+
+export function bangumiScore(rating: AnimeRating | null | undefined) {
+  return validRating(rating) ? aggregateRatings([{ provider: 'bangumi', score: rating.score, votes: rating.total }]).score : null;
+}
+
+type Ranked = { item: { id: string }; date: string; score: number };
+export function byRating(a: Ranked, b: Ranked) {
+  return b.score - a.score || (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31') || a.item.id.localeCompare(b.item.id);
+}
 
 /** Season snapshots may outlive the individual scores they contain. */
 export function expireSeasonRatings(view: SeasonRatings, now: number): SeasonRatings {

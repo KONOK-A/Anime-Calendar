@@ -121,7 +121,7 @@ export class CatalogRatings {
     this.viewRatings.set(detail, observation);
     const previous = this.knownRating(requestId);
     if (previous?.detailFetchedAt !== observation.detailFetchedAt || previous?.rating?.score !== observation.rating?.score ||
-        previous?.detailError !== observation.detailError) this.touchSeason(anime.season);
+        previous?.rating?.total !== observation.rating?.total || previous?.detailError !== observation.detailError) this.touchSeason(anime.season);
     this.rememberRatingDetail(requestId, observation);
     if (result.data && !result.revalidating && !failedDetail(observation)) this.seasonRatings.invalidate(requestId, observation);
   }
@@ -201,7 +201,7 @@ export class CatalogRatings {
       // the last rate-limited site starts. Don't postpone that confirmation.
       const delay = revalidating && !(pending && !known.count) ? this.ratingSources.confirmationDelay(item) : 0;
       // A saved answer may cross the expiry boundary while another site is still responding.
-      return expireRatings({ ...summarizeRatings(sources), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
+      return expireRatings({ ...summarizeRatings(sources, item.season), revalidating, ...(retryAfterMs ? { retryAfterMs } : {}),
         ...(delay > 0 ? { confirmAfterMs: Math.min(30_000, Math.ceil(delay) + 200) } : {}) }, this.now().getTime());
     };
     const bangumi = ratingState(this.knownRating(id), this.ratingMetadataPending.has(id));

@@ -41,7 +41,7 @@
 
 ### 作品详情与多站评分
 
-- **多来源综合评分**：汇聚 **Bangumi**、**MyAnimeList**、**Filmarks**、**AniList** 四个站点的评分与评分人数，换算为 10 分制后等权计算综合分，并保留各站原始分数与跳转链接。
+- **多来源综合评分**：汇聚 **Bangumi**、**MyAnimeList**、**Filmarks**、**AniList** 四个站点的评分与评分人数，换算为 10 分制后按评分人数加权，并按首播季度校正各站评分尺度，并保留各站原始分数与跳转链接。
 - **完整作品资料**：集中查看故事简介（支持展开原文）、默认网络配信与原放送参考、制作阵容、主要角色与 CV，以及直达作品官网和各播放平台的链接（标注对应地区信息）。
 
 <p align="center">
@@ -124,5 +124,7 @@ npm start
   - 可通过 [Annict](https://annict.com/) 发现当季和下季新作，结合 Bangumi 条目及官网公告核对。未核实的排期和分集数不会直接替换本站记录。未配置 Annict 时仍可使用基础目录及已核实的补充作品。
   - [Bangumi Archive](https://github.com/bangumi/Archive) 提供历史动画的中文名、别名、简介和评分等资料。可在安装开发依赖并完成构建后运行 `npm run data:archive` 更新本地索引。首次下载约 474 MB，版本相同时跳过下载。启动或刷新目录时加载索引，未安装索引也能正常浏览。
   - 外站评分编号参考 [Rhilip / BangumiExtLinker](https://github.com/Rhilip/BangumiExtLinker)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，经筛选与校对）和 [anime-and-manga / lists](https://github.com/anime-and-manga/lists)。服务每周在后台核对缺失的编号，保留人工校对结果。电影与电视动画分别关联 Filmarks 条目。
-  - 综合评分综合可用来源（Bangumi、MyAnimeList、Filmarks、AniList）换算为 10 分制后等权平均；详情页保留各站原始分数与评分人数。外部数据的使用遵循相应来源规则。
+  - **番时记综合评分 V1.0** 保留各站原始分和人数。至少一站有 10 人评分才参与评分筛选和排名。没有有效人数的来源不参与计算，单站分按十分制展示并注明来源。
+  - 各站按 `n² / (n² + 900)` 加权，`n` 为该站评分人数。Bangumi、MyAnimeList、Filmarks、AniList 的尺度校正值从 2010 年冬季的 `+0.2 / −0.1 / −0.3 / +0.2` 按季度平滑过渡到 2025 年冬季的 `+0.9 / −0.4 / −0.3 / −0.2`，区间外沿用最近端点。将校正值的加权平均限制在各站分数相对加权均分的加权平均绝对偏差的一半以内，再加回均分并保留一位小数。
+  - 外部数据的使用遵循相应来源规则。
 - **技术栈与开源许可**：使用 Vue 3、TypeScript、Vite 和 Express。代码采用 [MIT License](LICENSE)，霞鹜文楷字体遵循 [OFL](public/fonts/OFL-LXGWWenKai.txt)。

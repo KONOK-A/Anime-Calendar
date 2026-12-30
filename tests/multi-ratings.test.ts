@@ -13,7 +13,7 @@ describe('跨站评分摘要', () => {
     expect(fallback.score).toBe(8);
     expect(retainUnavailableRatings(missing, fallback, archiveUntil)).toBe(missing);
     expect(retainUnavailableRatings(missing, summarizeRatings([online]), archiveUntil).score).toBe(8);
-    const mal = source('mal', 7, 10);
+    const mal = source('mal', 7, 10, 100);
     const expired = expireRatings(summarizeRatings([archive, mal]), archiveUntil);
     expect(expired).toMatchObject({ score: 7, count: 1, sources: [{ score: null, votes: null, fetchedAt: null }, mal] });
     expect(validRatingSummary(expired)).toBe(true);
@@ -56,14 +56,14 @@ describe('跨站评分摘要', () => {
       expect(retainUnavailableRatings(current, previous)).toBe(current);
     }
   });
-  it('按来源等权换算十分制后才四舍五入，人数不影响权重', () => {
+  it('按人数加权后才四舍五入，未知人数保留原始分但不参与合分', () => {
     const result = summarizeRatings([source('bangumi', 7.7, 10, 50000), source('mal', 8.21, 10, 100), source('filmarks', 3.6, 5), source('anilist', 79, 100, 10)]);
-    expect(result).toMatchObject({ score: 7.8, count: 4 });
+    expect(result).toMatchObject({ score: 7.9, count: 3 });
     expect(result.sources[2]).toMatchObject({ score: 3.6, maxScore: 5, votes: null });
     expect(validRatingSummary(result)).toBe(true);
   });
   it('缺分和无效分数不当零分，也不重复计数同一来源', () => {
-    expect(summarizeRatings([source('bangumi', 7.8, 10), source('mal', null, 10), source('filmarks', 6, 5), source('bangumi', 9, 10)])).toMatchObject({ score: 7.8, count: 1 });
+    expect(summarizeRatings([source('bangumi', 7.8, 10, 100), source('mal', null, 10), source('filmarks', 6, 5), source('bangumi', 9, 10)])).toMatchObject({ score: 7.8, count: 1 });
     expect(summarizeRatings([source('bangumi', null, 10)])).toMatchObject({ score: null, count: 0 });
   });
   it('拒绝异常分数、来源满分不匹配、不可信链接和伪造摘要', () => {

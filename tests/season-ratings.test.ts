@@ -4,7 +4,7 @@ import type { Anime, AnimeDetail } from '../shared/types';
 import { summarizeRatings, type RatingSummary } from '../shared/scores';
 const items = Array.from({ length: 5 }, (_, index) => ({ id: `bgm:${index + 1}`, bangumiId: index + 1, season: '2026-4' }) as Anime);
 const detail = (id: string) => ({ id, rating: { score: Number(id.split(':')[1]) + 5, total: 10, rank: null }, detailFetchedAt: '2026-10-30T00:00:00Z', detailError: null }) as AnimeDetail;
-const summary = (score: number, revalidating = false): RatingSummary => summarizeRatings([{ provider: 'filmarks', score: score / 2, maxScore: 5, votes: null, url: null, fetchedAt: '2026-10-30T00:00:00Z', status: 'ready' }], undefined, revalidating);
+const summary = (score: number, revalidating = false): RatingSummary => summarizeRatings([{ provider: 'filmarks', score: score / 2, maxScore: 5, votes: 20, url: null, fetchedAt: '2026-10-30T00:00:00Z', status: 'ready' }], undefined, revalidating);
 afterEach(() => vi.useRealTimers());
 describe('按需季度评分摘要', () => {
   it('超期刷新时同一来源暂时不可用保留旧分，明确无分后移除', async () => {

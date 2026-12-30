@@ -198,7 +198,7 @@ describe('评分摘要加载与缓存', () => {
   });
   it('完整综合分快照在loading时即可展示，继续轮询直到终态', async () => {
     vi.useFakeTimers(); const cache = new DataCache(() => {}, undefined);
-    const value = { ...snapshot(), entries: [{ ...snapshot().entries[0]!, summary: summarizeRatings([{ provider: 'filmarks', score: 4.3, maxScore: 5, votes: null, url: null, fetchedAt: new Date().toISOString(), status: 'ready' }]) }] };
+    const value = { ...snapshot(), entries: [{ ...snapshot().entries[0]!, summary: summarizeRatings([{ provider: 'filmarks', score: 4.3, maxScore: 5, votes: 50, url: null, fetchedAt: new Date().toISOString(), status: 'ready' }]) }] };
     let calls = 0;
     const loader = createSeasonRatings(cache, async () => Response.json({ ...value, status: ++calls === 1 ? 'loading' : 'ready' }));
     const ready = loader.load('2026-4', ['bgm:1']); await vi.advanceTimersByTimeAsync(10);
@@ -208,7 +208,7 @@ describe('评分摘要加载与缓存', () => {
   });
   it('拒绝伪造综合分，并且旧来源时间的回退结果不覆盖当前快照', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-31T01:00:00Z'));
-    const good = summarizeRatings([{ provider: 'filmarks', score: 4.3, maxScore: 5, votes: null, url: null, fetchedAt: '2026-10-31T00:00:00Z', status: 'ready' }]);
+    const good = summarizeRatings([{ provider: 'filmarks', score: 4.3, maxScore: 5, votes: 50, url: null, fetchedAt: '2026-10-31T00:00:00Z', status: 'ready' }]);
     expect(isSeasonRatings({ ...snapshot(), entries: [{ ...snapshot().entries[0], summary: { ...good, score: 10 } }] })).toBe(false);
     const cache = new DataCache(() => {}, undefined);
     const cached = { ...snapshot(), updatedAt: '2026-10-31T00:00:00Z', entries: [{ ...snapshot().entries[0]!, summary: good }] };
@@ -227,7 +227,7 @@ describe('评分摘要加载与缓存', () => {
   it.each([false, true])('更新过程中固定首份完整排名，终态才整体换分（已有缓存=%s）', async cached => {
     vi.useFakeTimers(); const cache = new DataCache(() => {}, undefined);
     const list = [{ id: 'bgm:1', begin: '2026-10-01' }, { id: 'bgm:2', begin: '2026-10-02' }] as Anime[];
-    const value = (first: number, status: SeasonRatings['status'], second: number): SeasonRatings => ({ ...snapshot(), ids: ['bgm:1', 'bgm:2'], total: 2, processed: 2, status, updatedAt: `2026-10-30T00:00:0${second}Z`, entries: [first, 8].map((score, index) => ({ ...snapshot().entries[0]!, id: `bgm:${index + 1}`, summary: summarizeRatings([{ provider: 'filmarks', score: score / 2, maxScore: 5, votes: null, url: null, fetchedAt: new Date().toISOString(), status: 'ready' }]) })) });
+    const value = (first: number, status: SeasonRatings['status'], second: number): SeasonRatings => ({ ...snapshot(), ids: ['bgm:1', 'bgm:2'], total: 2, processed: 2, status, updatedAt: `2026-10-30T00:00:0${second}Z`, entries: [first, 8].map((score, index) => ({ ...snapshot().entries[0]!, id: `bgm:${index + 1}`, summary: summarizeRatings([{ provider: 'filmarks', score: score / 2, maxScore: 5, votes: 50, url: null, fetchedAt: new Date().toISOString(), status: 'ready' }]) })) });
     if (cached) await cache.write('views', 'ratings:2026-4', value(9, 'ready', 0), null);
     const rounds = cached ? [value(7, 'loading', 1), value(6, 'loading', 2), value(7, 'ready', 3)] : [value(9, 'loading', 0), value(7, 'loading', 1), value(7, 'ready', 2)];
     let calls = 0;

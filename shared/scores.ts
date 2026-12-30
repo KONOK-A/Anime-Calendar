@@ -5,6 +5,7 @@ export type RatingProvider = 'bangumi' | 'mal' | 'filmarks' | 'anilist';
 export interface CardRating {
   score: number | null;
   provider?: RatingProvider;
+  insufficient?: true;
   refreshAt: number;
   expiresAt?: number;
 }
@@ -17,6 +18,8 @@ export interface ProviderRating {
   validDays?: FilmarksDays;
 }
 export interface RatingSummary {
+  season?: string;
+  insufficient?: true;
   score: number | null; count: number; sources: ProviderRating[]; fetchedAt: string | null;
   revalidating?: boolean; retryAfterMs?: number;
   /** Estimated time until queued work starts, independent of a failed provider's cooldown. */
@@ -25,7 +28,7 @@ export interface RatingSummary {
 export const ratingProviders: RatingProvider[] = ['bangumi', 'mal', 'filmarks', 'anilist'];
 export function singleRatingProvider(summary: RatingSummary) {
   if (summary.count === 1) {
-    return summary.sources.find(row => row.status === 'ready')?.provider;
+    return summary.sources.find(row => row.status === 'ready' && usable(row))?.provider;
   }
 }
 export const scales = { bangumi: 10, mal: 10, filmarks: 5, anilist: 100 } as const;
@@ -53,14 +56,55 @@ export function validProviderRating(value: unknown): value is ProviderRating {
     (value.error === undefined || value.error === null || typeof value.error === 'string');
 }
 export const scoreOutOfTen = (provider: RatingProvider, score: number) => score * 10 / scales[provider];
-export function meanRating(scores: number[]) {
-  return scores.length ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length + Number.EPSILON) * 10) / 10 : null;
+// 番时记综合评分 V1.0. The catalog season is fixed for the work; never use today's date.
+export type ScoreInput = Pick<ProviderRating, 'provider' | 'score' | 'votes'>;
+const offsets = { bangumi: [0.2, 0.9], mal: [-0.1, -0.4], filmarks: [-0.3, -0.3], anilist: [0.2, -0.2] } as const;
+const seasonPattern = /^\d{4}-[1-4]$/;
+export const minimumVotes = 10;
+const toTenth = (score: number) => Math.round((score + 1e-12) * 10) / 10;
+function usable(row: ScoreInput): row is ScoreInput & { score: number; votes: number } {
+  return row.score !== null && row.votes !== null && row.votes > 0;
 }
-export function summarizeRatings(sources: ProviderRating[], fetchedAt?: string | null, revalidating = false): RatingSummary {
-  const seen = new Set<RatingProvider>(), scores: number[] = [];
-  for (const source of sources) if (!seen.has(source.provider) && validProviderRating(source) && source.status === 'ready') { seen.add(source.provider); scores.push(scoreOutOfTen(source.provider, source.score!)); }
+const weight = (votes: number) => votes ** 2 / (votes ** 2 + 30 ** 2);
+
+// Both the indexed search and the summary path supply at most one ready row per provider.
+export function aggregateRatings(rows: readonly ScoreInput[], season?: string) {
+  if (!rows.some(row => usable(row) && row.votes >= minimumVotes)) {
+    return { score: null, count: 0, insufficient: rows.length ? true as const : undefined };
+  }
+  const year = season && seasonPattern.test(season) ? Number(season.slice(0, 4)) + (Number(season[5]) - 1) / 4 : null;
+  const t = year === null ? 0 : Math.max(0, Math.min(1, (year - 2010) / 15));
+  let total = 0, weighted = 0, bias = 0, count = 0;
+  for (const row of rows) {
+    if (!usable(row)) continue;
+    const w = weight(row.votes);
+    total += w;
+    weighted += w * scoreOutOfTen(row.provider, row.score);
+    const [start, end] = offsets[row.provider];
+    bias += w * (start + t * (end - start));
+    count++;
+  }
+  const base = weighted / total;
+  // Half the weighted absolute deviation bounds the correction within the source range.
+  let spread = 0;
+  if (count > 1 && year !== null) {
+    for (const row of rows) {
+      if (usable(row)) spread += weight(row.votes) * Math.abs(scoreOutOfTen(row.provider, row.score) - base);
+    }
+  }
+  const correction = Math.sign(bias) * Math.min(Math.abs(bias), spread / 2) / total;
+  return { score: toTenth(base + correction), count };
+}
+
+export function summarizeRatings(sources: ProviderRating[], season?: string, revalidating = false): RatingSummary {
+  const seen = new Set<RatingProvider>(), rows: ProviderRating[] = [];
+  for (const source of sources) {
+    if (source.status !== 'ready' || seen.has(source.provider) || !validProviderRating(source)) continue;
+    seen.add(source.provider);
+    rows.push(source);
+  }
   const dates = sources.flatMap(source => source.fetchedAt && Number.isFinite(Date.parse(source.fetchedAt)) ? [source.fetchedAt] : []).sort((a, b) => Date.parse(a) - Date.parse(b));
-  return { score: meanRating(scores), count: scores.length, sources, fetchedAt: fetchedAt === undefined ? dates[0] ?? null : fetchedAt, ...(revalidating ? { revalidating: true } : {}) };
+  return { ...aggregateRatings(rows, season), sources, season, fetchedAt: dates[0] ?? null, ...(revalidating && { revalidating }) };
 }
 // Recompute at read time. A failed refresh or a fresh score from another site
 // must never extend the lifetime of a Filmarks or archived Bangumi observation.
@@ -78,13 +122,13 @@ export function expireRatings<T extends RatingSummary>(summary: T, now: number):
     ...(row.provider === 'filmarks' && { expired: true }),
     error: '评分已过期，暂不计入综合分。',
   });
-  return { ...summary, ...summarizeRatings(sources) };
+  return { ...summary, insufficient: undefined, ...summarizeRatings(sources, summary.season) };
 }
 
 /** Only a transient failure of the same provider entry can reuse its prior score. */
 export function retainUnavailableRatings<T extends RatingSummary>(value: T, previous?: RatingSummary, now = Date.now()): T {
   const next = expireRatings(value, now);
-  if (!previous?.count || !next.sources.some(source => source.status === 'unavailable')) return next;
+  if (!previous || (!previous.count && !previous.insufficient) || !next.sources.some(source => source.status === 'unavailable')) return next;
   let retained = false;
   const sources = next.sources.map(source => {
     if (source.status !== 'unavailable' || source.expired || archiveExpired(source, now) || !source.url) return source;
@@ -93,11 +137,13 @@ export function retainUnavailableRatings<T extends RatingSummary>(value: T, prev
     retained = true;
     return { ...old, error: source.error || '暂时保留上一次的评分。' };
   });
-  return retained ? expireRatings({ ...next, ...summarizeRatings(sources) }, now) : next;
+  return retained ? expireRatings({ ...next, insufficient: undefined, ...summarizeRatings(sources, next.season) }, now) : next;
 }
 export function validRatingSummary(value: unknown): value is RatingSummary {
   if (!record(value) || !Array.isArray(value.sources) || !value.sources.every(validProviderRating) || new Set(value.sources.map(source => source.provider)).size !== value.sources.length || !instant(value.fetchedAt) || value.revalidating !== undefined && typeof value.revalidating !== 'boolean' || value.retryAfterMs !== undefined && (typeof value.retryAfterMs !== 'number' || !Number.isSafeInteger(value.retryAfterMs) || value.retryAfterMs <= 0)) return false;
   if (value.confirmAfterMs !== undefined && (typeof value.confirmAfterMs !== 'number' || !Number.isSafeInteger(value.confirmAfterMs) || value.confirmAfterMs <= 0)) return false;
-  const expected = summarizeRatings(value.sources);
+  if (value.season !== undefined && (typeof value.season !== 'string' || !seasonPattern.test(value.season))) return false;
+  const expected = summarizeRatings(value.sources, value.season);
+  if (value.insufficient !== expected.insufficient) return false;
   return value.score === expected.score && value.count === expected.count;
 }

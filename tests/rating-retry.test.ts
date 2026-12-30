@@ -119,7 +119,8 @@ describe('评分暂态重试提示', () => {
     expect(service.peekKnown(linked, bgm).retryAfterMs).toBe(59_000); expect(read).not.toHaveBeenCalled(); expect(service.revision).toBe(revision);
     await vi.advanceTimersByTimeAsync(60_000);
     const recovered = await service.get(linked, bgm, true);
-    expect(recovered.count).toBe(3); expect(recovered.retryAfterMs).toBeUndefined(); expect(malCalls).toBe(2);
+    expect(recovered.sources[2]).toMatchObject({ provider: 'filmarks', status: 'ready', votes: null, score: 4 });
+    expect(recovered.count).toBe(2); expect(recovered.retryAfterMs).toBeUndefined(); expect(malCalls).toBe(2);
   });
   it('真实未开分、未关联和停用来源不产生重试提示', async () => {
     const { service } = await setup(async () => page(123, 'N/A', '0'));

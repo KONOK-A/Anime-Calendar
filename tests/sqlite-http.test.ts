@@ -65,7 +65,7 @@ it('离线导入后 HTTP 目录、周表、搜索、追番批次与四站评分�
       if (provider === 'mal') return { provider, maxScore, url: 'https://myanimelist.net/anime/77',
         status: 'ready', score: 7, votes: 100, fetchedAt: at };
       return { provider, maxScore, url: null, status: 'unlinked', score: null, votes: null, fetchedAt: null };
-    }))] as const;
+    }), item.season)] as const;
   }));
   db.close();
   const upstream = vi.fn(async () => { throw Error('unexpected request'); });
@@ -94,7 +94,7 @@ it('离线导入后 HTTP 目录、周表、搜索、追番批次与四站评分�
     }
     const detail = await get('anime/bgm:1');
     expect(detail).toMatchObject({ rating: { score: 8, total: 88 }, detailFetchedAt: earlier });
-    expect(summaries.get('bgm:1')).toMatchObject({ score: 7.5, count: 2 });
+    expect(summaries.get('bgm:1')).toMatchObject({ score: 7.7, count: 2 });
     expect(await get('anime/bgm:1/ratings?wait=1')).toMatchObject(summaries.get('bgm:1')!);
     await get('catalog/ratings?season=2026-4');
     await service.drain();
@@ -106,6 +106,9 @@ it('离线导入后 HTTP 目录、周表、搜索、追番批次与四站评分�
       apiScores.set(entry.id, entry.summary!);
     }
     const season = await get<CatalogView>('catalog/season?season=2026-4');
+    const ranked = await get<{ items: { id: string; score: number }[] }>('catalog/search?discover=1&season=2026-4&sort=rating');
+    expect(ranked.items.map(({ id, score }) => [id, score])).toEqual(
+      sortSeasonAnime(season.catalog!.items, 'rating', apiScores).map(item => [item.id, season.cardRatings![item.id].score]));
     expect(sortSeasonAnime(season.catalog!.items, 'rating', apiScores))
       .toEqual(sortSeasonAnime(snapshot.items, 'rating', summaries));
     expect(upstream).not.toHaveBeenCalled();
@@ -147,13 +150,18 @@ it('服务器空闲补分后，缓存的季度卡片、搜索与详情使用同�
       return res.json();
     };
     const season = 'catalog/season?season=2026-4';
-    expect((await get(season)).cardRatings['bgm:1'].score).toBe(7.5);
+    expect((await get(season)).cardRatings['bgm:1'].score).toBe(7.7);
     expect(upstream).not.toHaveBeenCalled();
     await service.maintainRatings();
-    expect((await get(season)).cardRatings['bgm:1'].score).toBe(8.5);
-    expect(await get('catalog/search?discover=1&q=星旅&minScore=8')).toMatchObject({ items: [{ id: 'bgm:1', score: 8.5 }] });
+    const updated = await get(season);
+    expect(updated.ratingVersion).toBe(1);
+    expect(updated.cardRatings['bgm:1'].score).toBe(8.7);
+    expect(await get('ratings?ids=bgm:1')).toMatchObject([{ id: 'bgm:1', score: 8.7, season: '2026-4' }]);
+    expect(await get('catalog/search?discover=1&q=星旅&minScore=8.7')).toMatchObject({ total: 1 });
+    expect(await get('catalog/search?discover=1&q=星旅&minScore=8.8')).toMatchObject({ total: 0 });
+    expect(await get('catalog/search?discover=1&q=星旅&minScore=8')).toMatchObject({ items: [{ id: 'bgm:1', score: 8.7 }] });
     const detail = await get('anime/bgm:1/ratings?wait=1');
-    expect(detail.score).toBe(8.5);
+    expect(detail.score).toBe(8.7);
     expect(detail.sources[1]).toMatchObject({ provider: 'mal', score: 9, votes: 503 });
     expect(upstream).toHaveBeenCalledTimes(1);
   } finally {

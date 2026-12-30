@@ -30,7 +30,7 @@ describe('评分缓存访问开销与任务生命周期', () => {
     ]) });
     expect(read).not.toHaveBeenCalled(); expect(requests()).toBe(0); expect(service.revision).toBe(0);
     await service.peek(item, bgm); const revision = service.revision;
-    expect(service.peekKnown(item, bgm)).toMatchObject({ score: 7.5, count: 2 });
+    expect(service.peekKnown(item, bgm)).toMatchObject({ score: 7.8, count: 2 });
     expect(read).toHaveBeenCalledTimes(1); expect(requests()).toBe(0); expect(service.revision).toBe(revision);
   });
   it('同步快照按来源key识别共享pending，任务完成后立即看见评分', async () => {
@@ -40,7 +40,7 @@ describe('评分缓存访问开销与任务生命周期', () => {
     expect(service.peekKnown(alias, bgm)).toMatchObject({ score: 7, revalidating: true });
     expect(read).toHaveBeenCalledTimes(1); expect(service.revision).toBe(pendingRevision);
     release(); await service.drain(); const readyRevision = service.revision;
-    expect(service.peekKnown(alias, bgm)).toMatchObject({ score: 7.5, count: 2 });
+    expect(service.peekKnown(alias, bgm)).toMatchObject({ score: 7.8, count: 2 });
     expect(service.peekKnown(alias, bgm).revalidating).not.toBe(true);
     expect(service.revision).toBe(readyRevision); expect(read).toHaveBeenCalledTimes(1);
   });

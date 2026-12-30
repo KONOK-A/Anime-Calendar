@@ -71,6 +71,12 @@ export type Suggestion = {
   position?: StaffPosition;
 } & ({ kind: 'studio' | 'actor' | 'staff' | 'character'; id: number } | { kind: 'tag'; id: DiscoveryTag; exclude?: boolean });
 
+export interface SearchRatingInfo {
+  singleSourceVotes?: number;
+  provider?: import('./scores.js').RatingProvider;
+  insufficient?: true;
+}
+
 export interface DiscoveryResult {
   available: boolean;
   /** Number of matching titles before optional filters, independent of name suggestions. */
@@ -78,7 +84,7 @@ export interface DiscoveryResult {
   missingScore?: number;
   missingEpisodes?: number;
   ids?: string[];
-  items: (import('./catalog-search.js').CatalogSearchItem & { reason?: string; score?: number | null; singleSourceVotes?: number; episodes?: number | null })[];
+  items: (import('./catalog-search.js').CatalogSearchItem & SearchRatingInfo & { reason?: string; score?: number | null; episodes?: number | null })[];
   hasMore?: boolean;
   total: number;
   page: number;

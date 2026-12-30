@@ -101,12 +101,13 @@ it('按形式过滤先于分页，片名补匹配、关联和隐藏收藏一致�
   expect(calls()).toBe(0);
 });
 
-it('电影按评分排序时保留唯一来源的真实人数，低样本不改变原分', async () => {
+it('低样本电影保留在排序末尾，不参与最低评分筛选', async () => {
   const data = discoveryFixture();
   data.rows.push({ ...data.rows[0], type:'movie', id:15, include:true, date:'1990-04-01', name:'旧城电影',
     rating:{score:10, total:1, rank:null} });
   const { query, calls } = await boot(data);
-  expect((await query('type=movie&sort=rating')).items).toMatchObject([{id:'bgm:15',score:10,singleSourceVotes:1}]);
+  expect((await query('type=movie&sort=rating')).items).toMatchObject([{id:'bgm:15',score:null,insufficient:true}]);
+  expect(await query('type=movie&minScore=1')).toMatchObject({total:0,missingScore:1});
   expect(calls()).toBe(0);
 });
 
@@ -223,8 +224,9 @@ it('只读本地多站分，Filmarks 在硬过期后从评分与门槛立即剔�
     seed.run('mal','882',7,'mal-api');
   } finally { db.close(); }
   const card = () => service.catalogRatings([service.item('bgm:1')!]).ratings['bgm:1']?.score;
-  expect((await query('q=星旅&minScore=8')).items[0]?.score).toBe(8);
-  expect(card()).toBe(8);
+  expect((await query('q=星旅&minScore=7.7')).items[0]?.score).toBe(7.7);
+  expect((await query('q=星旅&minScore=7.8')).total).toBe(0);
+  expect(card()).toBe(7.7);
   advance(7);
   expect(card()).toBe(7);
   expect((await query('q=星旅&sort=rating')).items[0].score).toBe(7);

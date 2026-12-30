@@ -111,7 +111,7 @@ describe('Bangumi 历史资料', () => {
   });
   it('本年已发行电影与单篇随书动画使用有效快照分，不把尚未上映和进度未知的多集作品算作已结束', async () => {
     const dir = await folder();
-    const rows = [3,2,3,2].map((platform, i) => archiveRow({ ...sample, platform, id:601+i,
+    const rows = [3,2,3,2].map((platform, i) => archiveRow({ ...sample, platform, id:601+i, score_details: { '6': 4, '8': 12 },
       name:'同年作品'+i, name_cn:'同年作品'+i, infobox:'|话数=' + (i === 3 ? 4 : 1)
         + '\n|' + (platform === 3 ? '上映年度' : '发售日') + '=2026年12月' + (i === 2 ? 30 : 10) + '日' }, publishedAt)!);
     await publishArchive(dir,{...snapshot(),version:2,rows});

@@ -1,9 +1,10 @@
+import { byRating } from '../shared/ratings.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Anime, CatalogSnapshot, Timezone } from '../shared/types.js';
 import { normalizeSearchTitle, SEARCH_PAGE_SIZE, SEARCH_QUERY_LIMIT } from '../shared/catalog-search.js';
 import { suggestions } from './discovery-suggestions.js';
 import { getAiringStatus, premiereDate } from '../shared/schedule.js';
-import { adaptations, airingLabels, discoveryTags, episodeLabels, isDiscoveryTag, isStaffPosition, kindLabels, MAX_CREDIT_SELECTION, staffRoles, studioPosition, type DiscoveryFilters, type DiscoveryQuery, type DiscoveryResult, type Suggestion } from '../shared/discovery.js';
+import { adaptations, airingLabels, discoveryTags, episodeLabels, isDiscoveryTag, isStaffPosition, kindLabels, MAX_CREDIT_SELECTION, staffRoles, studioPosition, type DiscoveryFilters, type DiscoveryQuery, type DiscoveryResult, type SearchRatingInfo, type Suggestion } from '../shared/discovery.js';
 import { formatLabels, supportsAiringFilter, workFormat, type WorkFormat } from '../shared/work-format.js';
 import { matchingTitles, searchItem } from './catalog-search.js';
 
@@ -147,7 +148,7 @@ function matchingCredits(db: DatabaseSync, works: Anime[], f: DiscoveryFilters) 
 
 export interface SearchFacts {
   scores?: ReadonlyMap<string, number | null>;
-  singleSourceVotes?: ReadonlyMap<string, number>;
+  ratingInfo?: ReadonlyMap<string, SearchRatingInfo>;
   episodes?: ReadonlyMap<string, number | null>;
   adaptations?: ReadonlyMap<string, DiscoveryFilters['adaptation'] | null>;
 }
@@ -195,7 +196,7 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
       && (!f.airing || supportsAiringFilter(item) && getAiringStatus(item, snapshot, now) === f.airing);
   });
   const needsScore = sort === 'rating' || f.minScore !== undefined;
-  const { scores, singleSourceVotes, episodes, adaptations } = needsScore || f.episodes || f.adaptation ? facts(rows, needsScore) : {} as SearchFacts;
+  const { scores, ratingInfo, episodes, adaptations } = needsScore || f.episodes || f.adaptation ? facts(rows, needsScore) : {} as SearchFacts;
   if (f.episodes || f.minScore !== undefined || f.adaptation) rows = rows.filter(item => {
     if (f.adaptation && adaptations?.get(item.id) !== f.adaptation) return false;
     const score = scores?.get(item.id), count = episodes?.get(item.id);
@@ -211,7 +212,7 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
   if (sort || !q) {
     const ranked = rows.map(item => ({ item, date: searchDay(item, snapshot.overrides.events, query.timezone),
       score: sort === 'rating' ? scores?.get(item.id) ?? -1 : 0 }));
-    ranked.sort((a, b) => b.score - a.score || b.date.localeCompare(a.date) || a.item.id.localeCompare(b.item.id));
+    ranked.sort(sort === 'rating' ? byRating : (a, b) => b.date.localeCompare(a.date) || a.item.id.localeCompare(b.item.id));
     rows = ranked.map(entry => entry.item);
   }
   result.total = rows.length;
@@ -221,7 +222,7 @@ export function searchDiscovery(db: DatabaseSync, snapshot: CatalogSnapshot, que
   const slice = query.pick?.length ? rows.filter(item => query.pick!.includes(item.id)) : rows.slice(start, start + SEARCH_PAGE_SIZE);
   result.items = slice.map(item => ({
     ...searchItem(item), reason: item.bangumiId ? reasons?.get(item.bangumiId) : undefined,
-    score: scores?.get(item.id), singleSourceVotes: singleSourceVotes?.get(item.id), episodes: episodes?.get(item.id),
+    score: scores?.get(item.id), ...ratingInfo?.get(item.id), episodes: episodes?.get(item.id),
   }));
   return result;
 }

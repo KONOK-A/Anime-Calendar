@@ -9,6 +9,7 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 // Discard an invalid optional badge without discarding the underlying catalog.
 export function validCardRating(value: unknown): value is CardRating {
   return record(value) && (value.score === null || typeof value.score === 'number' && value.score > 0 && value.score <= 10)
+    && (value.insufficient === undefined || value.insufficient === true && value.score === null)
     && Number.isSafeInteger(value.refreshAt) && Number(value.refreshAt) >= 0
     && (value.expiresAt === undefined || Number.isSafeInteger(value.expiresAt) && Number(value.expiresAt) > 0)
     && (value.provider === undefined || ratingProviders.includes(value.provider as RatingProvider));

@@ -149,7 +149,7 @@ describe('跨站评分缓存服务', () => {
     }, { aniListEnabled: undefined });
     const result = await service.get({ ...item, externalIds: { aniList: 200 } }, bgm, true);
     expect(result.sources.find(source => source.provider === 'anilist')).toMatchObject({ status: 'ready', score: 81, votes: 7 });
-    expect(result).toMatchObject({ score: 7.9, count: 2 });
+    expect(result).toMatchObject({ score: 7.7, count: 2 });
     expect(calls).toHaveLength(1); expect(calls[0]).toMatchObject({ url: 'https://graphql.anilist.co/', method: 'POST' });
     expect(JSON.parse(calls[0].body as string).query).toContain('Media(id:200');
   });
@@ -171,7 +171,7 @@ describe('跨站评分缓存服务', () => {
     expect(new Headers(calls[0].headers).get('X-MAL-CLIENT-ID')).toBe('test-local-client');
     await service.drain();
     const restarted = new MultiRatingService({ db: reopen(), upstream, now: () => new Date('2026-10-31T01:00:00Z'), malClientId: 'test-local-client', aniListEnabled: false }); services.push(restarted);
-    expect(await restarted.get(item, bgm, true)).toMatchObject({ score: 7.9, count: 2 });
+    expect(await restarted.get(item, bgm, true)).toMatchObject({ score: 7.8, count: 2 });
     expect(calls).toHaveLength(1);
   });
   it('首次摘要不等待新来源，过期缓存立即返回且失败保留旧评分并冷却', async () => {
@@ -180,9 +180,9 @@ describe('跨站评分缓存服务', () => {
     expect(await service.get(item, bgm)).toMatchObject({ score: 7.7, count: 1, revalidating: true });
     const waiting = service.get(item, bgm, true);
     await vi.waitFor(() => expect(calls).toBe(1)); release();
-    expect(await waiting).toMatchObject({ score: 8, count: 2 });
+    expect(await waiting).toMatchObject({ score: 7.7, count: 2 });
     advance(); fail = true;
-    expect(await service.get(item, bgm)).toMatchObject({ score: 8, count: 2, revalidating: true });
+    expect(await service.get(item, bgm)).toMatchObject({ score: 7.7, count: 2, revalidating: true });
     const failed = await service.get(item, bgm, true);
     expect(failed.sources.find(source => source.provider === 'mal')).toMatchObject({ score: 8.2, status: 'ready', error: expect.any(String) });
     await service.get(item, bgm, true); expect(calls).toBe(2);
@@ -262,16 +262,16 @@ describe('跨站评分缓存服务', () => {
     await vi.waitFor(() => expect(ids).toEqual([200]));
     const second = service.get(secondItem, bgm, true); await vi.advanceTimersByTimeAsync(2200);
     const [initial, changed] = await Promise.all([first, second]);
-    expect(initial).toMatchObject({ score: 7.9, count: 2 });
+    expect(initial).toMatchObject({ score: 7.7, count: 2 });
     expect(initial.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 80, votes: 7, url: 'https://anilist.co/anime/200', status: 'ready' });
-    expect(changed).toMatchObject({ score: 6.9, count: 2 });
+    expect(changed).toMatchObject({ score: 7.7, count: 2 });
     expect(changed.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 60, votes: 3, url: 'https://anilist.co/anime/201', status: 'ready' });
     await service.drain();
     const restarted = new MultiRatingService({ db: reopen(), upstream, now: () => new Date('2026-10-31T01:00:00Z'), aniListEnabled: true }); services.push(restarted);
     const [cachedFirst, cachedSecond] = await Promise.all([restarted.get(firstItem, bgm, true), restarted.get(secondItem, bgm, true)]);
-    expect(cachedFirst).toMatchObject({ score: 7.9, count: 2 });
+    expect(cachedFirst).toMatchObject({ score: 7.7, count: 2 });
     expect(cachedFirst.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 80, votes: 7, url: 'https://anilist.co/anime/200' });
-    expect(cachedSecond).toMatchObject({ score: 6.9, count: 2 });
+    expect(cachedSecond).toMatchObject({ score: 7.7, count: 2 });
     expect(cachedSecond.sources.find(source => source.provider === 'anilist')).toMatchObject({ score: 60, votes: 3, url: 'https://anilist.co/anime/201' });
     expect(ids).toEqual([200, 201]);
   });
@@ -349,7 +349,7 @@ describe('跨站评分缓存服务', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(await waiting).toMatchObject({ score: 7.7, count: 1, revalidating: true });
       releases.get(124)!();
-      expect(await service.get(other, bgm, true)).toMatchObject({ score: 7.9, count: 2 });
+      expect(await service.get(other, bgm, true)).toMatchObject({ score: 7.7, count: 2 });
       expect(calls).toEqual([123, 124]);
     } finally {
       releases.forEach(release => release()); upstream.close(); await service.drain();

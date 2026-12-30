@@ -3,6 +3,8 @@
 .rating-badge-score{font-size:inherit;font-weight:650;line-height:1.15;letter-spacing:-.025em}
 .rating-badge-label{font-size:12px;line-height:1.5;letter-spacing:.02em;color:var(--muted);font-weight:400}
 .rating-badge.is-unrated{color:var(--muted)}.rating-badge.is-unrated>svg{fill:none}
+.rating-sample{color:var(--muted);font-size:11px;font-weight:500;line-height:1.4}
+.rating-badge-detail .rating-sample,.rating-badge-hero .rating-sample{font-size:14px}
 .rating-badge-hero{gap:6px;font-size:22px;font-weight:600}
 .rating-badge-detail{gap:8px;font-size:30px;min-height:35px}
 .rating-badge-detail .rating-badge-label{margin-left:5px}

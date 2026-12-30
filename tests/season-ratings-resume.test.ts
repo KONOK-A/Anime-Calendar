@@ -5,7 +5,7 @@ import { summarizeRatings, type RatingSummary } from '../shared/scores';
 
 const items = Array.from({ length: 3 }, (_, index) => ({ id: `bgm:${index + 1}`, bangumiId: index + 1 }) as Anime);
 const detail = (id: string): AnimeDetail => ({ id, rating: { score: 7, total: 10, rank: null }, detailFetchedAt: new Date().toISOString(), detailError: null, revalidating: false }) as AnimeDetail;
-const summary = (revalidating = false, error?: string): RatingSummary => summarizeRatings([{ provider: 'mal', score: error ? null : 8, maxScore: 10, votes: null, url: null, fetchedAt: error ? null : new Date().toISOString(), status: error ? 'unavailable' : 'ready', ...(error ? { error } : {}) }], undefined, revalidating);
+const summary = (revalidating = false, error?: string): RatingSummary => summarizeRatings([{ provider: 'mal', score: error ? null : 8, maxScore: 10, votes: error ? null : 20, url: null, fetchedAt: error ? null : new Date().toISOString(), status: error ? 'unavailable' : 'ready', ...(error ? { error } : {}) }], undefined, revalidating);
 const flush = async () => { for (let index = 0; index < 30; index++) await Promise.resolve(); };
 afterEach(() => vi.useRealTimers());
 
@@ -21,7 +21,7 @@ describe('季度评分快照窗口继续复用进度', () => {
     const service = new SeasonRatingService(async id => detail(id), () => new Date(), { summary: read });
     const list = items.slice(0, 1);
     service.get('season', list); await service.drain();
-    expect(service.get('season', list).entries[0]?.summary?.score).toBe(8);
+    expect(service.get('season', list).entries[0]?.summary?.score).toBe(8.5);
     await vi.advanceTimersByTimeAsync(1);
     expect(service.get('season', list).entries[0]?.summary).toMatchObject({ count: 1, score: 7 });
     expect(read).toHaveBeenCalledTimes(1);

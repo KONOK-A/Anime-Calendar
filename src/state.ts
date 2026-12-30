@@ -254,7 +254,8 @@ export function createAppState() {
     const mounted = last.scope.type === 'season'
       ? [...seasonBadges.keys()].filter(id => cardOwners.get(id) && byId.has(id)) : [];
     seasonBadges.clear();
-    if (last.scope.type === 'season' && last.cardRatings) {
+    // Legacy compact badges have no raw votes for recomputing V1.0 offline.
+    if (last.scope.type === 'season' && last.cardRatings && last.ratingVersion === 1) {
       const time = Date.now();
       for (const item of last.catalog.items) {
         const badge = last.cardRatings[item.id];
@@ -432,7 +433,7 @@ export function createAppState() {
       const data = retainUnavailableRatings(incoming, ratingSummaries.get(id), time);
       if (data !== incoming) ratingErrors.set(id, '部分站点暂不可用，已保留之前的评分'); else ratingErrors.delete(id);
       ratingSummaries.set(id, data); ratingIdentities.set(id, identity);
-      if (data.count || !data.revalidating && !data.sources.some(row => row.status === 'unavailable')) seasonBadges.delete(id);
+      if (data.count || data.insufficient || !data.revalidating && !data.sources.some(row => row.status === 'unavailable')) seasonBadges.delete(id);
       if (!data.revalidating && data.retryAfterMs && data.retryAfterMs > QUEUE_RETRY_LIMIT_MS) retryAt.set(id, Date.now() + data.retryAfterMs);
       else retryAt.delete(id);
       // After the first response, individual sources show their own state.

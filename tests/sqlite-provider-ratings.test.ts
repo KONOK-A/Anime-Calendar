@@ -75,10 +75,10 @@ it('第七天到期立即排除旧分和人数，冷却和后台任务不让旧�
   let clock = +now;
   const denied = vi.fn(async () => new Response(null, { status: 403 }));
   const service = start(denied, () => new Date(clock));
-  expect(await service.get(link, bg, true)).toMatchObject({ count: 2, score: 7, fetchedAt: old });
+  expect(await service.get(link, bg, true)).toMatchObject({ count: 2, score: 7.6, fetchedAt: old });
   clock++;
   for (const summary of [service.peekKnown(link, bg), await service.peek(link, bg), await service.get(link, bg, true)]) {
-    expect(summary).toMatchObject({ count: 1, score: 6, fetchedAt: bg.fetchedAt });
+    expect(summary).toMatchObject({ count: 0, score: null, insufficient: true, fetchedAt: bg.fetchedAt });
     expect(summary.sources[2]).toMatchObject({ status: 'unavailable', score: null, votes: null, url: item.filmarksUrl, expired: true });
   }
   expect(denied).toHaveBeenCalledTimes(1);

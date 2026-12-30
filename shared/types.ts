@@ -58,5 +58,6 @@ export type CatalogScope =
 export interface CatalogView {
   schemaVersion: 1; scope: CatalogScope; revision: string; status: AppStatus;
   seasons: { season: string; total: number }[]; catalog: CatalogSnapshot | null; missingIds?: string[];
+  ratingVersion?: 1;
   cardRatings?: Record<string, import('./scores.js').CardRating>;
 }

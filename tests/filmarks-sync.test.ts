@@ -379,9 +379,9 @@ it('电脑离线七天时年内电影仍计分，三十天到期后旧分和人�
   try {
     const item = service.item(movie.id)!;
     const base = { rating: { score: 7.4, total: 1850, rank: null }, fetchedAt: observation.fetchedAt };
-    expect((await scores.peek(item, base)).score).toBe(7.7);
+    expect((await scores.peek(item, base)).score).toBe(7.9);
     now += 7 * day;
-    expect((await scores.peek(item, base)).score).toBe(7.7);
+    expect((await scores.peek(item, base)).score).toBe(7.9);
     now += 23 * day;
     const result = await scores.peek(item, base);
     expect(result.score).toBe(7.4);

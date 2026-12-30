@@ -7,7 +7,7 @@ const stamp = '2026-10-29T04:00:00Z';
 const ratedId = 'bgm:2', unratedId = 'bgm:4';
 const longTitle = '这是用于检查番表评分与作品类型及改编标签不互相挤压的长标题动画作品'.repeat(2);
 const ratings: RatingSummary = {
-  score: 8.3, count: 4, fetchedAt: stamp,
+  season: '2026-3', score: 8.4, count: 3, fetchedAt: stamp,
   sources: [
     { provider: 'bangumi', score: 8, maxScore: 10, votes: 1234, url: 'https://bgm.tv/subject/2', fetchedAt: stamp, status: 'ready' },
     { provider: 'mal', score: 8.2, maxScore: 10, votes: 2345, url: 'https://myanimelist.net/anime/2', fetchedAt: stamp, status: 'ready' },
@@ -16,7 +16,7 @@ const ratings: RatingSummary = {
   ],
 };
 
-async function prepare(page: Page) {
+async function prepare(page: Page, summary = ratings) {
   await page.clock.install({ time: new Date(stamp) });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const item = (id: string, title: string, type: Anime['type'], season: string, anchor: string): Anime => {
@@ -47,7 +47,7 @@ async function prepare(page: Page) {
     const id = decodeURIComponent(encodedId!), anime = items.find(item => item.id === id);
     if (!anime) return route.fulfill({ status: 404, json: { error: '固定样本没有该作品' } });
     if (endpoint === 'ratings') return route.fulfill({ json: {
-      id, ...(id === ratedId ? ratings : { score: null, count: 0, fetchedAt: stamp, sources: [] }),
+      id, ...(id === ratedId ? summary : { score: null, count: 0, fetchedAt: stamp, sources: [] }),
     } });
     if (endpoint === 'credits') return route.fulfill({ json: {
       staff: [], cast: [], sources: { staff: { fetchedAt: stamp, error: null }, cast: { fetchedAt: stamp, error: null } },
@@ -63,13 +63,13 @@ async function prepare(page: Page) {
 
 async function expectCleanBadge(badge: Locator, card = false) {
   await expect(badge).toBeVisible();
-  await expect(badge.locator('.rating-badge-score')).toHaveText('8.3');
-  await expect(badge).toHaveAttribute('aria-label', '综合评分 8.3 / 10');
-  await expect(badge).toHaveAttribute('title', '综合评分 8.3 / 10');
+  await expect(badge.locator('.rating-badge-score')).toHaveText('8.4');
+  await expect(badge).toHaveAttribute('aria-label', '综合评分 8.4 / 10');
+  await expect(badge).toHaveAttribute('title', '综合评分 8.4 / 10');
   await expect(badge.locator('.rating-source-count')).toHaveCount(0);
   await expect(badge).not.toContainText(/\d\s*\/\s*4/);
   if (card) {
-    await expect(badge).toHaveText('8.3');
+    await expect(badge).toHaveText('8.4');
     await expect(badge.locator('svg')).toHaveCount(1);
   }
 }
@@ -167,3 +167,24 @@ for (const [layout, name] of [['columns', '竖列'], ['rows', '横排']] as cons
     }
   });
 }
+
+test('样本不足的作品不显示虚高的分数，详情仍可核对原始评分和人数', async ({ page }) => {
+  await prepare(page, {
+    season: '2026-3', score: null, count: 0, insufficient: true, fetchedAt: stamp,
+    sources: [{ ...ratings.sources[0], score: 10, votes: 1 }, { ...ratings.sources[2] }],
+  });
+  await page.goto('/#/weekly');
+  const badge = page.locator(`.weekly-grid [data-anime-id="${ratedId}"] .card-rating`);
+  await expect(badge).toHaveText('样本不足');
+  await expect(badge).toHaveAttribute('aria-label', '样本不足');
+  await expect(page.locator('.hero-work:not([inert]) .rating-badge')).toHaveText('样本不足');
+  await page.goto('/#/anime/' + ratedId);
+  await expect(page.locator('.detail-rating-row .rating-badge')).toHaveText('样本不足');
+  const panel = page.getByRole('region', { name: '作品评分', exact: true });
+  await expect(panel.locator('[data-provider="bangumi"]')).toContainText('10.0 / 10');
+  await expect(panel.locator('[data-provider="bangumi"]')).toContainText('1 人评分');
+  await expect(panel.locator('[data-provider="filmarks"]')).toContainText('人数未知');
+  await panel.locator('summary').click();
+  await expect(panel.locator('details')).toContainText('番时记综合评分 V1.0');
+  await expect(panel.locator('details')).toContainText('未计入综合分');
+});

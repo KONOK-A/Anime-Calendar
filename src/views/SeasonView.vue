@@ -57,7 +57,6 @@ const summaries = computed(() => {
   const items = new Map(seasonItems.value.map(item => [item.id, item]));
   return new Map(usableRatings.value ? ratings.snapshot.value!.entries.map(entry => [entry.id, entry.summary ?? resolveRatingSummary(undefined, undefined, entry.rating, items.get(entry.id)?.sourceUrl ?? '', entry.fetchedAt)]) : []);
 });
-const scores = computed(() => new Map(usableRatings.value ? ratings.snapshot.value!.entries.map(entry => [entry.id, entry.summary ?? entry.rating]) : []));
 function loadRatings() { return ratings.load(season.value, rankingIds.value, ratingOwner, seasonItems.value); }
 function retryRatings() {
   void loadRatings();
@@ -146,7 +145,7 @@ const candidates = computed(() => {
     && (!searchTerm.value || match(names.value.get(item.id)!, item) >= 0));
 });
 const filtered = computed(() => view.value.hideSaved ? candidates.value.filter(item => !saved.value.has(item.id)) : candidates.value);
-const matching = computed(() => sortSeasonAnime(filtered.value, displayedSort.value, scores.value, state.timezone.value, state.catalog.value?.overrides.events));
+const matching = computed(() => sortSeasonAnime(filtered.value, displayedSort.value, summaries.value, state.timezone.value, state.catalog.value?.overrides.events));
 watch([season, seasonRatingIdentity, () => state.loading.value], (_, __, cleanup) => {
   if (!needsRanking.value || state.loading.value) { ratings.cancel(ratingOwner); return; }
   // Don't start an upstream ranking for every intermediate search keystroke.

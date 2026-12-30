@@ -28,9 +28,12 @@ describe('季度目录排序', () => {
     const list = [{ ...items[0]!, id: 'bgm:2' }, { ...items[0]!, id: 'bgm:1' }];
     expect(sortSeasonAnime(list, 'premiere', new Map([['bgm:2', rating(10)]])).map(anime => anime.id)).toEqual(['bgm:1', 'bgm:2']);
   });
-  it('综合分按换算结果排序，未知评分人数不丢分且与卡片口径一致', () => {
+  it('综合分按换算结果排序，未知评分人数不参与排名，低样本单站原始分也排在有效分之后', () => {
     const scores = new Map([['bgm:2', summarizeRatings([{ provider: 'filmarks', score: 4.4, maxScore: 5, votes: null, url: null, fetchedAt: null, status: 'ready' }])], ['bgm:1', summarizeRatings([{ provider: 'bangumi', score: 8, maxScore: 10, votes: 10, url: null, fetchedAt: null, status: 'ready' }])]]);
-    expect(sortSeasonAnime(items.slice(0, 3), 'rating', scores).map(anime => anime.id)).toEqual(['bgm:2', 'bgm:1', 'bgm:3']);
+    expect(scores.get('bgm:2')?.sources[0]?.score).toBe(4.4);
+    expect(sortSeasonAnime(items.slice(0, 3), 'rating', scores).map(anime => anime.id)).toEqual(['bgm:1', 'bgm:2', 'bgm:3']);
+    const single = new Map([['bgm:1', { ...rating(10), total: 9 }], ['bgm:2', rating(6)]]);
+    expect(sortSeasonAnime(items.slice(0, 2), 'rating', single)[0].id).toBe('bgm:2');
   });
 });
 

@@ -72,7 +72,7 @@ describe('经核实的跨站评分关联', () => {
     expect(calls).toHaveLength(2);
     expect((await service.detail('bgm:1'))?.externalIds).toEqual({ mal: 61987, aniList: 195516 });
     const summary = await service.ratings('bgm:1', true);
-    expect(summary).toMatchObject({ score: 8.2, count: 4 });
+    expect(summary).toMatchObject({ score: 8.2, count: 3 });
     expect(summary?.sources.map(source => source.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
   });
   it('允许仅MAL/AniList的已核实记录，并兼容原有仅Filmarks记录', async () => {

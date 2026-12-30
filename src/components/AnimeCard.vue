@@ -73,14 +73,14 @@ onUnmounted(() => { observer?.disconnect(); feedback?.cancel(); });
 <template>
   <article ref="element" class="anime-card" :data-anime-id="anime.id" :class="{ compact, cancelled: event?.status === 'cancelled', 'lightframe-schedule': lightframe, 'lightframe-poster': !compact && !showNextAiring, 'lightframe-collection': showNextAiring }" @pointermove="pointer.move" @pointerleave="pointer.reset">
     <span v-if="framed" ref="glow" class="card-edge-glow" aria-hidden="true" />
-    <div v-if="event" class="event-time"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><RatingBadge v-if="compact && ratingSummary?.score != null" class="card-rating compact-rating" :summary="ratingSummary" /><span v-if="event.status === 'cancelled' || event.basis !== 'estimated'" class="basis" :class="{ official: event.basis === 'official', hiatus: event.status === 'cancelled' }">{{ event.status === 'cancelled' ? '休播' : event.basis === 'official' ? '官方公告' : '单次放送' }}</span></div>
+    <div v-if="event" class="event-time"><time :datetime="event.at">{{ formatClock(event.at, state.timezone.value) }}</time><RatingBadge v-if="compact && (ratingSummary?.score != null || ratingSummary?.insufficient)" class="card-rating compact-rating" :summary="ratingSummary" /><span v-if="event.status === 'cancelled' || event.basis !== 'estimated'" class="basis" :class="{ official: event.basis === 'official', hiatus: event.status === 'cancelled' }">{{ event.status === 'cancelled' ? '休播' : event.basis === 'official' ? '官方公告' : '单次放送' }}</span></div>
     <a :href="`#/anime/${anime.id}`" :aria-label="`查看${anime.title}${showcase ? '海报' : ''}详情`" :title="anime.originalTitle === anime.title ? anime.title : `${anime.title} / ${anime.originalTitle}`" class="anime-link" />
     <button ref="saveButton" class="save-card" :class="{ saved }" :aria-label="`${saved ? '取消追番' : '追番'}${anime.title}`" :aria-pressed="saved" @click="toggleSaved"><Icon name="bookmark" :size="17" /></button>
     <div class="anime-card-body">
       <div ref="posterFrame" class="poster-frame">
         <Poster v-if="posterRevealed" :id="anime.id" :active="visible" :revision="detail?.detailFetchedAt" :size="compact ? 'thumb' : 'card'" :image="detail?.image" :title="anime.title" :theme="state.appearance.theme.value" />
         <span v-else class="poster" aria-hidden="true" />
-        <RatingBadge v-if="!compact && ratingSummary?.score != null" class="card-rating" :summary="ratingSummary" />
+        <RatingBadge v-if="!compact && (ratingSummary?.score != null || ratingSummary?.insufficient)" class="card-rating" :summary="ratingSummary" />
       </div>
       <div class="card-copy">
         <div class="card-title-row">

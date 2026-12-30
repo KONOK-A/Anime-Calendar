@@ -1,13 +1,15 @@
 import { ref, shallowRef } from 'vue';
 import type { Anime, SeasonRatingEntry, SeasonRatings } from '../shared/types';
-import { expireSeasonRatings, isSeasonRatings, validRating } from '../shared/ratings';
+import { expireSeasonRatings, isSeasonRatings, bangumiScore } from '../shared/ratings';
 import type { DataCache } from './data-cache';
 import { retainUnavailableRatings, type RatingSummary } from '../shared/scores';
 
-type RatingItem = Pick<Anime, 'id' | 'externalIds' | 'filmarksUrl'>;
-export const ratingItemIdentity = (item?: RatingItem) => `${item?.id ?? 'unknown'}:${item?.externalIds?.mal ?? ''}:${item?.externalIds?.aniList ?? ''}:${item?.filmarksUrl ?? ''}`;
+type RatingItem = Pick<Anime, 'id' | 'externalIds' | 'filmarksUrl'> & Partial<Pick<Anime, 'season'>>;
+export const ratingItemIdentity = (item?: RatingItem) => `${item?.id ?? 'unknown'}:${item?.season ?? ''}:${item?.externalIds?.mal ?? ''}:${item?.externalIds?.aniList ?? ''}:${item?.filmarksUrl ?? ''}`;
 export function ratingMatchesItem(summary: RatingSummary | null | undefined, item?: RatingItem): boolean {
   if (!item) return true;
+  // Old multi-source summaries lack the premiere season needed to apply V1.0 offsets.
+  if (item.season && summary && (summary.season || summary.count > 1) && item.season !== summary.season) return false;
   if ((summary?.sources.find(row => row.provider === 'filmarks')?.url ?? null) !== (item.filmarksUrl ?? null)) return false;
   return (['mal', 'anilist'] as const).every(provider => {
     const id = item.externalIds?.[provider === 'mal' ? 'mal' : 'aniList'];
@@ -24,7 +26,7 @@ export function createSeasonRatings(cache: DataCache, fetcher: typeof fetch = fe
   const owners = new Set<object>(), defaultOwner = {};
   const matches = (data: SeasonRatings, season: string, ids: string[]) => data.scope.season === season && data.ids.length === ids.length && [...data.ids].sort().join(',') === ids.join(',');
   const complete = (data: SeasonRatings) => data.entries.length === data.total && (data.status !== 'loading' || data.processed === data.total) && data.updatedAt !== null;
-  const scored = (entry: SeasonRatingEntry | undefined) => entry?.summary !== undefined ? entry.summary.score !== null : validRating(entry?.rating);
+  const scored = (entry: SeasonRatingEntry | undefined) => entry?.summary !== undefined ? entry.summary.score !== null : bangumiScore(entry?.rating) !== null;
   function expire(now: number) {
     if (snapshot.value) snapshot.value = expireSeasonRatings(snapshot.value, now);
   }
