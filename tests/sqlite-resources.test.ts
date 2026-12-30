@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ARCHIVE_FILE, ARCHIVE_RATING_AGE, ArchiveIndex } from '../server/archive.js';
 import { LegacyCache, detailCacheKey, ratingCacheKey } from '../server/sqlite/legacy.js';
-import { aniListBody, malApiUrl } from '../server/multi-ratings.js';
+import { malApiUrl } from '../server/multi-ratings.js';
 import { normalizeCatalog } from '../server/normalize.js';
 import { openDatabase, transaction } from '../server/sqlite/database.js';
 import { loadResources } from '../server/sqlite/resources.js';
@@ -75,7 +75,7 @@ it('按原始量尺保存外站评分，MAL 网页和 API 按时间合并，旧�
   await save(ratingCacheKey('mal', mal), malData);
   await save(ratingCacheKey('filmarks', film), { provider: 'filmarks', url: film, score: null, votes: null, status: 'unrated',
     maxScore: 5, fetchedAt: at, filmarksCountsVersion: 1 });
-  await save(ratingCacheKey('anilist', 'https://graphql.anilist.co/|' + aniListBody(57)), { provider: 'anilist',
+  await save(ratingCacheKey('anilist', 'https://graphql.anilist.co/|{"query":"{Media(id:57,type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}"}'), { provider: 'anilist',
     url: 'https://anilist.co/anime/57', score: 78, votes: 11, status: 'ready', maxScore: 100, fetchedAt: at });
   const batch = await loadResources(dir, snapshot, new ArchiveIndex(), new Map(), now);
   expect(batch.skipped).toBe(0);

@@ -28,7 +28,7 @@ const providers = ['mal', 'filmarks', 'anilist'] as const;
 const MAX_PENDING = 96, SEASON_PENDING = 24;
 const keyFor = (spec: Spec) => spec.provider + ':' + spec.externalKey;
 export const malApiUrl = (id: number) => `https://api.myanimelist.net/v2/anime/${id}?fields=mean,num_scoring_users`;
-export const aniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${id},type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}` });
+export const aniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${id},type:ANIME){id type averageScore meanScore stats{scoreDistribution{score amount}}}}` });
 
 /** Ratings own only their bounded background queue; HTTP retries/concurrency remain with UpstreamClient. */
 export class MultiRatingService {

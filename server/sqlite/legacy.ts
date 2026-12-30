@@ -8,13 +8,16 @@ import { trustedCover } from '../bangumi-preview.js';
 import { parseCacheEnvelope } from '../cache.js';
 import { calendarDay, positive } from '../catalog-supplement.js';
 import { normalizeCast, normalizeCharacterName, normalizeStaff } from '../credits.js';
-import { aniListBody, malApiUrl } from '../multi-ratings.js';
+import { malApiUrl } from '../multi-ratings.js';
 import { instant } from '../normalize.js';
 import { metadata } from '../metadata.js';
 
 type Resource = readonly [kind: string, key: string, fetchedAt: string, json: string];
 type Rating = [provider: RatingProvider, key: string, score: number | null, votes: number | null,
   status: 'ready' | 'unrated', fetchedAt: string, feed: string];
+
+// File cache keys included the original GraphQL request. Keep them independent of live queries.
+const legacyAniListBody = (id: number) => JSON.stringify({ query: `{Media(id:${id},type:ANIME){id type averageScore stats{scoreDistribution{score amount}}}}` });
 
 export const detailCacheKey = (id: string) => `detail-${createHash('sha256').update(id).digest('hex').slice(0, 24)}`;
 export const ratingCacheKey = (provider: Exclude<RatingProvider, 'bangumi'>, url: string) =>
@@ -76,7 +79,7 @@ export async function importLegacyResources(directory: string, snapshot: Catalog
     }
     if (positive(aniList)) {
       await external('anilist', String(aniList), `https://anilist.co/anime/${aniList}`,
-        `https://graphql.anilist.co/|${aniListBody(aniList)}`, 'anilist');
+        `https://graphql.anilist.co/|${legacyAniListBody(aniList)}`, 'anilist');
     }
     const film = parseFilmarksUrl(item.filmarksUrl);
     if (film && item.filmarksUrl) await external('filmarks', filmarksKey(film), item.filmarksUrl, item.filmarksUrl, 'filmarks');

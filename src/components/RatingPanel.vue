@@ -37,6 +37,7 @@ const errorMessage = computed(() => {
         <p>番时记综合评分 V1.0 将各站分数换算为 10 分制。评分人数越少，影响越小。人数充足时，各站权重接近相同。</p>
         <p>至少一个站点有 10 人评分才显示分数。人数未知的来源只展示原始分，单站评分注明来源。</p>
         <p>综合分按首播季度校正各站打分尺度。各站评分越接近，校正幅度越小。评分人数按站点分开显示，不做合计。</p>
+        <p v-if="rows.some(row => row.provider === 'anilist' && (row.status === 'ready' || row.status === 'unrated'))">AniList 优先采用加权平均分，未公布时采用该站的普通平均分。两者都没有时，仅显示已知的评分人数。</p>
         <p>MyAnimeList 的评分可能略有延迟。</p>
         <p v-if="summary?.fetchedAt">更新于 {{ new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(summary.fetchedAt)) }}（北京时间）。</p>
         <p v-for="row in notes" :key="row.provider">{{ row.name }}：{{ row.note }}</p>

@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
-import type { ProviderRatings, RatingRow } from './sqlite/provider-ratings.js';
+import { needsAniListMean, type ProviderRatings, type RatingRow } from './sqlite/provider-ratings.js';
 import type { RatingItem } from './multi-ratings.js';
 
 const DAY = 86_400_000;
@@ -41,7 +41,7 @@ export async function planRatingUpdates(sqlite: ProviderRatings, items: readonly
       const active = isActive(item.id);
       const add = (provider: ManagedProvider) => {
         const row = observed[provider][index];
-        if (row && ratingRefreshAt(item, active, Date.parse(row.fetched_at)) > now) return;
+        if (row && !needsAniListMean(row) && ratingRefreshAt(item, active, Date.parse(row.fetched_at)) > now) return;
         // Coverage only sets priority. Display and scoring use the normal validity rules.
         const priority = active ? 0 : row ? 3 : coverage[index] >= 2 ? 1 : 2;
         buckets[provider][priority].push(item);

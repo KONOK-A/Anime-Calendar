@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Anime } from '../shared/types.js';
 import { MultiRatingService } from '../server/multi-ratings.js';
 import { openDatabase } from '../server/sqlite/database.js';
 import { UpstreamClient } from '../server/upstream.js';
@@ -166,4 +167,46 @@ it('刷新过程中入库的更新观测不会被旧结果覆盖，返回值与�
   const result = await service.get({ ...item, externalIds: {} }, bangumi, true);
   expect(result.sources[2]).toMatchObject({ score: 4, votes: 16 });
   expect(db.prepare('SELECT score,votes FROM ratings').get()).toEqual({ score: 4, votes: 16 });
+});
+
+it('有票无分的旧 AniList 缓存只提前复查一次，重开后复用均分或已核实的无分结果', async () => {
+  const older = new Date(+now - 60_000).toISOString();
+  const add = db.prepare("INSERT INTO ratings VALUES('anilist',?,NULL,43,'unrated',?,'anilist')");
+  add.run('157330', older);
+  add.run('58', older);
+  const movie = { ...item, filmarksUrl: undefined, externalIds: { aniList: 157330 }, season: '2026-4', begin: '2026-11-13', type: 'movie' as const };
+  const other = { ...movie, id: 'bgm:2', externalIds: { aniList: 58 } };
+  const request = vi.fn(async (_url: string, init?: RequestInit) => {
+    const query = JSON.parse(String(init?.body)).query;
+    const id = query.includes('id:157330') ? 157330 : 58;
+    return Response.json({ data: { Media: { id, type: 'ANIME', averageScore: null, meanScore: id === 157330 ? 68 : null,
+      stats: { scoreDistribution: [{ score: 70, amount: 45 }] } } } });
+  });
+  const service = start(request);
+  expect((await service.peek(movie, bangumi)).score).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  const catalog = [movie];
+  await service.maintain(() => catalog);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(request.mock.calls[0]![1]?.body)).query).toContain('averageScore meanScore');
+  const result = await service.peek(movie, bangumi);
+  expect(result.sources[3]).toMatchObject({ score: 68, votes: 45, status: 'ready' });
+  expect(result).toMatchObject({ score: 6.8, count: 1 });
+  expect(service.searchScores([movie as Anime], () => bangumi).scores.get(movie.id)).toBe(6.8);
+  service.close(); db.close();
+  db = openDatabase(join(dir, 'test.sqlite'));
+  const next = start(request);
+  expect((await next.get(movie, bangumi, true)).score).toBe(6.8);
+  expect((await next.get(other, bangumi, true)).sources[3]).toMatchObject({ status: 'unrated', votes: 45 });
+  expect(request).toHaveBeenCalledTimes(2);
+  const restored = start(request);
+  const updated = [movie, other];
+  await restored.maintain(() => updated);
+  await restored.get(other, bangumi, true);
+  expect(request).toHaveBeenCalledTimes(2);
+
+  const later = start(async () => Response.json({ data: { Media: {
+    id: 157330, type: 'ANIME', averageScore: 72, meanScore: 69, stats: { scoreDistribution: [{ score: 70, amount: 150 }] },
+  } } }), () => new Date(+now + 8 * 86_400_000));
+  expect((await later.get(movie, bangumi, true)).sources[3]).toMatchObject({ score: 72, votes: 150 });
 });

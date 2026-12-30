@@ -18,6 +18,7 @@ export function parseMalRating(raw: unknown, id: number, mode: 'official' | 'jik
 export function parseAniListRating(raw: unknown, id: number): ParsedRating {
   if (!isRecord(raw) || raw.errors !== undefined || !isRecord(raw.data) || !isRecord(raw.data.Media) || raw.data.Media.id !== id || raw.data.Media.type !== 'ANIME') throw new Error('AniList 作品响应无效');
   const media = raw.data.Media, stats = isRecord(media.stats) ? media.stats : {};
+  if (media.averageScore === undefined && media.meanScore === undefined) throw new Error('AniList 评分字段缺失');
   let count: number | null = null;
   if (Array.isArray(stats.scoreDistribution) && stats.scoreDistribution.length) {
     const seen = new Set<number>(); let total = 0, valid = true;
@@ -27,7 +28,9 @@ export function parseAniListRating(raw: unknown, id: number): ParsedRating {
     }
     if (valid && Number.isSafeInteger(total)) count = total;
   }
-  return { score: count === 0 ? null : score(media.averageScore, 100), votes: count };
+  // Some titles expose a mean and vote distribution before the weighted score appears.
+  const value = count === 0 ? null : score(media.averageScore, 100) ?? score(media.meanScore, 100);
+  return { score: value, votes: count };
 }
 const attributes = (tag: string) => new Map([...tag.matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(match => [match[1].toLowerCase(), match[2] ?? match[3]]));
 export function parseMalPageRating(html: string, id: number): ParsedRating {

@@ -77,6 +77,20 @@ describe('评分来源解析', () => {
     expect(parseMalPageRating(malPage(fake + malAggregate('7.26', '3717')), 59787)).toEqual({ score: 7.26, votes: 3717 });
     expect((globalThis as Record<string, unknown>).malPageExecuted).toBeUndefined();
   });
+  it('AniList 优先加权分，未公布时回退普通均分，人数仍来自评分分布', () => {
+    const parse = (averageScore: unknown, meanScore: unknown, amount = 45) => parseAniListRating({ data: {
+      Media: { id: 157330, type: 'ANIME', averageScore, meanScore, stats: { scoreDistribution: [{ score: 70, amount }] } },
+    } }, 157330);
+    expect(parse(null, 68)).toEqual({ score: 68, votes: 45 });
+    expect(parse(76, 68)).toEqual({ score: 76, votes: 45 });
+    expect(parse(76, 'bad')).toEqual({ score: 76, votes: 45 });
+    expect(parse(null, null)).toEqual({ score: null, votes: 45 });
+    expect(parse(null, 68, 0)).toEqual({ score: null, votes: 0 });
+    expect(parse(null, 68, -1)).toEqual({ score: 68, votes: null });
+    expect(() => parse(undefined, undefined)).toThrow();
+    expect(() => parse(null, 110)).toThrow();
+    expect(() => parse('bad', 68)).toThrow();
+  });
   it('AniList人数只累加有效评分分布，不能使用收藏或追踪人数', () => {
     expect(parseAniListRating({ data: { Media: { id: 200, type: 'ANIME', averageScore: 81, popularity: 999, stats: { scoreDistribution: [{ score: 10, amount: 2 }, { score: 80, amount: 5 }] } } } }, 200)).toEqual({ score: 81, votes: 7 });
     expect(parseAniListRating({ data: { Media: { id: 200, type: 'ANIME', averageScore: 81 } } }, 200).votes).toBeNull();

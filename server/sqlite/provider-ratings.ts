@@ -22,7 +22,12 @@ export interface ExternalRatingKey {
 }
 
 type LinkedItem = Pick<Anime, 'bangumiId' | 'externalIds' | 'filmarksUrl'>;
-export interface RatingRow { idx: number; external_key: string; score: number | null; votes: number | null; fetched_at: string }
+export interface RatingRow { idx: number; external_key: string; score: number | null; votes: number | null; fetched_at: string; feed: string }
+
+// Older AniList requests did not include meanScore. Only negative entries with votes need an early retry.
+export function needsAniListMean(row: Pick<RatingRow, 'feed' | 'votes' | 'score'>) {
+  return row.feed === 'anilist' && row.score === null && (row.votes ?? 0) > 0;
+}
 
 function externalKey(item: LinkedItem, provider: RatingProvider) {
   if (provider === 'bangumi') return item.bangumiId?.toString();
@@ -45,7 +50,7 @@ export class ProviderRatings {
     this.batch = db.prepare(`SELECT k.key AS idx,r.score,r.votes,r.status,r.fetched_at,r.feed
       FROM json_each(?) k CROSS JOIN ratings r
       WHERE r.provider=json_extract(k.value,'$[0]') AND r.external_key=json_extract(k.value,'$[1]')`);
-    this.scores = db.prepare(`SELECT k.key AS idx,r.external_key,r.score,r.votes,r.fetched_at FROM json_each(?) k
+    this.scores = db.prepare(`SELECT k.key AS idx,r.external_key,r.score,r.votes,r.fetched_at,r.feed FROM json_each(?) k
       CROSS JOIN ratings r WHERE r.provider=? AND r.external_key=k.value`);
     this.save = ratingWriter(db);
   }
@@ -85,13 +90,15 @@ export class ProviderRatings {
     if (!row) return null;
     const source = { provider, maxScore, url: link, score: row.score, votes: row.votes, fetchedAt: row.fetched_at, status: row.status };
     if (!validProviderRating(source)) return null;
-    return { source, needsRefresh: provider === 'filmarks' && row.feed === 'filmarks-legacy',
+    return { source, needsRefresh: provider === 'anilist'
+      ? needsAniListMean({ feed: String(row.feed), ...source }) : provider === 'filmarks' && row.feed === 'filmarks-legacy',
       synced: provider === 'filmarks' && row.feed === 'filmarks-sync' };
   }
 
   write(spec: ExternalRatingKey & { url: string }, source: ProviderRating) {
     const { provider, externalKey } = spec;
-    const feed = provider === 'mal' ? (spec.url === spec.link ? 'mal-page' : 'mal-api') : provider;
+    const feed = provider === 'mal' ? (spec.url === spec.link ? 'mal-page' : 'mal-api')
+      : provider === 'anilist' ? 'anilist-v2' : provider;
     const result = this.save.run(provider, externalKey, source.score, source.votes, source.status, source.fetchedAt, feed);
     if (!result.changes) return this.read(spec)?.source ?? source;
     return source;
