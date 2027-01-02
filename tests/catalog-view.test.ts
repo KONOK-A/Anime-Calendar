@@ -3,7 +3,7 @@ import { databaseName, openDatabase } from '../server/sqlite/database.js';
 import { writeResource } from '../server/sqlite/detail-cache.js';
 import { createServer } from 'node:http';
 import { listenTestServer } from './support/listen.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -121,7 +121,10 @@ describe('按页面读取目录', () => {
     expect(calls()).toBe(before);
   });
 
-  it('周表包含跨季在播和当季待定，不下载无关季度，保留完整季度索引', async () => {
+  it('周表包含跨季在播和当季待定，不下载无关季度，保留完整季度索引', async ({ onTestFinished }) => {
+    // The HTTP route defaults the season from the clock, independently of the service fixture.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-29T04:00:00Z') });
+    onTestFinished(() => { vi.useRealTimers(); });
     const { url } = await boot();
     const response = await fetch(`${url}/api/catalog/weekly?week=2026-10-26&timezone=Asia/Shanghai`);
     expect(response.status).toBe(200);
@@ -182,6 +185,26 @@ describe('按页面读取目录', () => {
       const item = result.items.find(item => item.id === id);
       expect(item).toMatchObject({ id, season });
       expect(Object.keys(item!).sort()).toEqual(['id', 'originalTitle', 'season', 'title', 'type']);
+    }
+    expect(calls()).toBe(before);
+  });
+  it('搜索少女歌剧时兼容标题装饰符，TV 前缀优先于剧场版别名', async () => {
+    const { url, service, source, calls } = await boot();
+    const name = '少女☆歌剧 Revue Starlight';
+    source.items[0]!.title = '劇場版 少女☆歌劇 レヴュースタァライト';
+    source.items[0]!.titleTranslate = { 'zh-Hans': ['剧场版 ' + name, '剧场版 少女歌剧 Revue Starlight'] };
+    source.items[2]!.title = '少女☆歌劇 レヴュースタァライト';
+    source.items[2]!.titleTranslate = { 'zh-Hans': [name] };
+    await service.refresh();
+    const before = calls();
+    for (const prefix of ['', 'discover=1&']) {
+      for (const query of ['少女歌剧', '少女☆歌剧', '少女歌劇', '少女★歌剧', '少女歌剧 Revue']) {
+        const response = await fetch(`${url}/api/catalog/search?${prefix}q=${encodeURIComponent(query)}`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ total: 2, items: [
+          { id: 'bgm:3', title: name }, { id: 'bgm:1', title: '剧场版 ' + name },
+        ] });
+      }
     }
     expect(calls()).toBe(before);
   });

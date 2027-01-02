@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { getAiringStatus, seasonLabel } from '../../shared/schedule';
 import { formatLabels, supportsAiringFilter, workFormat } from '../../shared/work-format';
-import { createWorkMatcher, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
+import { createWorkMatcher, indexWorkTitles, normalizeSearchTitle, SEARCH_QUERY_LIMIT } from '../../shared/catalog-search';
 import { resolveAdaptation } from '../../shared/adaptation';
 import { useAppState } from '../state';
 import type { CatalogColumns } from '../presentation';
@@ -126,7 +126,7 @@ const activeFilters = computed(() => [
 ].filter(Boolean));
 const hasFilters = computed(() => Boolean(searchTerm.value || type.value || activeFilters.value.length));
 const names = computed(() => new Map(seasonItems.value.map(item =>
-  [item.id, [item.title, item.originalTitle, ...item.aliases].map(normalizeSearchTitle)])));
+  [item.id, indexWorkTitles([item.title, item.originalTitle, ...item.aliases])])));
 const adaptationById = computed(() => new Map(seasonItems.value.map(item => {
   const detail = state.details.get(item.id);
   const label = resolveAdaptation(item.adaptation, detail);

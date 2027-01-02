@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { matchingTitles } from '../server/catalog-search';
 import { sortSeasonAnime } from '../src/season-sort';
 import type { Anime, AnimeRating } from '../shared/types';
 import { summarizeRatings } from '../shared/scores';
-import { createCatalogMatcher, createWorkMatcher, normalizeSearchTitle } from '../shared/catalog-search';
+import { createCatalogMatcher, createWorkMatcher, indexWorkTitles, normalizeSearchTitle } from '../shared/catalog-search';
 const items = Array.from({ length: 25 }, (_, index) => ({ id: `bgm:${index + 1}`, begin: `2026-10-${String(index + 1).padStart(2, '0')}` }) as Anime);
 const rating = (score: number): AnimeRating => ({ score, total: 20, rank: null });
 describe('季度目录排序', () => {
@@ -38,10 +39,48 @@ describe('季度目录排序', () => {
 });
 
 describe('全站、追番和季度共用标题匹配', () => {
+  const work = (title: string, aliases: string[] = []): Anime => ({
+    ...items[0]!, title, originalTitle: title, type: 'tv', aliases, season: '2026-4',
+  });
+
+  it('对标题、原名和别名容忍常见装饰与不可见字符，不合并不同别名', () => {
+    for (const [title, query] of [
+      ['恋とプロデューサー～EVOL×LOVE～', '恋とプロデューサー～EVOL×LOVE～'],
+      ['恋とプロデューサー～EVOL×LOVE～', '恋とプロデューサー EVOLxLOVE'],
+      ['安倍桥魔法☆商店街', '安倍桥魔法商店街'], ['摇曳露营△ 第二季', '摇曳露营第二季'],
+      ['Candy☆Boy OVA', 'CandyBoy OVA'], ['少女歌剧', '少女☆歌剧'], ['七色♥旋律♪', '七色♡旋律'],
+      ['旅途～归来～', '旅途归来'], ['旅途～归来～', '旅途〜归来'], ['星\u200b之\u034f旅', '星之旅'],
+      ['You`re Under Arrest', "You're Under Arrest"], ['IS ＜学园＞ 2', 'IS学园2'],
+      ['妖狐×仆SS', '妖狐仆SS'], ['妖狐×仆SS', '妖狐x仆SS'], ['HUNTER×HUNTER', 'Hunter X Hunter'],
+    ]) {
+      expect(matchingTitles([work(title)], query), title).toHaveLength(1);
+    }
+    expect(matchingTitles([work('无关', ['少女☆甲', '乙☆歌剧'])], '少女 歌剧')).toHaveLength(0);
+    expect(matchingTitles([work('星☆旅', ['旧~星☆旅'])], '旧星旅')).toHaveLength(1);
+  });
+
+  it('同等级先匹配原样标题，保留有意义的符号和作品形式边界', () => {
+    const titles = [work('剧场版 星旅'), work('星旅前传'), work('星☆旅'), work('星旅')];
+    expect(matchingTitles(titles, '星旅').map(x => x.title)).toEqual(['星旅', '星☆旅', '星旅前传', '剧场版 星旅']);
+    expect(matchingTitles(titles, '星☆旅')[0]?.title).toBe('星☆旅');
+    expect(matchingTitles(titles, '☆').map(x => x.title)).toEqual(['星☆旅']);
+    for (const [title, query] of [['BLOOD', 'BLOOD+'], ['星旅', '星∞旅'], ['东京食尸鬼√A', '东京食尸鬼A'],
+      ['3×3 EYES', '33eyes'], ['DD 北斗神拳', 'D×D'], ['星旅', '星☆'], ['妖狐×仆SS', 'x'], ['星☆旅 ROAD', '星旅 OAD'], ['星☆旅 SPY', '星旅 SP']]) {
+      expect(matchingTitles([work(title)], query), query).toHaveLength(0);
+    }
+    expect(matchingTitles([{ ...work('星☆旅'), type: 'movie' }], '星旅剧场版')).toHaveLength(1);
+    expect(normalizeSearchTitle('星☆旅')).not.toEqual(normalizeSearchTitle('星旅'));
+  });
+
+  it('重复关键词要在同一个名称中出现足够次数', () => {
+    const titles = [work('Hunter'), work('City Hunter'), work('Hunter and Hunter'), work('HUNTER×HUNTER')];
+    expect(matchingTitles(titles, 'hunter hunter').map(x => x.title)).toEqual(['HUNTER×HUNTER', 'Hunter and Hunter']);
+  });
+
   it('缩写命中对应作品形式和独立标题词，不误中英文单词的局部字母', () => {
     function matches(query: string, title: string, fields: Partial<Anime> = {}) {
       const work = { ...items[0]!, title, originalTitle: title, type: 'tv' as const, aliases: [], ...fields };
-      return createWorkMatcher(query)([title, ...work.aliases].map(normalizeSearchTitle), work) >= 0;
+      return createWorkMatcher(query)(indexWorkTitles([title, ...work.aliases]), work) >= 0;
     }
     expect(matches('OAD', 'RELOADED')).toBe(false);
     expect(matches('OVA', 'Nova')).toBe(false);

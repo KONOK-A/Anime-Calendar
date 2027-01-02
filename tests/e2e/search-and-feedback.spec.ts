@@ -56,6 +56,23 @@ test('周表和季度卡片复制完整展示片名，点击不进入详情', as
   }
 });
 
+test('标题带装饰符的搜索在全站、季度和追番结果一致', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('anime-calendar:favorites:v1', '["bgm:1","bgm:2"]'));
+  for (const [route, label, selector] of [
+    ['search', '搜索全站作品', '.catalog-search-results li'],
+    ['season/2026/4', '搜索作品', '.catalog-page .anime-card'],
+    ['favorites', '搜索追番作品', '.watch-library .watch-entry'],
+  ]) {
+    await page.goto('/#/' + route);
+    if (route === 'favorites') await page.getByRole('button', { name: '全部作品', exact: true }).click();
+    const input = page.getByRole('searchbox', { name: label, exact: true });
+    await input.fill('星☆旅');
+    const rows = page.locator(selector);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('星旅');
+  }
+});
+
 test('从季度目录按原名查找历史作品，返回后保留搜索', async ({ page }) => {
   const requested: string[] = [];
   page.on('request', request => requested.push(new URL(request.url()).pathname));

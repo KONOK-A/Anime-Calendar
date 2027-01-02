@@ -1,14 +1,14 @@
-import { createWorkMatcher, normalizeSearchTitle, SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search.js';
+import { createWorkMatcher, indexWorkTitles, SEARCH_PAGE_SIZE, type CatalogSearchItem, type CatalogSearchResult } from '../shared/catalog-search.js';
 import type { Anime } from '../shared/types.js';
 
-const indexes = new WeakMap<Anime[], { item: Anime; names: string[] }[]>();
+const indexes = new WeakMap<Anime[], { item: Anime; names: ReturnType<typeof indexWorkTitles> }[]>();
 
 function searchIndex(items: Anime[]) {
   const existing = indexes.get(items);
   if (existing) return existing;
   const index = items.map(item => ({
     item,
-    names: [...new Set([item.title, item.originalTitle, ...item.aliases].map(normalizeSearchTitle).filter(Boolean))],
+    names: indexWorkTitles([item.title, item.originalTitle, ...item.aliases]),
   })).sort((a, b) => b.item.season.localeCompare(a.item.season));
   indexes.set(items, index);
   return index;
@@ -16,10 +16,10 @@ function searchIndex(items: Anime[]) {
 
 export function matchingTitles(items: Anime[], query: string) {
   const match = createWorkMatcher(query);
-  const matches: Anime[][] = [[], [], [], [], []];
+  const matches: Anime[][] = [];
   for (const entry of searchIndex(items)) {
     const rank = match(entry.names, entry.item);
-    matches[rank]?.push(entry.item);
+    if (rank >= 0) (matches[rank] ??= []).push(entry.item);
   }
   return matches.flat();
 }

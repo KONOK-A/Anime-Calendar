@@ -1,5 +1,5 @@
 import { computed, onUnmounted, shallowRef, watch, type Ref } from 'vue';
-import { createWorkMatcher, normalizeSearchTitle } from '../../shared/catalog-search';
+import { createWorkMatcher, indexWorkTitles, normalizeSearchTitle } from '../../shared/catalog-search';
 import { WATCHLIST_PAGE_SIZE, type WatchBrowse } from '../browse';
 import { defaultWatchRecord, type WatchRecord, type WatchTitle } from './model';
 
@@ -24,7 +24,7 @@ export function useWatchResults(browse: WatchBrowse, { scope, savedIds, records,
   const searchIndex = computed(() => new Map(scope.value.map(id => {
     const item = titles.get(id);
     const names = item ? [item.title, item.originalTitle, ...item.aliases, id] : [id];
-    return [id, names.map(normalizeSearchTitle)];
+    return [id, indexWorkTitles(names)];
   })));
 
   // Only filtering and sorting see the old record during consecutive increments.
