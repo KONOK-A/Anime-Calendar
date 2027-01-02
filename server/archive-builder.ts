@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -89,7 +89,9 @@ export async function catalogReleaseIds(directory: string) {
   return linked;
 }
 
-export async function buildArchive(file: string, release: ArchiveRelease, linked = new Set<number>()) {
+type ArchiveProgress = (stage: string, metrics: Record<string, number>) => void;
+
+export async function buildArchive(file: string, release: ArchiveRelease, linked = new Set<number>(), progress?: ArchiveProgress) {
   const zip = await openPromise(file, { autoClose: false });
   const entries = new Map<string, Entry>();
   async function read(name: string, accept: (row: Record<string, unknown>) => void) {
@@ -117,7 +119,9 @@ export async function buildArchive(file: string, release: ArchiveRelease, linked
       tags.push(...subjectTags(raw.id, raw));
     });
     if (rows.length < 6000) throw Error('快照中可用的动画条目异常偏少');
+    progress?.('subjects', { indexed: rows.length, subjects: subjects.size });
     const { discovery, recuts } = await extractDiscovery(read, subjects, tags);
+    progress?.('discovery', { staff: discovery.staff.length, cast: discovery.cast.length, related: discovery.related.length });
     for (const row of rows) if (recuts.has(row.id) && (row.type === 'movie' || row.type === 'ova')) {
       row.include = false;
       row.recut = true;
@@ -126,20 +130,46 @@ export async function buildArchive(file: string, release: ArchiveRelease, linked
   } finally { zip.close(); }
 }
 
-export async function publishArchive(directory: string, data: ArchiveData) {
+// Only the comparison fields should stay reachable during extraction and compression.
+async function archiveStamp(path: string) {
+  try {
+    const file = await stat(path);
+    return [file.ino, file.size, file.mtimeMs].join(':');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+export async function inspectArchive(directory: string) {
+  const path = join(directory, ARCHIVE_FILE);
+  const stamp = await archiveStamp(path);
+  const data = stamp ? await readArchive(path).catch(() => null) : null;
+  return { stamp, snapshot: data ? {
+    version: data.version, digest: data.digest, publishedAt: data.publishedAt,
+    count: data.rows.length, hasDiscovery: !!data.discovery,
+  } : null };
+}
+
+export async function publishArchive(directory: string, data: ArchiveData, options: {
+  previous?: Awaited<ReturnType<typeof inspectArchive>>;
+  progress?: ArchiveProgress;
+} = {}) {
   validateArchive(data);
   const path = join(directory, ARCHIVE_FILE);
-  const previous = await readArchive(path).catch(() => null);
-  if (previous) {
-    if (previous.publishedAt > data.publishedAt || data.rows.length < previous.rows.length * 0.9) {
-      throw Error('新快照过旧或条目异常减少，保留已有索引');
-    }
-    await atomicWrite(path + '.previous', await readFile(path));
+  const { stamp, snapshot } = options.previous ?? await inspectArchive(directory);
+  if (snapshot && (snapshot.publishedAt > data.publishedAt || data.rows.length < snapshot.count * 0.9)) {
+    throw Error('新快照过旧或条目异常减少，保留已有索引');
   }
   const json = JSON.stringify(data);
-  if (Buffer.byteLength(json) > 64 * 1024 * 1024) throw Error('快照索引展开体积异常');
+  const size = Buffer.byteLength(json);
+  if (size > 64 * 1024 * 1024) throw Error('快照索引展开体积异常');
+  options.progress?.('serialize', { bytes: size });
   const bytes = await compress(json);
   if (bytes.length > 32 * 1024 * 1024) throw Error('快照索引大小异常');
+  options.progress?.('compress', { bytes: bytes.length });
+  if (await archiveStamp(path) !== stamp) throw Error('构建期间索引已变化，请重新检查快照');
+  if (snapshot) await atomicWrite(path + '.previous', await readFile(path));
   await atomicWrite(path, bytes);
   return bytes.length;
 }

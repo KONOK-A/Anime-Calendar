@@ -63,7 +63,10 @@ describe('Archive discovery', () => {
     } finally { members.subject = original; members['subject-relations'] = links; }
   });
   it('按职位、条目和角色建立关联，区分同名主体、不同版本和无配音角色', async () => {
-    const data = await buildArchive('sample', { digest: '1'.repeat(64), publishedAt: '2026-12-15T21:00:00Z', filename: '', url: '', size: 1 });
+    const steps: string[] = [];
+    const data = await buildArchive('sample', { digest: '1'.repeat(64), publishedAt: '2026-12-15T21:00:00Z', filename: '', url: '', size: 1 },
+      new Set(), step => steps.push(step));
+    expect(steps).toEqual(['subjects', 'discovery']);
     const index = validateArchive(JSON.parse(JSON.stringify(data))).discovery;
     expect(index?.staff).toEqual([[1,10,67], [1,11,67], [1,13,2], [1,13,10], [2,10,67]]);
     expect(index?.people).toHaveLength(4);

@@ -1,18 +1,53 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, unlink } from 'node:fs/promises';
+import { lstat, open, readdir, rmdir, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 
 const latest = 'https://raw.githubusercontent.com/bangumi/Archive/master/aux/latest.json';
 const releaseBase = 'https://github.com/bangumi/Archive/releases/download/archive/';
 const assets = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
+export const downloadPrefix = 'bangumi-archive-tmp-';
+const releaseName = /^dump-\d{4}-\d\d-\d\d\.\d{6}Z\.zip$/;
 const maxSize = 1024 ** 3;
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface ArchiveRelease { filename: string; url: string; size: number; digest: string; publishedAt: string }
 
 function validSource(filename: string, url: string, size: number) {
-  return /^dump-\d{4}-\d\d-\d\d\.\d{6}Z\.zip$/.test(filename) && url === releaseBase + filename
+  return releaseName.test(filename) && url === releaseBase + filename
     && Number.isSafeInteger(size) && size > 0 && size <= maxSize;
+}
+
+// Downloads time out in 15 minutes. Leave recent work and any unfamiliar contents alone.
+export async function cleanupArchiveDownloads(directory: string, now = Date.now()) {
+  const cutoff = now - 12 * 60 * 60_000;
+  let removed = 0, failed = 0;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const legacy = entry.name.startsWith('archive-');
+    const prefix = legacy ? 'archive-' : downloadPrefix;
+    if (!entry.name.startsWith(prefix) || !/^[a-zA-Z0-9]{6}$/.test(entry.name.slice(prefix.length))) continue;
+    const folder = join(directory, entry.name);
+    try {
+      const dir = await lstat(folder);
+      if (!dir.isDirectory() || dir.mtimeMs >= cutoff) continue;
+      // The old prefix was generic. Only reclaim private mkdtemp directories on the server.
+      if (legacy && (process.getuid?.() !== dir.uid || (dir.mode & 0o777) !== 0o700)) continue;
+      const files = await readdir(folder);
+      if (files.length !== 1 || !releaseName.test(files[0])) continue;
+      const zip = join(folder, files[0]);
+      const info = await lstat(zip);
+      if (!info.isFile() || info.nlink !== 1 || info.uid !== dir.uid || info.mtimeMs >= cutoff) continue;
+      // An old in-place download was created with the directory entry and written afterwards.
+      if (legacy && info.mtimeMs <= dir.mtimeMs) continue;
+      await unlink(zip);
+      await rmdir(folder);
+      removed++;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed++;
+    }
+  }
+  return { removed, failed };
 }
 
 export async function latestRelease(fetcher: Fetcher = fetch): Promise<ArchiveRelease> {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { databaseName } from '../server/sqlite/database.js';
 import { importLocalCatalog } from '../server/sqlite/import.js';
-import { archiveRow, publishArchive } from '../server/archive-builder.js';
+import { archiveRow, inspectArchive, publishArchive } from '../server/archive-builder.js';
 import { ARCHIVE_FILE, ArchiveIndex, readArchive, type ArchiveData } from '../server/archive.js';
 import { AnimeService } from '../server/service.js';
 import { searchCatalog } from '../server/catalog-search.js';
@@ -259,6 +259,33 @@ describe('Bangumi 历史资料', () => {
     expect((await older.ratings('bgm:42', true))?.sources[0].score).toBe(8.1);
     expect(calls).toHaveLength(1);
   });
+  it('更新检查只保留摘要，发布时仍拒绝异常缩水和构建期间被替换的快照', async () => {
+    const dir = await folder();
+    const first = snapshot();
+    first.rows.push(snapshot(43).rows[0]!);
+    await publishArchive(dir, first);
+    const previous = await inspectArchive(dir);
+    expect(previous.snapshot).toEqual({ version: 1, publishedAt, digest: first.digest, count: 2, hasDiscovery: false });
+    await expect(publishArchive(dir, snapshot(), { previous })).rejects.toThrow('条目异常减少');
+
+    const newer = { ...first, publishedAt: '2026-12-21T00:00:00.000Z' };
+    await publishArchive(dir, newer);
+    await expect(publishArchive(dir, first, { previous })).rejects.toThrow('已变化');
+    expect(await readArchive(join(dir, ARCHIVE_FILE))).toEqual(newer);
+    expect(await readArchive(join(dir, ARCHIVE_FILE + '.previous'))).toEqual(first);
+  });
+
+  it('只在新索引通过校验和压缩后备份并替换，保留手动调用方式', async () => {
+    const dir = await folder();
+    const previous = await inspectArchive(dir);
+    const steps: string[] = [];
+    const bytes = await publishArchive(dir, snapshot(), { previous, progress: stage => steps.push(stage) });
+    expect(steps).toEqual(['serialize', 'compress']);
+    expect((await readFile(join(dir, ARCHIVE_FILE))).length).toBe(bytes);
+    await expect(publishArchive(dir, snapshot(50), { previous })).rejects.toThrow('已变化');
+    expect(await readArchive(join(dir, ARCHIVE_FILE))).toEqual(snapshot());
+  });
+
   it('更新失败不会替换可用索引，磁盘损坏后可恢复上一份完整数据', async () => {
     const dir = await folder(), file = join(dir, ARCHIVE_FILE);
     const first = snapshot();

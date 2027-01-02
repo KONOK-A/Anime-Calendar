@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { downloadRelease, latestRelease, verifyRelease } from '../server/archive-download.js';
+import { cleanupArchiveDownloads, downloadRelease, latestRelease, verifyRelease } from '../server/archive-download.js';
 
 const file = 'dump-2026-04-07.210100Z.zip';
 const bytes = Buffer.from('测试快照内容');
@@ -81,6 +81,53 @@ describe('Bangumi Archive 官方快照', () => {
       expect(await readdir(directory!)).toEqual([]);
     }
     await expect(downloadRelease({ ...release, url: 'https://example.org' }, path, async () => new Response(bytes))).rejects.toThrow('来源');
+  });
+
+  it('只清理由更新任务遗留的旧下载，不动新任务、混合目录、链接和手动文件', async () => {
+    const saved = await destination();
+    const root = directory!;
+    const now = Date.now(), old = new Date(now - 2 * 86_400_000);
+    await writeFile(saved, bytes);
+    const make = async (name: string, filename = file) => {
+      const path = join(root, name);
+      await mkdir(path);
+      const zip = join(path, filename);
+      await writeFile(zip, bytes);
+      await utimes(zip, old, old);
+      await utimes(path, old, old);
+      return zip;
+    };
+    await make('bangumi-archive-tmp-abc123');
+    const fresh = await make('bangumi-archive-tmp-DEF345');
+    await utimes(fresh, new Date(now), new Date(now));
+    const mixed = await make('bangumi-archive-tmp-GHI678');
+    await writeFile(join(root, 'bangumi-archive-tmp-GHI678', 'keep'), '保留');
+    await utimes(join(root, 'bangumi-archive-tmp-GHI678'), old, old);
+    const manual = await make('archive-backup-2026');
+    const generic = await make('archive-backup');
+    const legacyDir = await mkdtemp(join(root, 'archive-'));
+    const legacy = join(legacyDir, file);
+    await writeFile(legacy, bytes);
+    const finished = new Date(+old + 35_000);
+    await utimes(legacy, finished, finished);
+    await utimes(legacyDir, old, old);
+    const foreign = await make('bangumi-archive-tmp-XYZ123', 'other.zip');
+    const linked = join(root, 'bangumi-archive-tmp-QRS456');
+    await mkdir(linked);
+    await link(saved, join(linked, file));
+    await utimes(saved, old, old);
+    await utimes(linked, old, old);
+    await symlink(join(root, 'archive-backup-2026'), join(root, 'bangumi-archive-tmp-abcDEF'), 'junction');
+
+    // Only POSIX can verify ownership and private directory permissions on legacy downloads.
+    expect(await cleanupArchiveDownloads(root, now)).toEqual({ removed: process.getuid ? 2 : 1, failed: 0 });
+    if (process.getuid) await expect(readdir(legacyDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    else expect(await readFile(legacy)).toEqual(bytes);
+    expect(await readdir(root)).not.toContain('bangumi-archive-tmp-abc123');
+    for (const kept of [saved, fresh, mixed, manual, generic, foreign, join(linked, file), join(root, 'bangumi-archive-tmp-abcDEF', file)]) {
+      expect(await readFile(kept)).toEqual(bytes);
+    }
+    expect(await cleanupArchiveDownloads(root, now)).toEqual({ removed: 0, failed: 0 });
   });
 
   it('下载中断、超长、截断或校验失败只删除本次下载', async () => {
