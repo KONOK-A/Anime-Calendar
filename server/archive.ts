@@ -13,7 +13,7 @@ import { isRecord, parseRule } from './normalize.js';
 
 export const ARCHIVE_FILE = 'bangumi-archive.json.gz';
 export const ARCHIVE_RATING_AGE = 14 * 86_400_000;
-export type ListedReleases = ReadonlyMap<string, Pick<Anime, 'type' | 'originalTitle'>>;
+export type ListedReleases = ReadonlyMap<string, Pick<Anime, 'type' | 'originalTitle' | 'begin'>>;
 export interface ArchiveRow {
   id: number;
   name: string;
@@ -32,14 +32,14 @@ export interface ArchiveRow {
   tags: string[];
   include: boolean;
 }
-export const archiveVersion = 3;
-export interface ArchiveData { version: 1 | 2 | typeof archiveVersion; digest: string; publishedAt: string; rows: ArchiveRow[]; discovery?: DiscoveryArchive }
+export const archiveVersion = 4;
+export interface ArchiveData { version: 1 | 2 | 3 | typeof archiveVersion; digest: string; publishedAt: string; rows: ArchiveRow[]; discovery?: DiscoveryArchive }
 
 const strings = (a: unknown) => Array.isArray(a) && a.every(s => typeof s === 'string');
 const unpack = promisify(gunzip);
 
 export function validateArchive(raw: unknown): ArchiveData {
-  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== archiveVersion) || typeof raw.digest !== 'string' || !/^[a-f0-9]{64}$/.test(raw.digest)
+  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== archiveVersion) || typeof raw.digest !== 'string' || !/^[a-f0-9]{64}$/.test(raw.digest)
     || typeof raw.publishedAt !== 'string' || !Number.isFinite(Date.parse(raw.publishedAt))
     || !Array.isArray(raw.rows) || !raw.rows.length) throw Error('快照索引格式无效');
   const seen = new Set<number>();
@@ -81,11 +81,14 @@ export class ArchiveIndex {
   get revision() { return this.version === 1 ? this.digest : this.version + ':' + this.digest; }
   warning = '';
   readonly titleConflicts = new Set<number>();
+  readonly heldReleases = new Map<number, Pick<ArchiveRow, 'type' | 'date'>>();
 
   // A missing publisher file must not prevent unrelated sources from refreshing.
   // SQLite retains the normalized Archive rows already matched to the site.
-  restore(data: ArchiveData) {
-    this.rows = new Map(validateArchive(data).rows.map(row => [row.id, row]));
+  restore(raw: unknown) {
+    const data = validateArchive(raw);
+    this.rows = new Map(data.rows.map(row => [row.id, row]));
+    this.heldReleases.clear();
     this.publishedAt = data.publishedAt;
     this.version = data.version;
     this.digest = data.digest;
@@ -118,6 +121,7 @@ export class ArchiveIndex {
       try { data = await readArchive(source); } catch { return false; }
     }
     this.modified = modified;
+    this.heldReleases.clear();
     this.partial = false;
     this.discovery = data.discovery;
     this.discoveryPath = data.discovery ? source : undefined;
@@ -141,9 +145,24 @@ export class ArchiveIndex {
   get(item: Anime) { return item.bangumiId ? this.rows.get(item.bangumiId) : undefined; }
   get size() { return this.rows.size; }
 
+  // Only the catalog may reuse the previous premiere. Keep the source row intact for SQLite and rechecks.
+  retainUndatedReleases(previous: ListedReleases | undefined, facts: ReadonlyMap<string, CatalogFact>) {
+    this.heldReleases.clear();
+    if (!previous) return;
+    for (const row of this.rows.values()) {
+      if (row.date || !isReleaseType(row.type) || row.recut || !row.tags.includes('日本')) continue;
+      const id = 'bgm:' + row.id, prior = previous.get(id);
+      if (!prior || !isReleaseType(prior.type) || !calendarDay(prior.begin) || prior.begin > this.publishedAt.slice(0, 10)
+          || prior.originalTitle.normalize('NFKC') !== row.name.normalize('NFKC') || facts.get(id)?.releaseDate) continue;
+      this.heldReleases.set(row.id, { type: prior.type, date: prior.begin });
+    }
+  }
+
   accepts(item: Pick<Anime, 'type' | 'bangumiId' | 'begin'>, fact?: CatalogFact) {
     if (!isReleaseType(item.type)) return true;
     if (fact?.onlineFilm && item.type === 'movie') return true;
+    const held = item.bangumiId && this.heldReleases.get(item.bangumiId);
+    if (held) return held.type === item.type;
     const row = item.bangumiId ? this.rows.get(item.bangumiId) : undefined;
     if (row) return row.type === item.type && !!(fact?.releaseDate || row.date && !row.recut);
     // A new, date-confirmed listing may predate the weekly snapshot.
@@ -164,7 +183,9 @@ export class ArchiveIndex {
       names.add(titleKey(row.title, row.type));
     }
     const groups = new Map<string, ArchiveRow[]>();
-    for (const r of this.rows.values()) {
+    for (const raw of this.rows.values()) {
+      const held = this.heldReleases.get(raw.id);
+      const r = held ? { ...raw, ...held, include: true } : raw;
       const reviewed = isReleaseType(r.type) ? facts.get('bgm:' + r.id)?.releaseDate : undefined;
       if ((!r.include && !reviewed) || ids.has(r.id)) continue;
       const key = titleKey(r.name, r.type);
@@ -196,11 +217,13 @@ export class ArchiveIndex {
     const title = (item.title === item.originalTitle || isReleaseType(item.type)) && /\p{Script=Han}/u.test(row.cn) ? row.cn : item.title;
     const aliases = [...new Set([...item.aliases, row.name, row.cn, ...row.aliases].filter(Boolean))];
     const result = { ...item, title, aliases };
-    if (isReleaseType(item.type) && item.type === row.type) {
-      if (row.date) {
-        result.begin = row.date;
-        result.season = seasonFrom(row.date);
+    if (isReleaseType(item.type)) {
+      const release = this.heldReleases.get(row.id) ?? row;
+      if (item.type === release.type && release.date) {
+        result.begin = release.date;
+        result.season = seasonFrom(release.date);
       }
+      if (row.type !== item.type) return result;
       if (row.edition) result.edition = row.edition;
       if (row.releaseRegion) result.releaseRegion = row.releaseRegion;
       if (row.type === 'ova' && row.episodes) result.releaseEpisodes = row.episodes;

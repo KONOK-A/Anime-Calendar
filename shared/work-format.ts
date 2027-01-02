@@ -25,7 +25,9 @@ export function isRelease(item: Media) {
 }
 
 export function releaseLabel(item: Media & { onlineFilm?: boolean; releaseRegion?: 'JP' }) {
-  if (item.type === 'movie') return item.onlineFilm ? '网络首发' : item.releaseRegion === 'JP' ? '日本上映' : '上映';
+  if (item.type === 'movie' && item.onlineFilm) return '网络首发';
+  if (item.releaseRegion === 'JP' && (item.type === 'movie' || item.type === 'ova' && item.edition !== 'oad')) return '日本上映';
+  if (item.type === 'movie') return '上映';
   if (item.type === 'ova') return item.edition === 'oad' ? '随书发售' : '首次发售';
   return '首播';
 }

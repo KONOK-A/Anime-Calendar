@@ -10,6 +10,7 @@ import { ARCHIVE_FILE, ArchiveIndex, readArchive, type ArchiveData } from '../se
 import { AnimeService } from '../server/service.js';
 import { searchCatalog } from '../server/catalog-search.js';
 import { getAiringStatus } from '../shared/schedule.js';
+import { releaseLabel } from '../shared/work-format.js';
 import { rawCatalog, rawCalendar } from './fixtures.js';
 
 const publishedAt = '2026-12-15T21:03:43.000Z';
@@ -28,12 +29,12 @@ async function folder() {
   dirs.push(dir);
   return dir;
 }
-async function create(dir: string, date = '2026-12-21', live = false) {
+async function create(dir: string, date = '2026-12-21', live = false, catalog: unknown = rawCatalog) {
   const requests: string[] = [];
   const service = await AnimeService.open({ directory: dir, overridesPath: join(dir, 'overrides.json'),
     now: () => new Date(date + 'T01:00:00Z'), fetcher: async url => {
       if (url.endsWith('/calendar')) return Response.json(rawCalendar);
-      if (url.includes('raw.githubusercontent.com')) return Response.json(rawCatalog);
+      if (url.includes('raw.githubusercontent.com')) return Response.json(catalog);
       requests.push(url);
       if (live && url.endsWith('/subjects/42')) return Response.json({ id: 42, name: '古い旅',
         images: { large: 'https://lain.bgm.tv/poster.jpg' }, eps: 13, summary: '新版简介', rating: { score: 8.1, total: 14 } });
@@ -49,6 +50,30 @@ afterEach(async () => {
 });
 
 describe('Bangumi 历史资料', () => {
+  it('动画未来 2015 四部短片以正式公映日入春季，音乐少女与同名 TV 分开', async () => {
+    const dir = await folder();
+    for (const file of ['catalog-additions.json', 'catalog-facts.json']) {
+      await writeFile(join(dir, file), await readFile(new URL('../data/' + file, import.meta.url)));
+    }
+    const rows = ['クミとチューリップ', '音楽少女', 'ハッピーカムカム', 'アキの奏で'].map((name, i) =>
+      archiveRow({ ...sample, id: 108009 + i, name, name_cn: '', platform: i === 1 ? 2 : 3,
+        infobox: i === 1 ? '|发售日= ' : '|上映年度=2015年3月22日' }, publishedAt)!);
+    rows.push(archiveRow({ ...sample, id: 240366, name: '音楽少女', name_cn: '音乐少女', date: '2018-07-06' }, publishedAt)!);
+    await publishArchive(dir, { ...snapshot(), rows });
+    const { service } = await create(dir);
+    for (const id of [108010, 108009, 108011, 108012]) {
+      expect(service.item('bgm:' + id)).toMatchObject({ type: 'movie', begin: '2015-04-17', season: '2015-2' });
+    }
+    expect(service.item('bgm:240366')).toMatchObject({ type: 'tv', season: '2018-3' });
+    const film = { title: '音楽少女', lang: 'ja', type: 'movie', begin: '2015-03-22T16:00:00Z',
+      sites: [{ site: 'bangumi', id: '108010' }, { site: 'mal', id: '29511' }, { site: 'aniList', id: '21071' }] };
+    const { service: refreshed } = await create(dir, '2026-12-22', false, { ...rawCatalog, items: [...rawCatalog.items, film] });
+    expect(refreshed.item('bgm:108010')).toMatchObject({
+      type: 'movie', begin: '2015-04-17', externalIds: { mal: 29511, aniList: 21071 },
+    });
+    expect(refreshed.catalog()!.items.filter(a => a.bangumiId === 108010)).toHaveLength(1);
+  });
+
   it.each(['重启', '离线重导'])('%s时已有独立发行版仍在列，新增同名候选待核', async mode => {
     const dir = await folder();
     const first = archiveRow({ ...sample, platform: 2, infobox: '|发售日=2001年1月8日' }, publishedAt)!;
@@ -73,12 +98,12 @@ describe('Bangumi 历史资料', () => {
         .toEqual([{ source_key: '43' }]);
     } finally { db.close(); }
   });
-  it('同一来源包重提取后使用新版资料，缺包时可从 SQLite 读取该版本', async () => {
+  it.each([3, 4] as const)('同一来源包重提取后使用 v%i 资料，缺包时可从 SQLite 读取该版本', async version => {
     const dir = await folder();
     const ova = archiveRow({ ...sample, platform: 2, infobox: '|发售日=2010年6月18日' }, publishedAt)!;
     await publishArchive(dir, { ...snapshot(), version: 2, rows: [ova] });
     expect((await create(dir)).service.item('bgm:42')?.edition).toBeUndefined();
-    await publishArchive(dir, { ...snapshot(), version: 3, rows: [{ ...ova, edition: 'oad' }] });
+    await publishArchive(dir, { ...snapshot(), version, rows: [{ ...ova, edition: 'oad' }] });
     expect((await create(dir)).service.item('bgm:42')?.edition).toBe('oad');
     await writeFile(join(dir, ARCHIVE_FILE), 'broken');
     expect((await create(dir)).service.item('bgm:42')?.edition).toBe('oad');
@@ -121,6 +146,23 @@ describe('Bangumi 历史资料', () => {
     expect(requests).toEqual([]);
     const { service:expired } = await create(dir, '2026-12-31');
     expect(expired.searchDiscovery({ filters:{ season:'2026-4', minScore:7 } })?.items).toEqual([]);
+  });
+  it('已核实的剧场先行 OVA 保留原类型，按日本公映日跨季，不把院线日标为发售日', async () => {
+    const dir = await folder();
+    await writeFile(join(dir, 'catalog-facts.json'), await readFile(new URL('../data/catalog-facts.json', import.meta.url)));
+    const ids = [191302, 208825, 208826, 208827, 208829];
+    const rows = [...ids, 999].map((id, i) => archiveRow({ ...sample, id, name: '第' + (i + 1) + '话',
+      name_cn: '', platform: 2, infobox: id === 208829 ? '|发售日=\n|上映年度=2026年10月9日' : '|发售日=2024年3月27日' }, publishedAt)!);
+    await publishArchive(dir, { ...snapshot(), rows });
+    const { service } = await create(dir);
+    const series = ids.map(id => service.item('bgm:' + id)!);
+    expect(series.map(a => a.season)).toEqual(['2017-4', '2019-2', '2021-1', '2023-4', '2026-4']);
+    for (const item of series) {
+      expect(item.type).toBe('ova');
+      expect(releaseLabel(item)).toBe('日本上映');
+    }
+    expect(series[4].begin).toBe('2026-10-09');
+    expect(releaseLabel(service.item('bgm:999')!)).toBe('首次发售');
   });
   it('Annict 的同日补证不能使仅有影院日的 OVA 或未核准的总集重新入库', async () => {
     const dir = await folder();
@@ -167,6 +209,23 @@ describe('Bangumi 历史资料', () => {
     expect(archiveRow({ ...raw, name: '旧日之旅 総集編' }, publishedAt)?.include).toBeFalsy();
     expect(archiveRow({ ...raw, summary: '同系列的第一部非总集篇剧场动画。' }, publishedAt)?.include).toBe(true);
     expect(archiveRow({ ...raw, meta_tags: [] }, publishedAt)?.include).toBe(false);
+  });
+  it('上映资料可跨行和跨字段，优先明确的日本公映，不使用其他地区、影展或冲突的日期', () => {
+    const movie = (infobox: string) => archiveRow({ ...sample, platform: 3, infobox }, publishedAt);
+    expect(movie('|上映年度={\r\n[美国|2000年8月25日]\r\n[日本|2001年4月21日]\r\n}'))
+      .toMatchObject({ date: '2001-04-21', releaseRegion: 'JP', include: true });
+    expect(movie('|上映年度=2011年7月26日（美国）\n|其他上映年度=2011年9月3日（日本）'))
+      .toMatchObject({ date: '2011-09-03', releaseRegion: 'JP' });
+    expect(movie('|上映年度=1\n|上映日=2008-10-04')?.date).toBe('2008-10-04');
+    expect(movie('|上映年度=2023年6月21日（菲律宾）/2023年6月29日（台湾、香港）/2023年7月7日（日本）')?.date).toBe('2023-07-07');
+    expect(movie('|上映年度=2018/01/05(台湾) / 2019/11/29(日本)')?.date).toBe('2019-11-29');
+    expect(movie('|上映年度=2015年3月22日（电影节）\n|劇場公開日=2015年4月17日')?.date).toBe('2015-04-17');
+    for (const box of [
+      '|上映年度={\n[美国|2000年8月25日]\n[日本电影节|2001年4月21日]\n}',
+      '|上映日=2015年1月1日(日本)\n|公開日=2015年4月1日（日本）',
+      '|上映年度=2000年\n|其他上映年度=2001年4月21日',
+      '|上映年度={\n[日本|2019年2月29日]\n}\n|别名={\n[日本|2015年5月5日]\n}',
+    ]) expect(movie(box)?.date).toBe('');
   });
   it('随书捆绑证据独立于标题，普通影碟与游戏附赠不能直接推定 OAD', () => {
     const ova = { ...sample, platform: 2, name: 'ROAD', infobox: '|发售日=2011年3月10日\n|话数=1' };
@@ -308,6 +367,42 @@ describe('Bangumi 历史资料', () => {
     await expect(readArchive(file)).rejects.toThrow();
   });
 
+  it.each(['重启', '离线重导'])('%s时单部发行日期丢失仍保留原类型与日期，来源恢复后解除待核', async mode => {
+    const dir = await folder();
+    const movies = Array.from({ length: 60 }, (_, i) => archiveRow({ ...sample, id: 301 + i, platform: 3,
+      name: '电影' + i, name_cn: '', infobox: i === 5 ? '|上映年度=2027年1月5日' : '|上映年度=2019年4月3日' }, publishedAt)!);
+    await publishArchive(dir, { ...snapshot(), rows: movies });
+    const { service } = await create(dir);
+    expect(service.item('bgm:301')?.type).toBe('movie');
+    await service.drain();
+    const missing = { ...movies[0]!, date: '', include: false };
+    const rows = [
+      { ...missing, type: 'ova' as const, edition: 'oad' as const }, { ...missing, id: 302, name: '电影1' },
+      { ...missing, id: 303, name: '电影2', recut: true as const },
+      { ...missing, id: 304, name: '不同的作品' }, { ...missing, id: 400, name: '未知新片' },
+      { ...missing, id: 306, name: '电影5' }, ...movies.slice(6),
+    ];
+    await publishArchive(dir, { ...snapshot(), digest: '2'.repeat(64), rows });
+    if (mode === '离线重导') {
+      const result = await importLocalCatalog(dir, join(dir, 'overrides.json'), { now: new Date('2026-12-21T01:00:00Z') });
+      expect(result.listed).toBe(58);
+    }
+    const { service: next } = await create(dir);
+    for (const id of [301, 302]) {
+      expect(next.item('bgm:' + id)).toMatchObject({ type: 'movie', begin: '2019-04-03', season: '2019-2' });
+    }
+    expect(next.item('bgm:301')?.edition).toBeUndefined();
+    for (const id of [303, 304, 305, 306, 400]) expect(next.item('bgm:' + id)).toBeUndefined();
+    const db = new DatabaseSync(join(dir, databaseName), { readOnly: true });
+    try {
+      const pending = db.prepare("SELECT source_key FROM review_issues WHERE source='archive' AND reason='missing-release-date' ORDER BY source_key");
+      expect(pending.all().map(r => r.source_key)).toEqual(['301', '302']);
+      await publishArchive(dir, { ...snapshot(), digest: '3'.repeat(64), rows: movies.map(m => ({ ...m, date: '2019-06-15' })) });
+      await next.refresh();
+      expect(next.item('bgm:301')?.begin).toBe('2019-06-15');
+      expect(pending.all()).toEqual([]);
+    } finally { db.close(); }
+  });
   it('快照行数未变但上映日字段消失时保留已发布作品，修复来源后可再更新', async () => {
     const dir = await folder();
     const first = { ...snapshot(), version: 2 as const, rows: Array.from({length: 20}, (_, i) =>

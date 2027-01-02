@@ -75,7 +75,7 @@ describe('Archive discovery', () => {
     expect(index?.cast).toEqual(expect.arrayContaining([[1,12,12,1,0], [1,12,13,1,3], [2,12,13,2,0], [1,99,0,2,0]]));
     expect(index?.cast).toHaveLength(4);
     expect(index?.tags).toEqual([[1,'校园',null], [1,'推理',30]]);
-    expect(data.version).toBe(3);
+    expect(data.version).toBe(4);
     expect(index?.related).toEqual([[1,2,3], [1,5,6], [2,4,10], [6,2,5]]);
     expect(data.rows.find(row => row.id === 6)?.include).toBe(false);
     expect(data.rows[0].tags).toContain('星工房');

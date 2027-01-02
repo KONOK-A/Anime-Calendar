@@ -16,9 +16,11 @@ function listedReleases(path: string): ListedReleases | undefined {
   if (!statSync(path, { throwIfNoEntry: false })?.size) return;
   const db = openDatabase(path, { readOnly: true });
   try {
-    const rows = db.prepare(`SELECT p.public_id, a.type, a.original_title FROM anime a
+    const rows = db.prepare(`SELECT p.public_id, a.type, a.original_title, a.begin_raw FROM anime a
       JOIN public_ids p ON p.anime_id=a.id WHERE a.listed=1 AND a.type IN ('movie','ova')`).all();
-    return new Map(rows.map(row => [String(row.public_id), { type: row.type as 'movie' | 'ova', originalTitle: String(row.original_title) }]));
+    return new Map(rows.map(row => [String(row.public_id), {
+      type: row.type as 'movie' | 'ova', originalTitle: String(row.original_title), begin: String(row.begin_raw),
+    }]));
   } finally { db.close(); }
 }
 

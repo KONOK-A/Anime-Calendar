@@ -16,20 +16,30 @@ export function releaseTitle(title: string) {
 
 // A subject's generic date can refer to a festival, a later TV showing or
 // a disc reissue. Prefer the field for the original medium, in Japan.
-export function releaseDay(box: string, type: 'ova' | 'movie') {
-  const field = type === 'movie'
-    ? /^\|\s*(?:上映年度|上映日[期]?|公开日|劇場公開日|首映日)\s*=\s*([^|}]*)/m
-    : /^\|\s*(?:发售日[期]?|发行日[期]?|発売日|首发日)\s*=\s*([^|}]*)/m;
-  const text = field.exec(box)?.[1]?.normalize('NFKC') ?? '';
-  const days = new Set<string>();
-  for (const match of text.matchAll(/(?<!\d)(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?(?!\d)\s*(?:\(([^)\n]*)\))?/g)) {
-    const [, y, m, d, region] = match;
-    const day = y + '-' + m!.padStart(2, '0') + '-' + d!.padStart(2, '0');
-    if (!calendarDay(day)) continue;
-    if (region && /^日本(?:上映|首映|公開|公映)?$/.test(region.trim())) return day;
-    if (!region || type === 'ova' && /^(?:第?\d+[巻卷]|BD|DVD)$/.test(region.trim())) days.add(day);
+export function releaseInfo(box: string, type: 'ova' | 'movie') {
+  const fields = type === 'movie'
+    ? /^(?:上映年度|上映日期?|公开日|公開日|劇場公開日|首映日|其他上映年度)$/
+    : /^(?:发售日期?|发行日期?|発売日|首发日)$/;
+  const japanese = new Set<string>(), unmarked = new Set<string>();
+  for (const [, key, value] of box.matchAll(/^\|[ \t]*([^\s=|]+)[ \t]*=[ \t]*(\{[^{}]*\}|[^\r\n|{}]*)/gm)) {
+    if (!fields.test(key!)) continue;
+    const text = value!.normalize('NFKC');
+    const parts = text.startsWith('{')
+      ? Array.from(text.matchAll(/\[([^\]|\r\n]+)\|([^\]|\r\n]+)\]/g), m => m[2] + '(' + m[1] + ')')
+      : text.split(/[、,;]|\/(?=\s*\d{4})|(?<=\))(?=\d{4})/);
+    for (const part of parts) {
+      const date = /^(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?\s*(?:\(([^)]+)\))?$/.exec(part.trim());
+      if (!date) continue;
+      const day = date[1] + '-' + date[2]!.padStart(2, '0') + '-' + date[3]!.padStart(2, '0');
+      if (!calendarDay(day)) continue;
+      const region = date[4]?.trim();
+      if (region && /^日本(?:上映|首映|公開|公映)?$/.test(region)) japanese.add(day);
+      else if (key !== '其他上映年度' && (!region || type === 'ova' && /^(?:第?\d+[巻卷]|BD|DVD)$/.test(region))) unmarked.add(day);
+    }
   }
-  return days.size === 1 ? [...days][0]! : '';
+  const days = japanese.size ? japanese : unmarked;
+  const day = days.size === 1 ? [...days][0]! : '';
+  return { day, japanesePremiere: type === 'movie' && !!day && japanese.size === 1 };
 }
 
 export function bundledWithBook(description: string, title: string) {

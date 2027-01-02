@@ -334,10 +334,15 @@ export class AnimeService {
     else this.issues.delete('archive');
   }
   private supplementedBase(base: CatalogBase) {
+    const previous = this.published?.byId ?? this.previousReleases;
+    this.archive.retainUndatedReleases(previous, this.catalogFacts);
     const other = [...this.additions, ...this.annict.additions.filter(item =>
       this.archive.accepts(item, this.catalogFacts.get('bgm:' + item.bangumiId)))];
-    const matched = { ...base, items: base.items.filter(item => this.archive.accepts(item, this.catalogFacts.get(item.id))) };
-    const historical = this.archive.additions(matched, other, this.catalogFacts, this.published?.byId ?? this.previousReleases);
+    // Keep the base row's platform and rating IDs when an editorial release confirms it despite an Archive conflict.
+    const matched = { ...base, items: base.items.filter(item =>
+      this.archive.accepts(item, this.catalogFacts.get(item.id)) || this.additions.some(a =>
+        a.bangumiId === item.bangumiId && a.type === item.type && a.title === item.originalTitle)) };
+    const historical = this.archive.additions(matched, other, this.catalogFacts, previous);
     const added = new Set(historical.map(a => a.bangumiId));
     const result = supplementCatalog(matched, [...other, ...historical], this.ratingLinks, this.catalogFacts);
     if (this.archive.publishedAt) {

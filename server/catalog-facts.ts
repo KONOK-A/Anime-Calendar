@@ -134,7 +134,9 @@ export function applyCatalogFact(item: Anime, fact?: CatalogFact): Anime {
   if (fact.edition === 'oad' && item.type === 'ova' ||
       fact.edition === 'special' && (item.type === 'tv' || item.type === 'web')) result.edition = fact.edition;
   if (fact.onlineFilm && item.type === 'movie') result.onlineFilm = true;
-  if (fact.releaseRegion && item.type === 'movie') result.releaseRegion = fact.releaseRegion;
+  if (fact.releaseRegion && (item.type === 'movie' || item.type === 'ova' && result.edition !== 'oad')) {
+    result.releaseRegion = fact.releaseRegion;
+  }
   if (fact.releaseDate) {
     result.begin = fact.releaseDate;
     result.season = seasonFrom(fact.releaseDate);

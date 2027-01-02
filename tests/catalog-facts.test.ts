@@ -159,6 +159,15 @@ describe('按作品核对的原作、集数与播放入口', () => {
     expect(facts.get('bgm:390312')).toMatchObject({ releaseDate: '2022-09-15', singleBatch: true });
   });
 
+  it('历史短片按日本首次公映核实，不把制作年、海外影展或修复重映当成首映', async () => {
+    const facts = normalizeCatalogFacts(JSON.parse(await readFile(new URL('../data/catalog-facts.json', import.meta.url), 'utf8')));
+    expect(facts.get('bgm:114040')).toMatchObject({ releaseDate: '1993-08-03', releaseRegion: 'JP' });
+    expect(facts.get('bgm:369749')).toMatchObject({ releaseDate: '1998-07-18', releaseRegion: 'JP' });
+    expect(facts.get('bgm:393733')).toMatchObject({ releaseDate: '2023-01-27', releaseRegion: 'JP' });
+    expect(facts.get('bgm:536828')).toMatchObject({ releaseDate: '2025-02-28', releaseRegion: 'JP' });
+    expect(facts.get('bgm:28242')?.releaseDate).toBe('1999-01-21');
+  });
+
   it('核对资料必须包含有效的发行事实', () => {
     for (const invalid of [
       { season: '2027-5' }, { season: '2027-1', seasonSource: 'bad' }, { releaseDate: '2026-02-29' },

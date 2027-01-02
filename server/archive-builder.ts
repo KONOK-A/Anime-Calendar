@@ -9,7 +9,7 @@ import { ARCHIVE_FILE, archiveVersion, readArchive, validateArchive, type Archiv
 import { atomicWrite, CacheStore } from './cache.js';
 import { calendarDay, eligibleTitle, positive } from './catalog-supplement.js';
 import { isRecord } from './normalize.js';
-import { bundledWithBook, isReleaseType, movieDuration, releaseDay, releaseTitle } from './release.js';
+import { bundledWithBook, isReleaseType, movieDuration, releaseInfo, releaseTitle } from './release.js';
 import { validRating } from '../shared/ratings.js';
 import type { ArchiveRelease } from './archive-download.js';
 
@@ -54,8 +54,7 @@ export function archiveRow(raw: unknown, publishedAt: string): ArchiveRow | null
         || tags.some(t => /^(?:广告|广告片|CM|MV|PV|重播|宣传片|动态漫画|Music Video)$/i.test(t))
         || /プロモーション映像|テレビCM|广告动画|(?:用いた|映像化した|^)ミュージック・?クリップ集(?:。|$)/.test(summary)) return null;
     const recut = tags.some(t => /^(?:总集篇|总集编|総集編|再编辑|精选集)$/.test(t));
-    const day = releaseDay(box, type);
-    const japanesePremiere = type === 'movie' && /[（(]日本(?:上映|首映|公開|公映)?[)）]/.test(field(box, '上映年度') || field(box, '上映日'));
+    const { day, japanesePremiere } = releaseInfo(box, type);
     const duration = type === 'movie' && movieDuration(field(box, '片长'));
     return { id: raw.id, name, cn, aliases: aliases(box), type, date: day, end: '', episodes, tags, summary,
       rating: rating(raw), include: !!day && meta.includes('日本') && !recut, ...(recut && { recut }),

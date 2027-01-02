@@ -72,8 +72,8 @@ export async function loadArchiveSource(directory: string, archive: ArchiveIndex
     .map(row => JSON.parse(String(row.payload_json)));
   if (!rows.length || !rows.every(row => row.id)) return false;
   const key = String(old.revision);
-  const version = key.startsWith('3:') ? 3 : key.startsWith('2:') ? 2 : 1;
-  archive.restore({ version, publishedAt: String(old.accepted_at), digest: key.replace(/^[23]:/, ''), rows });
+  const parts = /^(\d+):(.+)$/.exec(key);
+  archive.restore({ version: parts ? Number(parts[1]) : 1, publishedAt: String(old.accepted_at), digest: parts?.[2] ?? key, rows });
   return true;
 }
 
@@ -90,7 +90,9 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
     if (old?.accepted_at && (!at || Date.parse(at) < Date.parse(String(old.accepted_at)))) {
       throw new Error(`来源 ${name} 缺失或早于数据库中的版本，已停止导入。`);
     }
-    if (old && (name === 'archive' || name === 'projection') && count < Number(old.accepted_count) * 0.9) {
+    // A mass loss of dates must still fail the shrinkage check even when individual titles can be held.
+    const fresh = name === 'projection' ? count - local.archive.heldReleases.size : count;
+    if (old && (name === 'archive' || name === 'projection') && fresh < Number(old.accepted_count) * 0.9) {
       throw new Error('目录条目异常减少，已保留数据库原有数据。');
     }
     if (at) save.run(name, scope, at, checkedAt, digest, count, context ? JSON.stringify(context) : null);
@@ -131,7 +133,10 @@ export function writeSources(db: DatabaseSync, local: LocalCatalog, snapshot: Ca
   db.exec("DELETE FROM review_issues WHERE source IN ('annict','catalog')");
   const issue = db.prepare('INSERT INTO review_issues(source,scope,source_key,reason,evidence_json) VALUES(?,?,?,?,?)');
   if (!local.archive.partial) {
-    db.exec("DELETE FROM review_issues WHERE source='archive' AND reason='same-title'");
+    db.exec("DELETE FROM review_issues WHERE source='archive' AND reason IN ('same-title','missing-release-date')");
+    for (const [id, row] of local.archive.heldReleases) {
+      issue.run('archive', 'all', String(id), 'missing-release-date', JSON.stringify({ type: row.type, date: row.date }));
+    }
     for (const id of local.archive.titleConflicts) {
       issue.run('archive', 'all', String(id), 'same-title', JSON.stringify({ bangumiId: id }));
     }

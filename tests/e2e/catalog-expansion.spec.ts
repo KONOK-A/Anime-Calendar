@@ -124,6 +124,15 @@ test('电影可一键看完与撤销，重新收藏、刷新和离线编辑保�
   expect(value).toBe(1);
 });
 
+test('影院先行的 OVA 在详情显示日本上映日期，保留 OVA 分类', async ({ page }) => {
+  await withRelease(page, { type: 'ova', releaseRegion: 'JP', begin: '2026-10-09' });
+  await page.goto('/#/anime/bgm:1');
+  const head = page.locator('.detail-hero');
+  await expect(head.locator('.type-badge')).toHaveText('OVA');
+  await expect(head).toContainText('日本上映 · 2026.10.09');
+  await expect(head).not.toContainText('首次发售');
+});
+
 test('单篇随书作品无需点集数，独立多集特别篇仍可自动完结', async ({ page }) => {
   await withRelease(page, { type:'ova', edition:'oad', releaseEpisodes:1 }, { episodes:null });
   await page.goto('/#/anime/bgm:1');
